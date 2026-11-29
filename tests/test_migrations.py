@@ -216,7 +216,8 @@ def test_primary_keys_are_rowid_aliases(migrated_db: Path):
         ("run", {"idx_conv_status", "idx_status"}),
         (
             "conversation",
-            {"idx_user", "idx_conversation_tenant_owner_updated"},
+            # ``idx_user`` 随旧的 ``user_id`` 列一起删除（V4.10 收紧归属）。
+            {"idx_conversation_tenant_owner_updated"},
         ),
         ("app_user", {"idx_app_user_tenant_status"}),
         ("user_session", {"idx_user_session_user_active", "idx_user_session_expiry"}),

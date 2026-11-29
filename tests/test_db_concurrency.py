@@ -28,6 +28,9 @@ from app.models.conversation import Conversation
 from app.models.enums import RunStatus
 from app.models.run import Run
 from app.models.user import AppUser
+
+#: 会话归属是必填的（V4.10 收紧）：这些用例造会话时统一挂到这个主人名下。
+OWNER_ID = "00000000-0000-4000-8000-00000009c001"
 from app.core.user_auth import UserPrincipal
 from app.repo.run_repo import run_repo
 
@@ -52,7 +55,6 @@ async def _make_run_row(run_id: int) -> tuple[str, str]:
                 tenant_id=tenant_id,
                 owner_user_id=user_id,
                 workflow_id=1,
-                user_id="sse-test",
             )
         )
         db.add(
@@ -127,7 +129,10 @@ async def test_concurrent_read_then_write_transactions_survive():
     async with SessionLocal() as db:
         db.add(
             Conversation(
-                id=conv_id, session_id=f"s-{conv_id}", workflow_id=1, user_id="t"
+                id=conv_id,
+                session_id=f"s-{conv_id}",
+                workflow_id=1,
+                owner_user_id=OWNER_ID,
             )
         )
         await db.commit()
@@ -148,7 +153,10 @@ async def test_concurrent_read_then_write_transactions_survive():
             new_id = next(_convs)
             db.add(
                 Conversation(
-                    id=new_id, session_id=f"s-{new_id}", workflow_id=1, user_id="t"
+                    id=new_id,
+                    session_id=f"s-{new_id}",
+                    workflow_id=1,
+                    owner_user_id=OWNER_ID,
                 )
             )
             await db.commit()
@@ -173,7 +181,10 @@ async def test_concurrent_run_creation_does_not_fail(n: int):
     async with SessionLocal() as db:
         db.add(
             Conversation(
-                id=conv_id, session_id=f"s-{conv_id}", workflow_id=1, user_id="t"
+                id=conv_id,
+                session_id=f"s-{conv_id}",
+                workflow_id=1,
+                owner_user_id=OWNER_ID,
             )
         )
         await db.commit()

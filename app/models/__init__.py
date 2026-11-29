@@ -20,6 +20,11 @@ from app.models.admin_deleted_resource import AdminDeletedResource
 from app.models.admin_user import AdminUser
 from app.models.base import Base
 from app.models.conversation import Conversation
+from app.models.conversation_owner import (
+    ACTION_ASSIGN,
+    ACTION_EXPORT,
+    ConversationOwnerEvent,
+)
 from app.models.enums import (
     ConversationStatus,
     EventType,
@@ -55,6 +60,7 @@ __all__ = [
     "AuthzPolicyVersion",
     "Base",
     "Conversation",
+    "ConversationOwnerEvent",
     "ConversationStatus",
     "CasbinRule",
     "EventType",

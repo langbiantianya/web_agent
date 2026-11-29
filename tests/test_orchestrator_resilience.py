@@ -34,7 +34,10 @@ async def _make_run(status: str = RunStatus.WAITING.value) -> int:
     async with SessionLocal() as db:
         db.add(
             Conversation(
-                id=cid, session_id=f"s-{cid}", workflow_id=1, user_id="tester"
+                id=cid,
+                session_id=f"s-{cid}",
+                workflow_id=1,
+                owner_user_id="00000000-0000-4000-8000-00000009c002",
             )
         )
         await db.commit()

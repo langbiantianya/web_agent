@@ -1,11 +1,27 @@
-"""conversation 表 —— 会话（设计文档 §4.2）。"""
+"""conversation 表 —— 会话（设计文档 §4.2）。
+
+**归属字段从「可空」收紧为「必填」**（V4.10）：会话的归属者是**不可变的
+``app_user.id``**，不再允许「无主」。为此配套三件事：
+
+- 显式的归属映射与归档工具（``scripts/conversation_owner_tools.py``）——
+  存量无主会话由管理员**逐条确认**后写入目标用户，或导出归档；**绝不按
+  username 自动认领**（username 可被改名、可被复用，自动认领等于把 A 的历史
+  送给 B）；
+- ``owner_assigned_at`` / ``owner_assigned_by``：写明归属是什么时候、由谁确认的。
+
+无法证明归属的会话走**归档通道**：导出（含消息正文）后移出在线表，而不是留在
+表里当无主——归属字段收紧为必填之后，「无主」这个状态在在线表里不再存在。
+
+旧的 ``user_id`` 列（客户端自报字段）已删除——它从来没有参与过认证或查询，
+留着只会让人误以为它是归属依据。
+"""
 
 from __future__ import annotations
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import PK, Base
+from app.models.base import DATETIME3, PK, Base
 from app.models.enums import ConversationStatus
 
 
@@ -17,19 +33,20 @@ class Conversation(Base):
     tenant_id: Mapped[str] = mapped_column(
         sa.String(64), nullable=False, default="default"
     )
-    owner_user_id: Mapped[str | None] = mapped_column(
+    owner_user_id: Mapped[str] = mapped_column(
         sa.String(36),
         sa.ForeignKey("app_user.id", name="fk_conversation_owner"),
-        # 迁移期存量行可能无主；新业务写入始终要求该字段。
-        nullable=True,
+        nullable=False,
     )
     workflow_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
-    # 旧客户端字段仅为存量数据库迁移保留；新行使用服务端默认值，不参与认证、
-    # 查询或 ownership。
-    user_id: Mapped[str] = mapped_column(sa.String(64), default="anonymous")
     title: Mapped[str] = mapped_column(sa.String(255), default="")
     status: Mapped[str] = mapped_column(
         sa.String(16), default=ConversationStatus.ACTIVE.value, nullable=False
+    )
+    # 归属是什么时候、由谁确认的。空表示这条会话在写入时就有主人（正常路径）。
+    owner_assigned_at: Mapped[object | None] = mapped_column(DATETIME3, nullable=True)
+    owner_assigned_by: Mapped[str | None] = mapped_column(
+        sa.String(64), nullable=True
     )
     created_at: Mapped[object] = mapped_column(
         sa.DateTime, server_default=sa.func.now(), nullable=False
@@ -42,7 +59,6 @@ class Conversation(Base):
     )
 
     __table_args__ = (
-        sa.Index("idx_user", "user_id", "created_at"),
         sa.UniqueConstraint(
             "tenant_id", "session_id", name="uq_conversation_tenant_session"
         ),

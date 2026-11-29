@@ -50,6 +50,8 @@ _MYSQL_ONLY_MARKERS = (
 _EXPECTED_TABLES = {
     "agent",
     "conversation",
+    # V4.10：会话归属变更的留痕表
+    "conversation_owner_event",
     "message",
     "run",
     "run_approval",

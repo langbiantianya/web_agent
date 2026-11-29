@@ -265,7 +265,6 @@ async def test_conversation_and_run_ownership_returns_404():
             tenant_id=alice.tenant_id,
             owner_user_id=alice.id,
             workflow_id=workflow.id,
-            user_id="legacy-ignored",
         )
         db.add(conversation)
         await db.flush()

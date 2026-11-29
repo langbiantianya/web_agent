@@ -25,6 +25,37 @@ python -m scripts.bootstrap_superadmin --email ops@example.com --phone +86138001
 手工命令生成密码并通过邮件/短信发送。只有受控本机初始化允许 `--stdout`
 一次性输出明文；生产轮换和忘记密码流程不得使用。
 
+## 会话归属：盘点、显式映射与归档
+
+`conversation.owner_user_id` 已收紧为**必填**（V4.10）：会话的归属者是不可变的
+`app_user.id`。升级前遗留的无主会话需要人工确认——证明得了归属的写入目标
+用户，证明不了的导出归档。
+
+```bash
+# 1) 盘点还有多少无主会话
+python -m scripts.conversation_owner_tools audit
+
+# 2) 列出可用作归属目标的用户（拿 user id）
+python -m scripts.conversation_owner_tools users
+
+# 3) 按显式映射文件写入归属（先 --dry-run 看一遍）
+python -m scripts.conversation_owner_tools assign --map mapping.json --dry-run
+python -m scripts.conversation_owner_tools assign --map mapping.json \
+    --actor ops --reason "工单 #123"
+
+# 4) 证明不了归属的：导出（含消息正文）后移出在线表
+python -m scripts.conversation_owner_tools archive --out archive.json \
+    --actor ops --reason "无归属证据" --delete
+```
+
+映射文件是一个 JSON 对象 `{"session_id": "user_id"}`。**必须写 user id**：
+按 username 自动认领等于把 A 的历史送给 B（username 可改名、可复用）。
+文件里没点名的会话一律不动；每次改动都写进 append-only 的
+`conversation_owner_event`。
+
+工具跑在**客户端库**这一侧（会话在那儿）：管理端与客户端是两个库，管理端连不上
+会话表——也不该连（「分库分账号」就是为了不让管理端账号能读客户端数据）。
+
 ## 敏感内容模型
 
 ```bash

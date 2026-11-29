@@ -9,17 +9,45 @@ import pytest
 from app.config.db import SessionLocal
 from app.models.conversation import Conversation
 from app.models.enums import MessageRole, MessageStatus
+from app.models.user import AppUser
 from app.repo.message_repo import estimate_tokens, message_repo
 
 _convs = itertools.count(950_000)
+
+#: 会话归属是必填的（V4.10 收紧），所以造会话时得有一个真的主人。
+_OWNER_ID = "00000000-0000-4000-8000-00000009c001"
+
+
+async def _ensure_owner() -> str:
+    """确保归属用的用户存在，返回它的 id。"""
+    async with SessionLocal() as db:
+        if await db.get(AppUser, _OWNER_ID) is None:
+            db.add(
+                AppUser(
+                    id=_OWNER_ID,
+                    tenant_id="default",
+                    username="context-owner",
+                    status="active",
+                )
+            )
+            await db.commit()
+    return _OWNER_ID
 
 
 @pytest.fixture
 async def conversation_id() -> int:
     """造一个独立会话，避免依赖其它用例的数据。"""
     cid = next(_convs)
+    owner_id = await _ensure_owner()
     async with SessionLocal() as db:
-        db.add(Conversation(id=cid, session_id=f"s-{cid}", workflow_id=0, user_id="t"))
+        db.add(
+            Conversation(
+                id=cid,
+                session_id=f"s-{cid}",
+                workflow_id=0,
+                owner_user_id=owner_id,
+            )
+        )
         await db.commit()
     return cid
 
