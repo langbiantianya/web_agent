@@ -6,13 +6,12 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.main import create_app
-from tests.conftest import authenticate_admin_sync
+from tests.conftest import admin_api_app, authenticate_admin_sync
 
 
 def test_legacy_admin_key_is_gone_and_session_is_required():
     """旧 X-Admin-Key 不再能访问管理 API。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     assert client.get(
         "/api/agents", headers={"X-Admin-Key": "test-admin-key"}
     ).status_code == 401
@@ -21,7 +20,7 @@ def test_legacy_admin_key_is_gone_and_session_is_required():
 
 def test_platform_super_admin_can_manage_agents_and_workflows():
     """平台超级管理员绕过 Casbin，完成最小 CRUD。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(client, tenant_id="tenant-admin-api")
     tag = uuid4().hex[:8]
     agent_code = f"admin-agent-{tag}"
@@ -63,7 +62,7 @@ def test_platform_super_admin_can_manage_agents_and_workflows():
 
 def test_viewer_can_read_but_cannot_write_management_resources():
     """viewer 只投影读权限，写请求由 Casbin 拒绝。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(
         client,
         platform_super=False,
@@ -85,7 +84,7 @@ def test_viewer_can_read_but_cannot_write_management_resources():
 
 def test_oauth_admin_cannot_spoof_another_tenant():
     """OAuth 管理员提交其他租户 Header 时直接拒绝。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(
         client,
         tenant_id="tenant-a",
@@ -99,7 +98,7 @@ def test_oauth_admin_cannot_spoof_another_tenant():
 
 def test_agent_records_are_isolated_by_effective_tenant():
     """平台超级管理员切换租户后，不能读取或删除另一租户的 Agent。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(client, tenant_id="tenant-a")
     code = f"tenant-agent-{uuid4().hex[:8]}"
     client.headers["X-Tenant-ID"] = "tenant-a"
@@ -122,3 +121,5 @@ def test_agent_records_are_isolated_by_effective_tenant():
 
     client.headers["X-Tenant-ID"] = "tenant-a"
     assert client.delete(f"/api/agents/{code}").status_code == 204
+
+

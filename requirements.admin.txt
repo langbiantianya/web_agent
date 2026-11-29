@@ -4,6 +4,9 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic-settings>=2.4
+# multipart 表单解析：FastAPI 收 ``UploadFile``（技能包 zip 上传）时必需。
+# 管理镜像现在也提供管理面遗留 API（``/api/skills`` 等），那条路由要用它。
+python-multipart>=0.0.9
 SQLAlchemy[asyncio]>=2.0
 alembic>=1.13
 aiosqlite>=0.20

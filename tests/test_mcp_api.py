@@ -17,8 +17,7 @@ import httpx
 import pytest
 
 from app.config.settings import settings
-from app.main import create_app
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 
 ADMIN_HEADERS: dict[str, str] = {}
 
@@ -26,7 +25,7 @@ ADMIN_HEADERS: dict[str, str] = {}
 @pytest.fixture
 async def client():
     """真实 app + HTTP 客户端。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -460,3 +459,5 @@ async def test_tools_endpoint_lists_builtin_and_mcp(client):
     assert by_name["calc"]["server"] is None
     assert by_name["mcp__mcpapi-cat__search"]["source"] == "mcp"
     assert by_name["mcp__mcpapi-cat__search"]["server"] == "mcpapi-cat"
+
+

@@ -13,16 +13,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from redis.exceptions import RedisError
 
 from app import __version__
-from app.api.router import api_router
+from app.api.error_handlers import register_error_handlers
+from app.api.router import client_router
 from app.config.db import dispose_engine
 from app.config.settings import settings
-from app.core.body_limit import BodySizeLimitMiddleware, scope_header
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.approval_timeout import (
     expire_due_approvals,
     start_approval_timeout_monitor,
@@ -34,7 +35,7 @@ from app.core.checkpoint import (
     init_checkpointer,
     start_checkpoint_cleanup,
 )
-from app.core.errors import AppError
+
 from app.core.mcp.manager import mcp_manager
 from app.core.orchestrator import get_orchestrator, recover_stale_runs
 from app.core.oauth_login_guard import (
@@ -74,32 +75,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-
-async def _admin_elevated(scope) -> bool:
-    """请求是否拥有可上传 Skill 的后台 Session 与权限。"""
-    from app.config.db import SessionLocal
-    from app.core.admin_auth import resolve_admin_request
-    from app.core.admin_authz import casbin_service
-    from starlette.requests import Request
-
-    if not scope_header(scope, "cookie"):
-        return False
-    try:
-        async with SessionLocal() as db:
-            principal = await resolve_admin_request(db, Request(scope))
-            if principal is None:
-                return False
-            if principal.is_platform_super_admin:
-                return True
-            return await casbin_service.can(
-                db,
-                user_id=principal.user_id or "",
-                tenant_id=principal.tenant_id or settings.auth_default_tenant,
-                object_name="skill",
-                action="write",
-            )
-    except Exception:  # noqa: BLE001 - 请求体限制必须 fail-closed
-        return False
 
 
 @asynccontextmanager
@@ -319,11 +294,11 @@ def create_app() -> FastAPI:
     # skill.write 的请求生效**：
     # 技能包导入与资源上传需要比全局 2 MB 更大的请求体，而无条件放宽等于给
     # 未认证的调用方开了一个 8 MB 的缓冲口。
+    # 技能上传的大请求体额度随管理面路由一起搬到 admin-web；客户端服务
+    # 这里不再有「后台提权」的概念（客户端不该读后台身份表）。
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_bytes=settings.max_request_bytes,
-        path_limits={"/api/skills": settings.skill_upload_max_bytes},
-        elevated_allowed=_admin_elevated,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -336,7 +311,11 @@ def create_app() -> FastAPI:
         expose_headers=["X-Accel-Buffering"],
     )
 
-    app.include_router(api_router)
+    # 只挂**客户端域**的路由。管理面路由（Agent / Workflow / LLM / MCP /
+    # Skill / 审计 / 供应商）挂在 admin-web 上——它们要读后台身份与授权表，
+    # 留在客户端服务里会让客户端数据库账号不得不保留这些表的权限，
+    # 两边就又不独立了（见 app/api/router.py 的模块说明）。
+    app.include_router(client_router)
 
     @app.middleware("http")
     async def trace_context_middleware(request: Request, call_next):
@@ -370,65 +349,13 @@ def create_app() -> FastAPI:
             return FileResponse(web_index)
 
     # ------------------------------------------------------ 统一异常处理
-
-    @app.exception_handler(AppError)
-    async def _app_error_handler(_: Request, exc: AppError) -> JSONResponse:
-        """领域异常 → 设计文档 §8 的错误码约定（400/401/404/409/410）。"""
-        body: dict = {"code": exc.code, "message": exc.message}
-        if exc.data:
-            body["data"] = exc.data
-        return JSONResponse(status_code=exc.status_code, content=body)
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-        """请求参数/请求体校验失败 → 统一 400 响应体。
-
-        FastAPI 默认返回 422，这里改判 400 以对齐设计文档 §8 的错误码约定，让
-        「客户端参数有问题」和「请求不合法」不再分裂成两种状态码。
-
-        响应体沿用领域异常那套 ``{code, message, data}`` 结构（``code`` 为
-        ``bad_request``），前端只需要一套错误解析逻辑。逐条错误经
-        :func:`_safe_errors` 裁剪后再返回，不直接透传 pydantic 原始结构。
-        """
-        return JSONResponse(
-            status_code=400,
-            content={
-                "code": "bad_request",
-                "message": "请求参数校验失败",
-                "data": {"errors": _safe_errors(exc)},
-            },
-        )
+    register_error_handlers(app)
 
     return app
 
 
-def _safe_errors(exc: RequestValidationError) -> list[dict]:
-    """把 pydantic 的原始校验错误裁剪成可安全返回的精简结构。
-
-    坑在这里：``exc.errors()`` 的每项除了 loc/msg/type，还带 ``input``（用户提交的
-    原始值）和 ``ctx``。``input`` 里可能是 api_key、system_prompt 或整段对话正文——
-    直接整体序列化就等于把敏感内容回显给调用方，还容易连带进日志。所以这里用
-    白名单只取三个定位字段，而不是把整个 dict 透传出去。
-
-    ``loc`` 里的 ``body`` / ``query`` 等键不是字符串，统一 ``str()`` 掉，避免
-    JSON 序列化时出现意外类型。
-
-    Args:
-        exc: FastAPI 的 ``RequestValidationError``。
-
-    Returns:
-        每项含 loc / msg / type 的 dict 列表。
-    """
-    out = []
-    for err in exc.errors():
-        out.append(
-            {
-                "loc": [str(x) for x in err.get("loc", ())],
-                "msg": err.get("msg", ""),
-                "type": err.get("type", ""),
-            }
-        )
-    return out
-
-
 app = create_app()
+
+
+
+

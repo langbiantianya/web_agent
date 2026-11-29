@@ -21,12 +21,11 @@ import pytest
 import uvicorn
 
 from app.config.db import SessionLocal
-from app.main import create_app
 from app.models.enums import RunStatus
 from app.repo.run_approval_repo import run_approval_repo
 from app.repo.run_repo import run_repo
 from tests.fake_llm import FakeLLM
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 
 
 def _free_port() -> int:
@@ -72,7 +71,7 @@ async def server():
     """
     port = _free_port()
     config = uvicorn.Config(
-        create_app(), host="127.0.0.1", port=port, log_level="error"
+        admin_api_app(), host="127.0.0.1", port=port, log_level="error"
     )
     srv = uvicorn.Server(config)
     task = asyncio.create_task(srv.serve())
@@ -496,3 +495,5 @@ async def test_workflow_with_broken_approval_node_is_refused(
     )
     assert r.status_code == 400, f"应 400，实际 {r.status_code}：{r.text}"
     assert "agentCode" in r.text, r.text
+
+

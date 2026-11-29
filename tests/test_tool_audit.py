@@ -20,12 +20,11 @@ from app.core.tool_audit import (
     prepare_audit_result,
     record_tool_audit,
 )
-from app.main import create_app
 from app.models.agent import Agent
 from app.models.base import utcnow
 from app.models.tool_call_audit import ToolCallAudit
 from app.repo.tool_audit_repo import tool_audit_repo
-from tests.conftest import authenticate_admin_sync
+from tests.conftest import admin_api_app, authenticate_admin_sync
 
 
 def _run_id() -> int:
@@ -265,7 +264,7 @@ def test_tool_audit_api_requires_admin_and_hides_result_in_list():
 
     audit_id = asyncio.run(_seed())
     try:
-        client = TestClient(create_app())
+        client = TestClient(admin_api_app())
         assert client.get(f"/api/tool-audits?run_id={run_id}").status_code == 401
         authenticate_admin_sync(client)
 
@@ -353,3 +352,5 @@ async def test_cleanup_task_can_start_and_stop(monkeypatch):
     await audit_mod.stop_tool_audit_cleanup()
     assert first is not None and first.cancelled()
     assert audit_mod._cleanup_task is None
+
+

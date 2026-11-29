@@ -12,8 +12,7 @@ from app.core.skill_names import (
     known_skill_codes,
     normalize_skill_codes,
 )
-from app.main import create_app
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 from app.repo.skill_repo import skill_repo
 
 
@@ -92,7 +91,7 @@ async def client():
     手动走 lifespan：后台组件都在 startup 里注册。ASGITransport 对普通 JSON
     接口够用（这里不涉及 SSE 流式响应）。
     """
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -201,3 +200,5 @@ async def test_deleted_skill_disappears_from_agent_output(client, db):
     back = await client.get("/api/agents/ag_gone")
     assert back.status_code == 200
     assert not back.json()["skills"]
+
+

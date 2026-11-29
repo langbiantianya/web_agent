@@ -29,8 +29,7 @@ from app.core.sensitive import (
     init_filter,
     screen_text,
 )
-from app.main import create_app
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from app.models.agent import Agent
 from app.repo.message_repo import message_repo
 from app.repo.run_repo import run_repo
@@ -82,7 +81,7 @@ def llm() -> FakeLLM:
 @pytest.fixture
 async def client(llm: FakeLLM):
     """每个用例一份全新的 app + HTTP 客户端（手动走 lifespan）。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -643,3 +642,5 @@ async def test_runner_blocks_user_texts_when_user_texts_given(llm: FakeLLM):
             ]
         )
     assert len(llm.calls) == before, "内容被拦下时不该向模型发出任何请求"
+
+

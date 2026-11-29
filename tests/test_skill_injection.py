@@ -25,9 +25,8 @@ import pytest
 import uvicorn
 
 from app.config.db import SessionLocal
-from app.main import create_app
 from app.repo.skill_repo import skill_repo
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from tests.fake_llm import FakeLLM
 
 
@@ -43,7 +42,7 @@ async def server():
     """在**测试自己的事件循环**里跑一个真实的 uvicorn 服务。"""
     port = _free_port()
     config = uvicorn.Config(
-        create_app(), host="127.0.0.1", port=port, log_level="error"
+        admin_api_app(), host="127.0.0.1", port=port, log_level="error"
     )
     srv = uvicorn.Server(config)
     task = asyncio.create_task(srv.serve())
@@ -313,3 +312,5 @@ async def test_skipped_skill_emits_event(
     messages = llm.calls[0]["messages"]
     assert "第一个技能。" in json.dumps(messages, ensure_ascii=False)
     assert "第二个技能。" not in json.dumps(messages, ensure_ascii=False)
+
+

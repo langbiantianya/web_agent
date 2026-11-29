@@ -5,13 +5,12 @@
 
 优先级：`P0` 阻断生产采用，`P1` 重要缺口，`P2` 体验与扩展。
 
-截至 V4.10 设计，OAuth/OIDC 主链路、独立 admin-web 业务页、workflow 可视化编排器
-和 Agent JSON 输出契约已经落地，旧管理员 API Key 管理栈已退役；后台前端正在
-迁移到 SvelteKit：阶段 A（骨架 + 概览页）、阶段 B（五个资源页）、阶段 C
-（七个访问控制页）、阶段 D（画布 island 化）、阶段 E（下线 Ludic 视图层）、
-部署接线与端到端联调**均已完成**——后台前端迁移到此收尾。
-尚未完成的 **P1** 共两项：真实 IdP 联调（含登录限频、过期 attempt 清理、
-provider 故障监控）与存量会话归属处理；
+截至 V4.11 设计，OAuth/OIDC 主链路、独立 admin-web 业务页、workflow 可视化编排器
+和 Agent JSON 输出契约已经落地，旧管理员 API Key 管理栈已退役；后台前端
+迁移到 SvelteKit 的阶段 A–E、部署接线与端到端联调**均已完成**；存量会话归属
+已收紧为必填并配好留痕与迁移工具；客户端账号与管理账号的**权限域分离**已落地。
+尚未完成的 **P1** 只剩一项：真实 IdP 联调（含登录限频、过期 attempt 清理、
+provider 故障监控）；
 其余均为 P2，涵盖成本账本、容器预热、MCP 能力边界与构建依赖。
 
 ## 后台前端迁移（SvelteKit）
@@ -282,6 +281,31 @@ Casbin 判定、审计、Argon2 口令全部留在 Python 侧。
   **生产实测**：客户端库当前 `conversation` 0 行、无主 0 行，迁移 `0022` 直接
   通过。将来若库中出现无主会话，按 `scripts/README.md` 的流程先映射、再归档，
   然后重跑迁移即可。
+
+## 账号独立（V4.11）
+
+- [x] **P1：客户端账号与管理账号各自独立**
+  见 [V4.11：客户端账号与管理账号的权限域分离](../../app/design/v4.11-account-separation.md)。
+
+  **已完成**：
+  - **API 层**：`app/api/router.py` 拆成 `client_router` 与 `admin_router`。
+    管理面 JSON API（Agent / Workflow / LLM / MCP / Skill / 工具审计 /
+    供应商）整体从**客户端服务**迁到 admin-web，路径不变（`/api/agents` 等），
+    由 `services/admin_web/api_app.py` 提供，数据库会话换成管理账号的；
+    客户端服务只保留终端用户侧的路由；
+  - **数据库层**：`app/core/db_separation.py` 按表划权限域。管理域表
+    （`admin_*` / `super_admin_*` / `casbin_rule` / `oauth_role_mapping` /
+    `authz_policy_version`）对客户端账号**零权限**；客户端域表按表授 DML，
+    `oauth_provider` 只读；**收回默认权限**，防止下一次迁移新建的表自动
+    回到共享状态；
+  - **工具与接线**：`scripts/separate_db_accounts.py`（`--check` / `--apply`）
+    与 `scripts/admin_entrypoint.py` 启动时自动分离；分库部署不做处理；
+  - **回归**：`tests/test_db_separation.py` 钉住「客户端应用没有管理面路径」、
+    「按表撤/授」「管理域表永不授权」「残留可读会被报出来」。
+
+  **为什么必须动接口面**：只要管理面路由还在客户端服务里，客户端服务就得
+  读后台身份表，客户端数据库账号就**必须**保留管理域表的权限——两边的账号
+  绑在一起，「各自独立」就无从谈起。
 
 ## Agent 输出格式
 

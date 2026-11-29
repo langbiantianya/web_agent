@@ -15,10 +15,9 @@ import pytest
 
 from app.config.db import SessionLocal
 from app.core.run_hub import get_hub
-from app.main import create_app
 from app.repo.run_event_repo import run_event_repo
 from app.repo.run_repo import run_repo
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from tests.fake_llm import FakeLLM
 
 
@@ -42,7 +41,7 @@ async def client(llm: FakeLLM):
     必须手动走 lifespan：RunHub、事件写手这些后台组件都在 startup 里注册，
     跳过它 SSE 直接没有订阅者。
     """
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -612,3 +611,5 @@ async def test_node_failure_retries_then_marks_error(
     async with SessionLocal() as db:
         steps = await run_repo.list_steps(db, run_id)
         assert steps and steps[-1].status == "error"
+
+

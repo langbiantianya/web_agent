@@ -11,8 +11,7 @@ import pytest
 
 import app.core.agent_runner as runner_mod
 from app.core.agent_runner import AgentRunner
-from app.main import create_app
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 from app.models.agent import Agent
 
 
@@ -155,7 +154,7 @@ async def test_tool_timeout_is_fed_back_not_fatal(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_api_validates_tool_policy():
     """保存期拒绝未授权工具策略，接受合法策略。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -199,3 +198,5 @@ async def test_agent_api_validates_tool_policy():
             )
             assert valid.status_code == 201, valid.text
             assert valid.json()["tool_policy"]["calc"]["enabled"] is False
+
+

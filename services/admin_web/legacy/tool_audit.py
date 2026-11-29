@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import AuditReadDep, DbSession
+from app.api.deps import DbSession
+from app.api.admin_deps import AuditReadDep
 from app.core.errors import NotFoundError
 from app.repo.tool_audit_repo import tool_audit_repo
 from app.schemas.tool_audit import (

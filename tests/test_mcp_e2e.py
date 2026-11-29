@@ -36,11 +36,10 @@ from app.config.settings import settings
 from app.core.errors import SensitiveContentError
 from app.core.mcp.manager import mcp_manager
 from app.core.tools import build_openai_tools, execute_tool
-from app.main import create_app
 from app.repo.agent_repo import agent_repo
 from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
 from app.repo.run_repo import run_repo
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from tests.fake_llm import FakeLLM
 
 ADMIN_HEADERS: dict[str, str] = {}
@@ -85,7 +84,7 @@ async def server():
     """
     port = _free_port()
     config = uvicorn.Config(
-        create_app(), host="127.0.0.1", port=port, log_level="error"
+        admin_api_app(), host="127.0.0.1", port=port, log_level="error"
     )
     srv = uvicorn.Server(config)
     task = asyncio.create_task(srv.serve())
@@ -786,3 +785,5 @@ async def test_disable_server_blocks_call(mcp_stdio: str, db):
     assert ok is False
     assert "停用" in text
     assert await build_openai_tools([f"mcp__{mcp_stdio}__echo"]) is None
+
+

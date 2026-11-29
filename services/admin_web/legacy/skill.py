@@ -21,7 +21,8 @@ import hashlib
 
 from fastapi import APIRouter, Body, File, Header, Query, Response, UploadFile
 
-from app.api.deps import DbSession, SkillReadDep, SkillWriteDep
+from app.api.deps import DbSession
+from app.api.admin_deps import SkillReadDep, SkillWriteDep
 from app.core.admin_auth import AdminPrincipal
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.skill_import import (

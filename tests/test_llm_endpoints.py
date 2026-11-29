@@ -15,11 +15,10 @@ from app.core.agent_runner import AgentRunner
 from app.core.crypto import decrypt, encrypt
 from app.core.llm_endpoints import LlmEndpointSpec, load_llm_endpoints
 from app.core.run_hub import RunHub
-from app.main import create_app
 from app.models.agent import Agent
 from app.models.llm_endpoint import LlmEndpoint
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
-from tests.conftest import authenticate_admin_sync
+from tests.conftest import admin_api_app, authenticate_admin_sync
 
 
 class _FakeStream:
@@ -311,7 +310,7 @@ async def test_all_disabled_configs_do_not_fall_back_to_legacy(monkeypatch):
 
 def test_endpoint_api_crud_masks_key_and_orders_results():
     """管理接口加密保存 Key、永不回显，并按优先级排序。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(client)
     suffix = uuid4().hex[:8]
     low = f"low-{suffix}"
@@ -371,14 +370,14 @@ def test_endpoint_api_crud_masks_key_and_orders_results():
     assert low not in enabled_codes
     assert high in enabled_codes
 
-    assert TestClient(create_app()).get("/api/llm-endpoints").status_code == 401
+    assert TestClient(admin_api_app()).get("/api/llm-endpoints").status_code == 401
     assert client.delete(f"/api/llm-endpoints/{low}").status_code == 204
     assert client.delete(f"/api/llm-endpoints/{high}").status_code == 204
 
 
 def test_agent_can_use_database_endpoint_without_legacy_fields():
     """新 Agent 不必再复制地址与 Key，接口由全局配置提供。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(client)
     code = f"db-agent-{uuid4().hex[:8]}"
     created = client.post(
@@ -398,7 +397,7 @@ def test_agent_can_use_database_endpoint_without_legacy_fields():
 
 def test_client_service_does_not_serve_legacy_admin_page():
     """V4.7 后 /admin 由独立 admin-web 容器承载。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     page = client.get("/admin")
 
     assert page.status_code == 404
@@ -414,7 +413,7 @@ def test_client_service_does_not_serve_legacy_admin_page():
 )
 def test_endpoint_api_rejects_unsafe_or_invalid_url(base_url):
     """接口地址只接受不内嵌凭据的 HTTP(S) URL。"""
-    client = TestClient(create_app())
+    client = TestClient(admin_api_app())
     authenticate_admin_sync(client)
     response = client.post(
         "/api/llm-endpoints",
@@ -454,3 +453,5 @@ async def test_repo_encrypts_key_before_storage(db):
         assert decrypt(row.api_key_cipher) == "plain-secret"
     finally:
         await llm_endpoint_repo.delete(db, code)
+
+

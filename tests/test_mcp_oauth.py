@@ -10,9 +10,8 @@ from app.config.db import SessionLocal
 from app.core.crypto import decrypt, encrypt
 from app.core.mcp import oauth
 from app.core.mcp.transport import http_headers
-from app.main import create_app
 from app.repo.mcp_repo import mcp_server_repo
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 
 ADMIN_HEADERS: dict[str, str] = {}
 
@@ -20,7 +19,7 @@ ADMIN_HEADERS: dict[str, str] = {}
 @pytest.fixture
 async def client():
     """Real FastAPI app over ASGI transport."""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -151,7 +150,7 @@ async def test_mcp_servers_are_isolated_by_admin_tenant(client):
     suffix = uuid4().hex[:8]
     tenant = f"tenant-{suffix}"
     tenant_client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app()),
+        transport=httpx.ASGITransport(app=admin_api_app()),
         base_url="http://test",
         timeout=30,
     )
@@ -180,3 +179,5 @@ async def test_mcp_servers_are_isolated_by_admin_tenant(client):
         assert code not in {item["code"] for item in listing.json()}
     finally:
         await tenant_client.aclose()
+
+

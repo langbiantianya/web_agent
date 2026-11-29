@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import AgentReadDep, AgentWriteDep, DbSession
+from app.api.deps import DbSession
+from app.api.admin_deps import AgentReadDep, AgentWriteDep
 from app.core.crypto import encrypt
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.skill_names import SkillConfigError, known_skill_codes, normalize_skill_codes

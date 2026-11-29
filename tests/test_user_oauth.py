@@ -504,37 +504,28 @@ async def test_identity_binding_does_not_merge_profile_conflicts():
         assert second.user.username == new_username
 
 
-async def test_admin_can_configure_provider_without_secret_echo():
-    """供应商管理员接口只回显 secret 是否已配置，落库必须是密文。"""
-    code = f"admin-{uuid.uuid4().hex[:8]}"
+async def test_client_side_provider_api_is_retired():
+    """供应商管理已迁到 admin-web：客户端服务不再提供管理面接口。
+
+    两边独立的关键一环——客户端服务不该再读 ``admin_user`` /
+    ``casbin_rule`` 这些管理域表，所以挂在客户端上的供应商管理入口整体退役。
+
+    - 客户端服务：没有这个接口（404）；
+    - 管理服务：保留同路径，返回 410 指向 ``/admin/api/oauth-providers``。
+    """
     async with await _client() as client:
-        await authenticate_admin(client)
-        created = await client.post(
-            "/api/oauth-providers",
-            json={
-                "code": code,
-                "display_name": "Admin OIDC",
-                "issuer": "https://login.example",
-                "authorization_endpoint": "https://login.example/authorize",
-                "token_endpoint": "https://login.example/token",
-                "jwks_uri": "https://login.example/jwks",
-                "client_id": "admin-client",
-                "client_secret": "super-secret-value",
-                "scopes": ["openid", "profile"],
-            },
-        )
-        assert created.status_code == 201, created.text
-        body = created.json()
-        assert body["has_client_secret"] is True
-        assert "client_secret" not in body
-        assert "super-secret-value" not in created.text
+        resp = await client.get("/api/oauth-providers")
+        assert resp.status_code == 404, resp.text
 
-        async with SessionLocal() as db:
-            from app.repo.oauth_provider_repo import oauth_provider_repo
+    from tests.conftest import admin_api_app
 
-            row = await oauth_provider_repo.get(db, code, "default")
-            assert row is not None
-            assert row.client_secret_cipher.startswith("fernet:")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=admin_api_app()),
+        base_url="http://test",
+        follow_redirects=False,
+    ) as client:
+        resp = await client.get("/api/oauth-providers")
+        assert resp.status_code == 410, resp.text
 
 
 def test_secure_cookie_contract():
@@ -556,3 +547,5 @@ def test_secure_cookie_contract():
         assert any("HttpOnly" in item and "SameSite=lax" in item for item in cookies)
     finally:
         settings.user_session_cookie_secure = old
+
+

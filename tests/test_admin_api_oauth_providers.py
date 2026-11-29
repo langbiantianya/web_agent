@@ -94,6 +94,13 @@ async def test_oauth_provider_crud_round_trip() -> None:
         assert "s3cret-value" not in created.text
         assert "clientSecret" not in item
 
+        # **落库必须是密文**：明文只进不出的另一条证据。
+        async with AdminSessionLocal() as db:
+            row = await oauth_provider_repo.get(db, code, "default")
+            assert row is not None
+            assert row.client_secret_cipher.startswith("fernet:")
+            assert "s3cret-value" not in row.client_secret_cipher
+
         listed = await client.get("/admin/api/oauth-providers")
         assert listed.status_code == 200
         assert any(
@@ -217,3 +224,4 @@ async def test_oauth_provider_write_requires_csrf() -> None:
         assert response.json()["code"] == "invalid_csrf"
     finally:
         await client.aclose()
+

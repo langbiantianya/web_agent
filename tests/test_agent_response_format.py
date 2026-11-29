@@ -20,9 +20,8 @@ from app.core.agent_response_format import (
     strip_code_fence,
 )
 from app.config.db import SessionLocal
-from app.main import create_app
 from app.repo.run_repo import run_repo
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from tests.fake_llm import FakeLLM
 
 
@@ -150,7 +149,7 @@ _counter = itertools.count()
 @pytest.fixture
 async def client():
     """真实 app + HTTP 客户端。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -291,7 +290,7 @@ async def llm_client():
     """带假 LLM 的客户端；每个用例一份全新的假服务。"""
     llm = FakeLLM(texts=["ok"])
     llm.start()
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -409,4 +408,6 @@ async def test_admin_form_values_reject_bad_response_schema():
 
     errors = _business_field_errors(ValueError("invalid_response_schema"))
     assert errors["response_schema"]
+
+
 

@@ -25,6 +25,29 @@ python -m scripts.bootstrap_superadmin --email ops@example.com --phone +86138001
 手工命令生成密码并通过邮件/短信发送。只有受控本机初始化允许 `--stdout`
 一次性输出明文；生产轮换和忘记密码流程不得使用。
 
+## 账号分离：客户端账号与管理账号
+
+生产是**一个库、两个账号**（`DATABASE_URL` / `ADMIN_DATABASE_URL`）。这个工具
+把两边的**权限域**分开：客户端账号读不到任何管理域表（后台身份、Casbin 策略、
+超级管理员口令摘要等）。
+
+```bash
+# 只体检：看客户端账号还能读哪些管理域表，不改任何权限
+python -m scripts.separate_db_accounts --check
+
+# 执行分离：撤销管理域权限、补齐客户端域权限、收回默认权限
+python -m scripts.separate_db_accounts --apply
+```
+
+- 权限操作用**管理账号**的连接（PG 的 `REVOKE` 要求执行者是表的 owner）；
+- 两个 URL 指向**不同的库**时什么都不做——分库本来就各自独立；
+- 管理容器启动时会自动做一次（`scripts/admin_entrypoint.py`），所以升级之后
+  不必手工执行；
+- 退出码：`0` 分离彻底，`1` 仍有管理域表可读，`2` 配置不足。
+
+表清单与判定规则见 `app/core/db_separation.py`，背景见
+[V4.11 权限域分离](../app/design/v4.11-account-separation.md)。
+
 ## 会话归属：盘点、显式映射与归档
 
 `conversation.owner_user_id` 已收紧为**必填**（V4.10）：会话的归属者是不可变的

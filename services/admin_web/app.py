@@ -163,3 +163,16 @@ from services.admin_web.workflow_validation import (  # noqa: F401
 )
 
 routes.register_all(app)
+
+# 管理面遗留 API（FastAPI）：``/api/agents``、``/api/skills`` …
+#
+# 这批路由原本挂在**客户端服务**上。V4.11 把它们搬到这里：它们要读后台
+# 身份与授权表，留在客户端服务里就会逼着客户端数据库账号保留管理域表的
+# 权限，两边就又不独立了（见 services/admin_web/api_app.py）。
+#
+# 挂在最后：Starlette 首个匹配的路由胜出，所以 ``/admin/*`` 仍然归 Ludic
+# 应用管，只有其余路径落到这个 FastAPI 应用。
+from services.admin_web.api_app import api_app as _legacy_api_app
+
+app.mount("/", _legacy_api_app)
+

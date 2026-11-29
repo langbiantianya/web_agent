@@ -22,9 +22,8 @@ import uvicorn
 
 from app.config.db import SessionLocal
 from app.config.settings import settings
-from app.main import create_app
 from app.repo.run_repo import run_repo
-from tests.conftest import authenticate_admin, authenticate_client
+from tests.conftest import admin_api_app, authenticate_admin, authenticate_client
 from tests.fake_llm import FakeLLM
 
 
@@ -49,7 +48,7 @@ async def server():
     """
     port = _free_port()
     config = uvicorn.Config(
-        create_app(), host="127.0.0.1", port=port, log_level="error"
+        admin_api_app(), host="127.0.0.1", port=port, log_level="error"
     )
     srv = uvicorn.Server(config)
     task = asyncio.create_task(srv.serve())
@@ -459,3 +458,5 @@ async def test_now_tool_returns_current_time(
 
     run = await _wait_run_status(run_id, {"done", "error"})
     assert run is not None and run.status == "done"
+
+

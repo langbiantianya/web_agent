@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import DbSession, WorkflowReadDep, WorkflowWriteDep
+from app.api.deps import DbSession
+from app.api.admin_deps import WorkflowReadDep, WorkflowWriteDep
 from app.core.errors import ConflictError, NotFoundError
 from app.repo.workflow_repo import workflow_repo
 from app.schemas.workflow import WorkflowCreate, WorkflowOut, WorkflowUpdate

@@ -17,8 +17,7 @@ import zipfile
 import httpx
 import pytest
 
-from app.main import create_app
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 
 ADMIN_HEADERS: dict[str, str] = {}
 
@@ -26,7 +25,7 @@ ADMIN_HEADERS: dict[str, str] = {}
 @pytest.fixture
 async def client():
     """真实 app + HTTP 客户端。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -632,3 +631,5 @@ async def test_prompt_preview_matches_injected_content(client):
     assert body["messages"][0]["content"] == "你是助手"
     assert body["messages"][1]["content"] == "技能正文：先读 metrics。"
     assert body["skills"][0]["injected"] is True
+
+

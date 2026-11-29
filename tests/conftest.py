@@ -78,6 +78,54 @@ from app.core.run_hub import get_hub  # noqa: E402
 from app.models import Base  # noqa: E402
 
 
+# ---------------------------------------------------------------------------
+# 管理端与客户端在测试里连的是**同一个 SQLite 文件**。
+#
+# 若两边各用一个引擎（生产就是两个账号、两个引擎），同一行被两条连接先后
+# 更新就会撞上 SQLAlchemy 的 version 校验：
+# ``StaleDataError: UPDATE statement ... expected to update 1 row(s); 0 were
+# matched``。生产那边不会由两条连接更新同一行，测试里也没必要引入这种噪声，
+# 所以这里让管理端**复用客户端的引擎**——语义上仍是「一个库」，只是连接也
+# 只有一份。
+# ---------------------------------------------------------------------------
+from sqlalchemy.ext.asyncio import async_sessionmaker  # noqa: E402
+
+from app.config.db import engine as _client_engine  # noqa: E402
+from services.admin_web import db as _admin_db  # noqa: E402
+
+_admin_db.admin_engine = _client_engine
+_admin_db.AdminSessionLocal = async_sessionmaker(
+    bind=_client_engine,
+    expire_on_commit=False,
+    autoflush=False,
+)
+
+
+def admin_api_app(*, include_client_routes: bool = True):
+    """同时提供管理面与用户侧接口的 ASGI 应用（V4.11）。
+
+    管理面路由（Agent / Workflow / LLM / MCP / Skill / 审计 / 供应商）自
+    V4.11 起挂在**管理服务**上，不再挂在客户端服务上——它们要读后台身份与
+    授权表，留在客户端服务里会逼着客户端数据库账号保留管理域表的权限。
+
+    这里用**客户端应用的壳**（同款 lifespan、同款中间件）加上管理面路由，
+    并把数据库会话换成管理账号的会话：
+
+    - 换会话：管理面路由必须用管理账号连库（管理域表的权限只在它身上）；
+    - 保留客户端的壳：端到端用例要真实的 checkpointer / studio 生命周期，
+      管理服务本身不需要这些。
+
+    既有管理面调用、又有用户侧调用的用例仍然只需要一个 HTTP 客户端。
+    """
+    from app.main import lifespan as client_lifespan
+    from services.admin_web.api_app import build_api_app
+
+    return build_api_app(
+        include_client_routes=include_client_routes,
+        lifespan=client_lifespan,
+    )
+
+
 async def authenticate_client(
     client,
     *,
@@ -351,3 +399,5 @@ async def db():
 
     async with SessionLocal() as session:
         yield session
+
+

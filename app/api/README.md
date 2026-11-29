@@ -3,7 +3,27 @@
 `app/api/` 暴露 REST API、SSE 事件流、用户 OIDC 登录和短期 ticket 鉴权。
 路由实现位于 `routes/`，`deps.py` 提供数据库会话、用户服务端会话、CSRF 与续传位置解析。
 
-## 主要接口
+## 两个域，两个服务（V4.11）
+
+路由表分成两个：
+
+| 路由表 | 内容 | 挂在哪 |
+| --- | --- | --- |
+| `client_router` | 登录、会话目录、会话历史、运行、自检、工具目录 | **客户端容器** |
+| `admin_router` | Agent / Workflow / LLM / MCP / Skill / 工具审计 / 登录供应商 | **管理容器**（admin-web） |
+
+管理面路由整体从客户端服务迁到 admin-web，**路径不变**（`/api/agents` 等），
+代码在 `services/admin_web/legacy/`，由 `services/admin_web/api_app.py` 提供
+——数据库会话换成管理账号的。目的是让客户端服务彻底不读后台身份与授权表，
+客户端数据库账号才能收回管理域表的权限（见
+[V4.11 权限域分离](../design/v4.11-account-separation.md)）。
+
+拆分是**结构性**的：客户端进程 import `app.main` 时不会拉进任何后台鉴权模块
+（`app.api.deps` 只留用户侧依赖，管理面依赖在 `app.api.admin_deps`）。
+
+下面两张表按域分开列。
+
+## 客户端侧接口（客户端容器）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -37,10 +57,30 @@
 | GET/POST | `/api/llm-endpoints` | 列出或新增数据库 LLM 接口配置 |
 | GET/PUT/DELETE | `/api/llm-endpoints/{code}` | 查询、更新或删除接口配置 |
 
-Skill 与 MCP 管理接口分别位于 `/api/skills` 和 `/api/mcp/servers`。客户端管理
+普通用户使用 `/api/catalog`，该接口只返回 Workflow/Agent 公开摘要，不返回
+提示词或凭据。
+
+## 管理面接口（管理容器）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/api/agents` | 列出或创建 Agent |
+| GET/PUT/DELETE | `/api/agents/{code}` | Agent 详情、更新或删除 |
+| GET | `/api/agents/{code}/prompt-preview` | 预览 Skill 与 JSON 输出约束注入后的提示词 |
+| GET/POST | `/api/workflows` | 列出或创建 Workflow |
+| GET/PUT/DELETE | `/api/workflows/{code}` | Workflow 详情、更新或删除 |
+| GET/POST | `/api/llm-endpoints` | 列出或新增数据库 LLM 接口配置 |
+| GET/PUT/DELETE | `/api/llm-endpoints/{code}` | 查询、更新或删除接口配置 |
+| ANY | `/api/skills/**` | 技能草稿、发布、归档、回滚与导入 |
+| ANY | `/api/mcp/servers/**` | MCP 服务器、工具目录与刷新 |
+| GET | `/api/tool-audits` | 管理员分页查询工具审计摘要 |
+| GET | `/api/tool-audits/{id}` | 管理员查看脱敏参数与限长结果 |
+| ANY | `/api/oauth-providers/**` | 退役入口，统一返回 `410 Gone`（改用 `/admin/api/oauth-providers`） |
+| ANY | `/api/admin-users/**` | 退役入口，统一返回 `410 Gone` |
+
+Skill 与 MCP 管理接口分别位于 `/api/skills` 和 `/api/mcp/servers`。这些管理
 读/写接口只接受独立 admin-web 签发的后台 Session Cookie，并按
-`workflow|agent|skill|mcp|llm|audit`.object/action 调用 Casbin。普通用户使用
-`/api/catalog`，该接口只返回 Workflow/Agent 公开摘要，不返回提示词或凭据。
+`workflow|agent|skill|mcp|llm|audit`.object/action 调用 Casbin。
 
 后台 API 写请求同时校验 Origin、后台 CSRF Cookie、Session 中的 CSRF 摘要和 Casbin
 权限。同一浏览器还存在普通用户 Session 时，后台调用使用

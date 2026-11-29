@@ -572,24 +572,17 @@ async def test_oauth_provider_api_update_accepts_null_scopes():
         )
         assert row is not None
         try:
-            # 直接调用管理 API 路由，确保 null scope 不会变成 500。
-            from app.api.routes.oauth_provider import update_provider
-            from app.schemas.oauth_provider import OAuthProviderUpdate
-
-            updated = await update_provider(
-                code,
-                OAuthProviderUpdate(scopes=None),
-                db=db,
-                admin=AdminPrincipal(
-                    kind="platform_super_admin",
-                    principal_id=1,
-                    user_id=None,
-                    tenant_id="default",
-                    username="superAdmin",
-                    session_id=1,
-                ),
+            # 走管理面 JSON API，确保 null scope 不会变成 500。
+            client, _account_id, _passwords, csrf = (
+                await _create_seeded_logged_in_super_admin()
             )
-            assert updated.scopes == []
+            resp = await client.put(
+                f"/admin/api/oauth-providers/{code}",
+                headers={"x-csrf-token": csrf},
+                json={"scopes": None},
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["item"]["scopes"] == []
             await db.refresh(row)
             assert row.scopes == ""
         finally:

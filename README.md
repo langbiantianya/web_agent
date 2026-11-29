@@ -40,6 +40,7 @@
 | 编辑工作流画布或排查流程校验 | [V4.8 Workflow 可视化编排器](app/design/v4.8-workflow-visual-editor.md) |
 | 配置 Agent 的 JSON 输出或结构要求 | [V4.9 Agent JSON 响应值配置](app/design/v4.9-agent-json-response.md) |
 | 迁移后台前端到 SvelteKit 或改管理面 API | [V4.10 后台前端迁移到 SvelteKit](app/design/v4.10-sveltekit-admin-ui.md) |
+| 排查客户端账号与管理账号的权限边界 | [V4.11 权限域分离](app/design/v4.11-account-separation.md) |
 | 接入 Skill 脚本或 MCP | [app/core/README.md](app/core/README.md#审批与工具) |
 | 部署脚本执行服务 | [deploy/README.md](deploy/README.md) |
 | 运行测试或压测 | [tests/README.md](tests/README.md) 与 [scripts/README.md](scripts/README.md) |

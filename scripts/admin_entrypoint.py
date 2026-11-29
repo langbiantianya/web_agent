@@ -39,6 +39,7 @@ from app.core.db_grants import (
     owned_tables,
     same_database,
 )
+from app.core.db_separation import enforce_separation
 
 DEFAULT_COMMAND = (
     "uvicorn",
@@ -165,6 +166,52 @@ def grant_shared_database_privileges(
                 pass
 
 
+def enforce_account_separation(
+    admin_url: str,
+    app_url: str,
+    *,
+    engine_factory=None,
+) -> object | None:
+    """同库部署时，收回客户端账号在**管理域表**上的权限。
+
+    这一步与「给新表补授权」是两件事：
+
+    - 补授权解决**客户端够不着**（表是管理账号建的）；
+    - 分离解决**客户端看得太多**（管理域表被宽授权授了出去）——
+      包括 ``super_admin_account`` 的口令摘要与
+      ``super_admin_password_reset`` 的待生效新口令。
+
+    权限操作必须用**管理账号**的连接：PG 撤别人的权限要求执行者是表的
+    owner。失败只记日志、不抛异常——管理端不该因为一次权限整理起不来，
+    但**必须留痕**（日志里写清楚还有哪些表没撤干净）。
+    """
+    if not same_database(admin_url, app_url):
+        return None
+    role = app_role_from_url(app_url)
+    if not role:
+        return None
+    factory = engine_factory or _default_engine
+    engine = None
+    try:
+        engine = factory(admin_url)
+        with engine.begin() as conn:
+            return enforce_separation(conn, role)
+    except Exception as exc:  # noqa: BLE001 - 分离失败不该把管理端拖下水
+        print(
+            f"[entrypoint] 账号权限域分离失败（客户端账号可能仍能读管理域表）："
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _default_engine(url: str):
     """按 URL 建一个同步引擎（只用于授权这一下）。"""
     from sqlalchemy import create_engine
@@ -180,6 +227,7 @@ def main(
     exec_to=os.execvp,
     granter=grant_shared_database_privileges,
     snapshot=owned_table_names,
+    separator=enforce_account_separation,
 ) -> int:
     """跑迁移，然后把进程换成 ``argv``。
 
@@ -240,9 +288,28 @@ def main(
                 flush=True,
             )
 
+        # 收回客户端账号在管理域表上的权限（宽授权的遗留）。
+        report = separator(admin_url, app_url)
+        if report is not None:
+            leaks = getattr(report, "leaks", ())
+            if leaks:
+                print(
+                    "[entrypoint] 警告：客户端账号仍可读管理域表："
+                    + "、".join(sorted(leaks)),
+                    file=sys.stderr,
+                    flush=True,
+                )
+            else:
+                print(
+                    "[entrypoint] 同库部署：客户端账号与管理账号已按权限域分离"
+                    "（管理域表不可读）",
+                    flush=True,
+                )
+
     exec_to(command[0], command)
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+

@@ -68,7 +68,9 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
   打开了但代理不覆盖该头则更糟（攻击者可以自己伪造分组键）。详见
   [V4.6 的「登录限频、失败记账与 provider 故障监控」](../app/design/v4.6-user-oauth-conversation.md)；
 - 使用 HTTPS 并保持 `ADMIN_SESSION_COOKIE_SECURE=true`；
-- 为 admin 与客户端配置独立数据库账号，限制客户端读取超级管理员密码摘要；
+- 为 admin 与客户端配置独立数据库账号，并用
+  `python -m scripts.separate_db_accounts --apply` 把两边的权限域分开
+  （客户端账号读不到超级管理员口令摘要等管理域数据）；
 - 不在客户端镜像中安装 Ludic、Argon2 管理页或短信 SDK。
 
 ## 同库部署：谁跑迁移，谁就是新表的 owner
@@ -90,6 +92,10 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 `super_admin_password_reset`（待生效的新口令）。把「我拥有的所有表」授给应用
 账号，等于把口令摘要交给客户端账号——部署要求里明写着「客户端不得读取超级
 管理员口令摘要」。所以只授**本次迁移新建的表**，其余一律不碰。
+
+补授权只解决「客户端够不着」，不解决「客户端看得太多」。因此迁移之后还会做
+一次**权限域分离**：撤掉客户端账号在管理域表上的全部权限（见下面的
+「权限域分离」一节）。
 
 另外 `alembic/env.py` 把迁移的 `search_path` 钉在 `public`：PG 默认是
 `"$user", public`，个人 schema 排在前面，迁移建出来的新表可能落进**应用根本
@@ -122,24 +128,59 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 分库会让管理端写进去的 Agent / Workflow / LLM 端点在客户端读不到，管理界面
 等于白做。
 
-| 账号 | 权限 | 职责 |
-| --- | --- | --- |
-| 管理端（`ADMIN_DATABASE_URL`） | 全部权限 | 读写所有表；**由它跑 `alembic upgrade head`** |
-| 客户端（`DATABASE_URL`） | 仅 DML（SELECT/INSERT/UPDATE/DELETE） | 运行期读写业务数据 |
+| 账号 | 变量 | 权限 | 职责 |
+| --- | --- | --- | --- |
+| 管理端（`webagent_admin`） | `ADMIN_DATABASE_URL` | 全部权限 | 读写所有表；**由它跑 `alembic upgrade head`** |
+| 客户端（`webagent`） | `DATABASE_URL` | **仅客户端域表的 DML**（SELECT/INSERT/UPDATE/DELETE） | 运行期读写业务数据 |
 
-客户端账号要额外 `REVOKE` 掉 `super_admin_account` 的读取权：客户端不需要
-超级管理员的口令摘要，能读就等于把口令摘要交给了运行期。
+## 权限域分离：客户端账号读不到管理域表
+
+两边的账号必须**各自独立**。客户端账号只需要业务数据的读写权；后台身份、
+Casbin 策略、超级管理员口令摘要这些**管理域**数据，客户端账号一条权限都
+不该有——能读 `super_admin_account` 的口令摘要，等于把后台口令交给运行期。
+
+管理域表的判定规则（`app/core/db_separation.py`）：
+
+- 表名以 `admin_` / `super_admin_` 开头；
+- 外加 `casbin_rule`、`oauth_role_mapping`、`authz_policy_version`。
+
+执行分离：
+
+```bash
+# 只体检：看客户端账号还能读哪些管理域表，不改任何权限
+python -m scripts.separate_db_accounts --check
+
+# 执行分离：撤销管理域权限、补齐客户端域权限、收回默认权限
+python -m scripts.separate_db_accounts --apply
+```
+
+管理容器启动时也会自动做一次（`scripts/admin_entrypoint.py`），所以**升级
+之后不必手工执行**；`--check` 用来随时体检。
+
+手工执行时的等价 SQL（**逐表**，不要用 `ON ALL TABLES`）：
 
 ```sql
--- 库由管理端账号持有；客户端账号只有 DML
-GRANT USAGE ON SCHEMA public TO webagent;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO webagent;
-REVOKE ALL ON TABLE super_admin_account FROM webagent;
+-- 管理账号是表的 owner，撤得掉客户端账号的权限
+REVOKE ALL PRIVILEGES ON TABLE public.super_admin_account FROM webagent;
+REVOKE ALL PRIVILEGES ON TABLE public.super_admin_password_reset FROM webagent;
+REVOKE ALL PRIVILEGES ON TABLE public.admin_user FROM webagent;
+-- ... 其余管理域表同理
+
+-- 客户端域表：读写
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_user TO webagent;
+-- ... 其余客户端域表同理（自增序列也要单独 GRANT）
+
+-- 防复发：以后管理账号新建的表不再自动带上客户端账号的权限
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM webagent;
 ```
 
 **迁移以管理端为准**：客户端账号没有 DDL 权限，它启动时那次
 `alembic upgrade head` 只在库**已经是 head** 时成立（空操作）。升级到含新
 迁移的版本时，先让管理端起来把结构迁完，客户端随后自动重试即可。
+
+**表 owner 仍归管理账号**：把客户端域表的 owner 改成客户端账号需要超级管理员
+或角色成员关系，属于 DBA 的一次性操作。功能上客户端账号靠显式 `GRANT` 拿到
+DML 权限，等价可用。
 
 ## 安全要求
 

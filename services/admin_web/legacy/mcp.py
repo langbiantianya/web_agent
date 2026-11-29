@@ -13,12 +13,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.deps import (
-    DbSession,
+from app.api.admin_deps import (
     McpReadDep,
     McpRefreshDep,
     McpWriteDep,
 )
+from app.api.deps import DbSession
 from app.core.crypto import encrypt
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.mcp.catalog import McpCatalogError, refresh_catalog

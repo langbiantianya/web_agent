@@ -7,8 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.main import create_app
-from tests.conftest import authenticate_admin
+from tests.conftest import admin_api_app, authenticate_admin
 
 ADMIN: dict[str, str] = {}
 
@@ -16,7 +15,7 @@ ADMIN: dict[str, str] = {}
 @pytest.fixture
 async def client():
     """启动真实应用生命周期。"""
-    app = create_app()
+    app = admin_api_app()
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -113,3 +112,5 @@ async def test_binary_resource_rollback_restores_exact_bytes(client):
     )
     assert revisions.status_code == 200
     assert any(item["binary_resource_count"] >= 1 for item in revisions.json())
+
+

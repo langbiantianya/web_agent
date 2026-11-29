@@ -6,7 +6,8 @@
 
 | 项 | 当前版本 | 状态 |
 | --- | --- | --- |
-| web_agent 主服务 | V4.10 | 基础实现完成 |
+| web_agent 主服务 | V4.11 | 基础实现完成 |
+| 客户端账号与管理账号分离 | V4.11 | 管理面路由迁到 admin-web；客户端账号在数据库层读不到管理域表 |
 | 后台前端迁移（SvelteKit） | V4.10 | 阶段 A（骨架 + 概览页）、阶段 B（agents / skills / mcp / llm / workflows 五页）与阶段 C（access 四页 + platform-admins / preferences / audit 三页）已完成并通过真实联调；旧 Ludic 页面通过「未匹配路由回退」共存；鉴权与授权仍只在 Python 侧 |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、JSON Schema、提示词层约束与服务端解析校验已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
@@ -45,6 +46,7 @@
 | [V4.8：Workflow 可视化编排器](../../app/design/v4.8-workflow-visual-editor.md) | 拖拽画布编排、节点 `label`、definition 顶层 `layout` 坐标、服务端校验端点与结构化问题定位、撤销重做与自动布局 |
 | [V4.9：Agent JSON 响应值配置](../../app/design/v4.9-agent-json-response.md) | 输出格式（text/json）、JSON Schema、提示词层硬约束与服务端解析校验 |
 | [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md) | SvelteKit 3 + Svelte 5 runes + Tailwind 4、管理面 JSON API、鉴权转发契约、i18n 词典、A–E 迁移阶段 |
+| [V4.11：客户端账号与管理账号的权限域分离](../../app/design/v4.11-account-separation.md) | 路由分域、管理面路由迁到 admin-web、数据库权限域分离与默认权限收回 |
 
 ### studio 服务
 

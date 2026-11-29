@@ -18,8 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.config.settings import settings
 from app.core.errors import redact_error_message
-from app.main import create_app
-from tests.conftest import authenticate_admin_sync
+from tests.conftest import admin_api_app, authenticate_admin_sync
 
 
 @pytest.fixture
@@ -29,7 +28,7 @@ def client():
     这几个用例打的是「请求进来之后、碰业务之前」的那几道关，起停 checkpointer
     与敏感词模型对它们没有影响；跳过 lifespan 也让用例更快。
     """
-    value = TestClient(create_app())
+    value = TestClient(admin_api_app())
     authenticate_admin_sync(value)
     return value
 
@@ -86,7 +85,7 @@ def test_skill_upload_path_keeps_global_limit_without_admin_session(
         "description": "太大",
         "body": "A" * (settings.max_request_bytes + 1024),
     }
-    r = TestClient(create_app()).post("/api/skills", json=payload)
+    r = TestClient(admin_api_app()).post("/api/skills", json=payload)
     assert r.status_code == 413, f"应 413，实际 {r.status_code}：{r.text[:200]}"
     assert r.json()["code"] == "payload_too_large"
 
@@ -117,7 +116,7 @@ def test_skill_upload_path_without_session_keeps_global_limit(
         "description": "太大",
         "body": "A" * (settings.max_request_bytes + 1024),
     }
-    r = TestClient(create_app()).post(
+    r = TestClient(admin_api_app()).post(
         "/api/skills",
         json=payload,
         headers={"X-Admin-Key": "wrong"},
@@ -287,3 +286,5 @@ def test_health_body_is_json_not_html(client: TestClient):
     r = client.get("/api/health")
     assert r.headers["content-type"].startswith("application/json")
     json.loads(r.text)
+
+

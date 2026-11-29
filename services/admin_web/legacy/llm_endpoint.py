@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import DbSession, LlmReadDep, LlmWriteDep
+from app.api.deps import DbSession
+from app.api.admin_deps import LlmReadDep, LlmWriteDep
 from app.core.crypto import encrypt
 from app.core.errors import ConflictError, NotFoundError
 from app.repo.agent_repo import agent_repo
