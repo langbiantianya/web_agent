@@ -9,6 +9,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 from sqlalchemy import pool
@@ -28,6 +29,22 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+
+def _pin_schema(connection: Connection) -> None:
+    """把迁移的 ``search_path`` 钉在 ``public``。
+
+    PG 的默认 ``search_path`` 是 ``"$user", public``——**个人 schema 排在前面**。
+    如果某个账号恰好有同名 schema，迁移建出来的新表就会落进那个 schema，
+    而应用侧按自己的 search_path 找表时**根本看不到它**（表存在，但应用像
+    没建过一样报「表不存在」）。
+
+    这里显式钉成 ``public``：应用侧的表都在那里，迁移与应用必须落在同一个
+    schema，否则「迁移成功」和「应用能用」是两件事。
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    connection.execute(text("SET search_path TO public"))
 
 
 def _configure(connection: Connection) -> None:
@@ -68,6 +85,7 @@ def run_migrations_offline() -> None:
 
 def _do_run_migrations(connection: Connection) -> None:
     """同步侧的迁移入口，供 ``run_sync`` 从 async 连接调用。"""
+    _pin_schema(connection)
     _configure(connection)
     with context.begin_transaction():
         context.run_migrations()

@@ -17,6 +17,12 @@
    对外服务。
 3. **迁移完 ``exec`` 掉自己**：让 uvicorn 直接成为容器里的主进程，SIGTERM
    才能传到它手上；留一层父进程会拖慢优雅停机，也是僵尸进程的来源。
+4. **同库部署时补授权**：``DATABASE_URL`` 与 ``ADMIN_DATABASE_URL`` 指向
+   **同一个库**、用两个账号时，谁跑迁移谁就是新表的 owner。管理账号跑迁移
+   建出来的新表，应用账号**没有权限**（PG 的权限是按表给的）——应用侧一访问
+   就是 ``permission denied``。所以同库时迁移完要把**自己拥有的表**上的读写
+   权限授予应用账号；分库时**不授**（让客户端账号能读管理端的表正是
+   「分库分账号」要禁止的）。
 """
 
 from __future__ import annotations
@@ -26,6 +32,8 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+
+from app.core.db_grants import app_role_from_url, grant_app_role, same_database
 
 DEFAULT_COMMAND = (
     "uvicorn",
@@ -89,12 +97,59 @@ def is_at_head(runner, env: Mapping[str, str]) -> bool:
     return bool(heads) and heads <= current
 
 
+def grant_shared_database_privileges(
+    admin_url: str,
+    app_url: str,
+    *,
+    engine_factory=None,
+) -> int:
+    """同库部署时，把管理账号拥有的表授权给应用账号。
+
+    **只在两个 URL 指向同一个库时才做**：分库部署下让客户端账号能读管理端的
+    表，正是「分库分账号」要禁止的事。
+
+    授权失败只记日志、不抛异常——它是补救措施，不该把管理端拖下水。
+    """
+    if not same_database(admin_url, app_url):
+        return 0
+    role = app_role_from_url(app_url)
+    if not role:
+        return 0
+    factory = engine_factory or _default_engine
+    engine = None
+    try:
+        engine = factory(admin_url)
+        with engine.begin() as conn:
+            return grant_app_role(conn, role)
+    except Exception:  # noqa: BLE001 - 授权失败不该让管理端起不来
+        print(
+            "[entrypoint] 补授权失败（应用账号可能访问不了管理端新建的表）",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 0
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _default_engine(url: str):
+    """按 URL 建一个同步引擎（只用于授权这一下）。"""
+    from sqlalchemy import create_engine
+
+    return create_engine(url)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
     environ: Mapping[str, str] | None = None,
     runner=subprocess.run,
     exec_to=os.execvp,
+    granter=grant_shared_database_privileges,
 ) -> int:
     """跑迁移，然后把进程换成 ``argv``。
 
@@ -136,6 +191,17 @@ def main(
                 )
                 return getattr(result, "returncode", 1) or 1
         print("[entrypoint] 迁移完成", flush=True)
+
+    # 同库部署的补救：管理账号建的表要能被应用账号访问（见模块 docstring 第 4 条）。
+    admin_url = resolve_database_url(env)
+    app_url = (env.get("DATABASE_URL") or "").strip()
+    if admin_url and app_url and same_database(admin_url, app_url):
+        granted = granter(admin_url, app_url)
+        if granted:
+            print(
+                f"[entrypoint] 同库部署：已把 {granted} 张表的读写权限授予应用账号",
+                flush=True,
+            )
 
     exec_to(command[0], command)
     return 0

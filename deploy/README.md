@@ -71,6 +71,28 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 - 为 admin 与客户端配置独立数据库账号，限制客户端读取超级管理员密码摘要；
 - 不在客户端镜像中安装 Ludic、Argon2 管理页或短信 SDK。
 
+## 同库部署：谁跑迁移，谁就是新表的 owner
+
+`DATABASE_URL` 与 `ADMIN_DATABASE_URL` 指向**同一个库**、用**两个账号**时，
+有一个坑：PG 的权限是**按表**给的，而**谁跑迁移谁就是新表的 owner**。
+
+管理容器跑迁移时新建的表归管理账号所有，应用账号**一条权限都没有**——
+表明明存在，应用侧却报「表不存在 / permission denied」。实测踩到过：
+迁移 `0022` 建的 `conversation_owner_event` 就是这么变成应用侧不可用的。
+
+现在的处理（`scripts/admin_entrypoint.py`）：
+
+- **同库**：管理容器迁移完，把**自己拥有的表**上的读写权限授予应用账号
+  （PG 逐表 `GRANT`，MySQL 库级 `GRANT`）；
+- **分库**：**不授**。让客户端账号能读管理端的表，正是「分库分账号」要禁止的。
+
+另外 `alembic/env.py` 把迁移的 `search_path` 钉在 `public`：PG 默认是
+`"$user", public`，个人 schema 排在前面，迁移建出来的新表可能落进**应用根本
+不会去看的 schema**——「迁移成功」和「应用能用」必须落在同一个 schema。
+
+**建议**：生产本来就该分库（两个 database、两个账号）。同库只是过渡形态，
+上面的处理保证它在过渡期不出事。
+
 ## Origin 转发：两种模式方向相反
 
 后台前端（`admin-ui`）把浏览器请求转发给 `admin-web` 时，要带上 `Origin`
