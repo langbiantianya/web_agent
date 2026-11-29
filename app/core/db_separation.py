@@ -184,6 +184,16 @@ def _quote_role(role: str) -> str:
     return '"' + role.replace('"', '""') + '"'
 
 
+def _quote_literal(value: str) -> str:
+    """把**值**安全地引起来（PG 的单引号）。
+
+    标识符（表名、列名）用双引号，**值**用单引号——两者不能混。序列查询里
+    的 ``t.relname in (...)`` 装的是值，写成双引号会被 PG 当成列名，报
+    ``column "xxx" does not exist``。
+    """
+    return "'" + value.replace("'", "''") + "'"
+
+
 def _sql(template: str, **kwargs: str) -> str:
     """把 SQL 模板填好参数。
 
@@ -251,7 +261,7 @@ def list_table_sequences(bind, tables: Iterable[str]) -> set[str]:
     dialect = bind.dialect.name
     if dialect != "postgresql":
         return set()
-    quoted = ", ".join(_quote_ident(name) for name in names)
+    quoted = ", ".join(_quote_literal(name) for name in names)
     rows = bind.execute(
         text(
             "select c.relname from pg_class c "

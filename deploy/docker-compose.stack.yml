@@ -63,13 +63,15 @@ services:
       # 容器网络内的服务名；写 IP 反而会被 NAT 绕回宿主机。
       STUDIO_EXEC_ADDR: studio:9000
       STUDIO_EXEC_REQUIRED: "true"
-      # 下面这些**不**在这里覆盖：`environment` 里的同名键会覆盖
-      # `env_file`，而 compose 的变量插值在没有 `--env-file .env` 时
-      # 会取到空串——空串照样是覆盖，于是 `ADMIN_DATABASE_URL` 被抹成空值，
-      # 管理端就退回跟客户端共用同一个 MySQL 库（管理端与客户端必须分库、
-      # 分账号，见 deploy/README.md 的「安全要求」）。`env_file` 已经在下面
-      # 把 `.env` 的值送进来了，这里再写一遍只会把「启动命令要带
-      # --env-file .env」变成硬依赖。
+      # 客户端容器**不持有**管理账号的连接串：V4.11 起管理面路由全部住在
+      # admin-web，客户端服务不再读管理域表，也就不需要那把钥匙。空串是
+      # 刻意的覆盖——`env_file` 里那份 `ADMIN_DATABASE_URL` 对客户端毫无
+      # 用处，留着只是把管理账号的口令带进客户端容器。
+      ADMIN_DATABASE_URL: ""
+      # 其余键**不**在这里覆盖：`environment` 里的同名键会覆盖 `env_file`，
+      # 而 compose 的变量插值在没有 `--env-file .env` 时会取到空串——空串
+      # 照样是覆盖。`env_file` 已经在下面把 `.env` 的值送进来了，这里再写
+      # 一遍只会把「启动命令要带 --env-file .env」变成硬依赖。
     depends_on:
       studio:
         condition: service_healthy

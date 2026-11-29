@@ -186,7 +186,9 @@ def test_list_table_sequences_inlines_names():
     conn = FakeConnection(tables=["app_user"], sequences=["app_user_id_seq"])
     assert list_table_sequences(conn, ["app_user"]) == {"app_user_id_seq"}
     statement = [s for s in conn.statements if "pg_depend" in s][0]
-    assert '"app_user"' in statement
+    # **值**用单引号：双引号会被 PG 当成列名（column "xxx" does not exist）
+    assert "'app_user'" in statement
+    assert '"app_user"' not in statement
 
 
 # --------------------------------------------------------------- 授权

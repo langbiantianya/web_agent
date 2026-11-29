@@ -29,7 +29,7 @@ COPY services/__init__.py ./services/__init__.py
 # 迁移在入口里跑（`scripts/admin_entrypoint.py`），所以 alembic 与 scripts 包
 # 都必须进镜像——少了任何一个，容器会在启动时才发现。
 COPY scripts/__init__.py scripts/admin_healthcheck.py scripts/bootstrap_superadmin.py \
-     scripts/admin_entrypoint.py ./scripts/
+     scripts/admin_entrypoint.py scripts/separate_db_accounts.py ./scripts/
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
 
