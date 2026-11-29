@@ -82,9 +82,14 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 
 现在的处理（`scripts/admin_entrypoint.py`）：
 
-- **同库**：管理容器迁移完，把**自己拥有的表**上的读写权限授予应用账号
-  （PG 逐表 `GRANT`，MySQL 库级 `GRANT`）；
+- **同库**：迁移**前**记下管理账号拥有的表，迁移**后**再记一次，**差集**就是
+  「这次新建的表」，**只给这批表**授读写权限（PG 逐表 `GRANT`）；
 - **分库**：**不授**。让客户端账号能读管理端的表，正是「分库分账号」要禁止的。
+
+**授权范围必须窄**：管理账号拥有 `super_admin_account`（口令摘要）与
+`super_admin_password_reset`（待生效的新口令）。把「我拥有的所有表」授给应用
+账号，等于把口令摘要交给客户端账号——部署要求里明写着「客户端不得读取超级
+管理员口令摘要」。所以只授**本次迁移新建的表**，其余一律不碰。
 
 另外 `alembic/env.py` 把迁移的 `search_path` 钉在 `public`：PG 默认是
 `"$user", public`，个人 schema 排在前面，迁移建出来的新表可能落进**应用根本

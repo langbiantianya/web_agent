@@ -112,6 +112,23 @@ def test_postgres_grant_only_covers_owned_tables():
     assert all("select" in s.lower() for s in grants)
 
 
+def test_postgres_grant_never_touches_sensitive_tables():
+    """只授权**明确点名**的表——管理端的敏感表绝不能顺手授出去。
+
+    管理账号拥有 ``super_admin_account``（口令摘要）与
+    ``super_admin_password_reset``；把它们授给客户端账号等于把口令摘要交出去，
+    直接违反部署要求。
+    """
+    conn = FakeConnection(tables=["conversation_owner_event", "super_admin_account"])
+    granted = grant_app_role(conn, "webagent", {"conversation_owner_event"})
+
+    assert granted == 1
+    grants = [s for s in conn.statements if s.lower().startswith("grant")]
+    assert len(grants) == 1
+    assert "conversation_owner_event" in grants[0]
+    assert "super_admin_account" not in grants[0]
+
+
 def test_grant_is_noop_on_sqlite():
     """SQLite 单用户，没有账号隔离这回事。"""
 
@@ -138,7 +155,7 @@ def test_entrypoint_grants_only_for_shared_database():
 
     calls: list[tuple[str, str]] = []
 
-    def fake_granter(admin_url: str, app_url: str) -> int:
+    def fake_granter(admin_url: str, app_url: str, *, new_tables=None) -> int:
         calls.append((admin_url, app_url))
         return 0
 
@@ -185,4 +202,5 @@ def _run(environ, granter):
         runner=fake_runner,
         exec_to=fake_exec,
         granter=granter,
+        snapshot=lambda url: set(),
     )

@@ -14,14 +14,26 @@
 
 ## 修法
 
-- **同库**：管理容器跑完迁移后，把**自己拥有的表**上的读写权限授予应用账号
-  （PG：`GRANT SELECT, INSERT, UPDATE, DELETE`；MySQL：库级 GRANT）。
-  管理账号是 owner，授得出。
+**只授权「这次迁移新建的表」**，不是「我拥有的所有表」。
+
+这个区别是安全边界：管理账号拥有 ``super_admin_account``（口令摘要）与
+``super_admin_password_reset``（待生效的新口令）——把「我拥有的所有表」授给
+应用账号，等于把口令摘要交给客户端账号，直接违反「客户端不得读取超级管理员
+口令摘要」这条部署要求。
+
+所以流程是：
+
+1. 迁移**前**记下当前账号拥有的表；
+2. 跑迁移；
+3. 迁移**后**再记一次，**差集**就是这次新建的表；
+4. 只对这批表授读写权限给应用账号。
+
+- **同库**：做上面这四步（应用账号必须能用它自己要的表）。
 - **分库**：**不授**。设计要求管理端与客户端分库分账号——让客户端账号能读
   管理端的表正是那条要求要禁止的。
 
-所以这里的第一件事是**判断两个 URL 是不是同一个库**（比 host/port/database，
-忽略账号与密码）。
+判断「是不是同一个库」要比 host/port/database，**忽略账号与密码**——同库不同
+账号正是需要被识别出来的那一种。
 """
 
 from __future__ import annotations
@@ -68,41 +80,63 @@ def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def grant_app_role(bind, app_role: str) -> int:
-    """把当前账号拥有的表上的读写权限授予应用账号。
+def owned_tables(bind) -> set[str]:
+    """列出当前账号**自己拥有**的表（public schema 里的普通表）。"""
+    dialect = bind.dialect.name
+    if dialect == "postgresql":
+        rows = bind.execute(
+            text(
+                "select c.relname from pg_class c "
+                "join pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = 'public' and c.relkind = 'r' "
+                "and pg_get_userbyid(c.relowner) = current_user"
+            )
+        ).fetchall()
+        return {row[0] for row in rows}
+    if dialect == "mysql":
+        rows = bind.execute(
+            text(
+                "select table_name from information_schema.tables "
+                "where table_schema = database() and table_type = 'BASE TABLE'"
+            )
+        ).fetchall()
+        return {row[0] for row in rows}
+    return set()
 
-    只处理**当前账号自己拥有的表**：PG 的 ``GRANT`` 要求授权者是 owner 或
-    持有 grant option，对别人的表授权会直接报错——那正好是我们想避免的
-    （同库部署下应用账号是业务表的主人，管理账号只是后来者）。
+
+def grant_app_role(bind, app_role: str, tables: set[str] | None = None) -> int:
+    """把指定表上的读写权限授予应用账号。
+
+    ``tables`` 为 ``None`` 时表示「当前账号拥有的所有表」——**只应在明确知道
+    这些表都可以给应用账号时用**（管理端的敏感表不在其中）。生产路径一律
+    传**明确的新建表集合**。
+
+    PG 的 ``GRANT`` 要求授权者是 owner 或持有 grant option，对别人的表授权
+    会直接报错——所以这里只处理当前账号拥有的表。
 
     Args:
         bind: 已建立的连接。
         app_role: 应用账号名（不含引号）。
+        tables: 要授权的表名集合；``None`` 表示当前账号拥有的所有表。
 
     Returns:
         实际授权的表数量。
     """
     dialect = bind.dialect.name
     if dialect == "postgresql":
-        return _grant_postgres(bind, app_role)
+        return _grant_postgres(bind, app_role, tables)
     if dialect == "mysql":
         return _grant_mysql(bind, app_role)
     # SQLite 单用户，没有账号隔离这回事。
     return 0
 
 
-def _grant_postgres(bind, app_role: str) -> int:
+def _grant_postgres(bind, app_role: str, tables: set[str] | None = None) -> int:
     """PG：逐表授权（只授权当前账号拥有的表）。"""
-    rows = bind.execute(
-        text(
-            "select c.relname from pg_class c "
-            "join pg_namespace n on n.oid = c.relnamespace "
-            "where n.nspname = current_schema() and c.relkind = 'r' "
-            "and pg_get_userbyid(c.relowner) = current_user"
-        )
-    ).fetchall()
+    owned = owned_tables(bind)
+    candidates = owned if tables is None else (owned & set(tables))
     granted = 0
-    for (table,) in rows:
+    for table in sorted(candidates):
         statement = (
             "grant {privileges} on table {schema}.{table} to {role}"
         ).format(

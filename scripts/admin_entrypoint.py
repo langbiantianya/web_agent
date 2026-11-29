@@ -33,7 +33,12 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
-from app.core.db_grants import app_role_from_url, grant_app_role, same_database
+from app.core.db_grants import (
+    app_role_from_url,
+    grant_app_role,
+    owned_tables,
+    same_database,
+)
 
 DEFAULT_COMMAND = (
     "uvicorn",
@@ -97,20 +102,44 @@ def is_at_head(runner, env: Mapping[str, str]) -> bool:
     return bool(heads) and heads <= current
 
 
+def owned_table_names(url: str, *, engine_factory=None) -> set[str]:
+    """列出该账号在目标库里拥有的表（失败时返回空集）。"""
+    factory = engine_factory or _default_engine
+    engine = None
+    try:
+        engine = factory(url)
+        with engine.begin() as conn:
+            return owned_tables(conn)
+    except Exception:  # noqa: BLE001 - 读不到就当作「没有」
+        return set()
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def grant_shared_database_privileges(
     admin_url: str,
     app_url: str,
     *,
+    new_tables: set[str] | None = None,
     engine_factory=None,
 ) -> int:
-    """同库部署时，把管理账号拥有的表授权给应用账号。
+    """同库部署时，把**这次迁移新建的表**授权给应用账号。
 
     **只在两个 URL 指向同一个库时才做**：分库部署下让客户端账号能读管理端的
     表，正是「分库分账号」要禁止的事。
 
+    ``new_tables`` 必须是**明确的新建表集合**：把「我拥有的所有表」授出去，
+    等于把 ``super_admin_account`` 的口令摘要交给客户端账号——那是明令禁止的。
+
     授权失败只记日志、不抛异常——它是补救措施，不该把管理端拖下水。
     """
     if not same_database(admin_url, app_url):
+        return 0
+    if not new_tables:
         return 0
     role = app_role_from_url(app_url)
     if not role:
@@ -120,7 +149,7 @@ def grant_shared_database_privileges(
     try:
         engine = factory(admin_url)
         with engine.begin() as conn:
-            return grant_app_role(conn, role)
+            return grant_app_role(conn, role, set(new_tables))
     except Exception:  # noqa: BLE001 - 授权失败不该让管理端起不来
         print(
             "[entrypoint] 补授权失败（应用账号可能访问不了管理端新建的表）",
@@ -150,6 +179,7 @@ def main(
     runner=subprocess.run,
     exec_to=os.execvp,
     granter=grant_shared_database_privileges,
+    snapshot=owned_table_names,
 ) -> int:
     """跑迁移，然后把进程换成 ``argv``。
 
@@ -157,6 +187,12 @@ def main(
     """
     env = dict(os.environ if environ is None else environ)
     command = list(DEFAULT_COMMAND if argv is None else argv)
+    admin_url = resolve_database_url(env)
+    app_url = (env.get("DATABASE_URL") or "").strip()
+    shared = bool(admin_url and app_url and same_database(admin_url, app_url))
+    # 迁移前先记下自己拥有哪些表：迁移后的差集就是「这次新建的表」，
+    # 也只有这批表才需要授给应用账号（见 db_grants 的模块说明）。
+    before_tables = snapshot(admin_url) if shared else set()
 
     if migrations_disabled(env):
         print("[entrypoint] ADMIN_MIGRATE_ON_START 已关闭，跳过数据库迁移", flush=True)
@@ -193,13 +229,14 @@ def main(
         print("[entrypoint] 迁移完成", flush=True)
 
     # 同库部署的补救：管理账号建的表要能被应用账号访问（见模块 docstring 第 4 条）。
-    admin_url = resolve_database_url(env)
-    app_url = (env.get("DATABASE_URL") or "").strip()
-    if admin_url and app_url and same_database(admin_url, app_url):
-        granted = granter(admin_url, app_url)
+    if shared:
+        after_tables = snapshot(admin_url)
+        new_tables = after_tables - before_tables
+        granted = granter(admin_url, app_url, new_tables=new_tables)
         if granted:
             print(
-                f"[entrypoint] 同库部署：已把 {granted} 张表的读写权限授予应用账号",
+                f"[entrypoint] 同库部署：已把本次新建的 {granted} 张表的读写权限"
+                "授予应用账号",
                 flush=True,
             )
 
