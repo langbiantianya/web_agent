@@ -35,6 +35,7 @@
 	--admin-accent: #2f6feb;
 	--admin-accent-contrast: #ffffff;
 	--admin-danger: #c0392b;
+	--admin-warning: #b26a00;
 	--admin-radius: 12px;
 }
 
@@ -48,6 +49,7 @@
 	--admin-accent: #0972d3;
 	--admin-accent-contrast: #ffffff;
 	--admin-danger: #d13212;
+	--admin-warning: #b26a00;
 	--admin-radius: 8px;
 }
 
@@ -61,6 +63,7 @@
 	--admin-accent: #6750a4;
 	--admin-accent-contrast: #ffffff;
 	--admin-danger: #b3261e;
+	--admin-warning: #9a6700;
 	--admin-radius: 16px;
 }
 
@@ -74,6 +77,7 @@
 	--admin-accent: #6ea8fe;
 	--admin-accent-contrast: #0b1017;
 	--admin-danger: #ff6b6b;
+	--admin-warning: #ffd166;
 }
 
 [data-admin-density='compact'] {
@@ -107,5 +111,6 @@ body {
 		--admin-accent: #6ea8fe;
 		--admin-accent-contrast: #0b1017;
 		--admin-danger: #ff6b6b;
+		--admin-warning: #ffd166;
 	}
 }

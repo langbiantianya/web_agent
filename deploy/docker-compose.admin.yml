@@ -1,8 +1,9 @@
 # 独立管理后台（admin-ui + admin-web）。默认仅绑定本机回环，由反向代理把
 # /admin/* 转发过来。
 #
-# **对外端口归 admin-ui**：它是后台前端（SvelteKit），接管 `/admin/*`——已迁的
-# 页面自己渲染，仍属 Python 的路径与尚未迁完的页面转发给 admin-web。
+# **对外端口归 admin-ui**：它是后台前端（SvelteKit），接管 `/admin/*` 的
+# 全部页面（登录页、业务页、错误页与工作流画布）。**Python 不再渲染任何页面**，
+# 只有认证动作与 OAuth 回调由服务端转发给 admin-web。
 # admin-web 只在 compose 网络内可达，排查时用 `127.0.0.1:8011` 直连。
 services:
   admin-ui:

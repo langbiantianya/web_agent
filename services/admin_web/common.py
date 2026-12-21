@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
 from ludic.web import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
 from app.models.admin_control import (
@@ -37,7 +37,6 @@ from services.admin_web.security import (
     request_csrf_cookie,
     request_session_token,
 )
-from services.admin_web.views import error_page
 
 
 def json_response_no_store(
@@ -189,31 +188,6 @@ def unauthorized() -> RedirectResponse:
     return response
 
 
-def not_found() -> Any:
-    """返回无页面权限错误页，并使用真实 HTTP 404。"""
-    return html_error(
-        title_text="Page not found",
-        message="The requested management page is unavailable.",
-        status_code=404,
-    )
-
-
-def html_error(
-    *, title_text: str, message: str, status_code: int
-) -> HTMLResponse:
-    """把 Ludic 错误页包装为带状态码的 Starlette 响应。"""
-    return HTMLResponse(
-        str(
-            error_page(
-                title_text=title_text,
-                message=message,
-                status_hint=status_code,
-            )
-        ),
-        status_code=status_code,
-    )
-
-
 def tenant_id_of(principal: AdminPrincipal) -> str:
     """返回后台主体当前操作的租户。"""
     return principal.tenant_id or settings.auth_default_tenant or "default"
@@ -335,7 +309,7 @@ def business_redirect(path: str, notice: str = "", error: str = "") -> RedirectR
 __all__ = [
     "origin_ok", "safe_next", "callback_uri", "append_query", "principal_of",
     "preference_of", "authenticated", "with_auth", "require_csrf",
-    "login_redirect", "unauthorized", "not_found", "html_error",
+    "login_redirect", "unauthorized",
     "tenant_id_of", "flash_from_query", "undo_id_from_query", "as_bool", "csv_list",
     "json_object", "can_edit_resource", "operation_authorized",
     "business_redirect",

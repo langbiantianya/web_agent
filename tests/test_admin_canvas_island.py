@@ -1,13 +1,14 @@
-"""Workflow 画布的 island 片段页（V4.10 阶段 D）。
+"""画布已迁进 SvelteKit：Python 侧不再提供片段页、静态脚本或样式。
 
-锁住三件事：
+V4.10 阶段 D 曾把画布做成 Python 渲染的 island 片段
+（``/admin/workflows/{code}/canvas``），再由 SvelteKit 外壳用 iframe 承载。
+画布整体迁进 SvelteKit 之后：
 
-1. ``/admin/workflows/{code}/canvas`` 返回的是**不带外壳**的片段页——
-   导航、顶栏由 SvelteKit 那一层负责，画布自己带齐样式与脚本；
-2. 画布的**写路径没变**：保存表单仍然指向 ``/admin/workflows/{code}/update``，
-   但落点回到片段页（否则 iframe 里会跳进整页）；
-3. 整页版本 ``/admin/workflows/{code}`` 随 Ludic 视图层一起退休：
-   画布只剩片段页这一条入口。
+1. 旧片段页、旧表单端点（``/admin/workflows/{code}/update``、
+   ``/admin/workflows/validate``）与 ``/admin/static/*`` 都必须 404；
+2. Python 只剩 JSON API：详情（含图定义 + 可用 Agent）、校验、保存；
+3. 所有响应（含 JSON API）统一 ``X-Frame-Options: DENY`` /
+   ``frame-ancestors 'none'``——Python 侧不再有需要被 iframe 嵌入的页面。
 """
 
 from __future__ import annotations
@@ -101,73 +102,84 @@ async def _seed_workflow(client: httpx.AsyncClient) -> tuple[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_canvas_fragment_has_no_shell_but_keeps_island() -> None:
-    """片段页：没有导航外壳，但画布 DOM、脚本与 CSRF 都在。"""
+async def test_canvas_page_and_assets_are_gone() -> None:
+    """旧的画布片段页、页面路由、表单端点与静态资源都必须 404。"""
+    client = await _client()
+    code, agent_code = await _seed_workflow(client)
+    csrf = client.cookies.get(super_csrf_cookie_name()) or ""
+    try:
+        for path in (
+            f"/admin/workflows/{code}/canvas",
+            f"/admin/workflows/{code}",
+            "/admin/static/workflow-editor.js",
+            "/admin/static/workflow-editor-core.js",
+            "/admin/static/workflow-editor.css",
+            "/admin/static/admin.css",
+            "/admin/static/admin-ui.js",
+            "/admin/login",
+        ):
+            response = await client.get(path)
+            assert response.status_code == 404, f"{path} 仍是 Python 页面：{response.status_code}"
+
+        # 旧的画布表单写路径也不该活着。
+        old_update = await client.post(
+            f"/admin/workflows/{code}/update",
+            data={"csrf_token": csrf, "definition": "{}"},
+        )
+        assert old_update.status_code == 404, old_update.text
+        old_validate = await client.post(
+            "/admin/workflows/validate",
+            json={"csrf_token": csrf, "definition": {"nodes": [], "edges": []}},
+        )
+        assert old_validate.status_code == 404, old_validate.text
+    finally:
+        async with AdminSessionLocal() as db:
+            await workflow_repo.delete(db, code)
+            await agent_repo.delete(db, agent_code)
+            await db.commit()
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_workflow_detail_api_feeds_the_sveltekit_canvas() -> None:
+    """画布需要的三样东西都在详情 JSON 里：图定义、可用 Agent、写权限。"""
     client = await _client()
     code, agent_code = await _seed_workflow(client)
     try:
-        response = await client.get(f"/admin/workflows/{code}/canvas")
+        response = await client.get(f"/admin/api/workflows/{code}")
         assert response.status_code == 200, response.text
-        text = response.text
+        payload = response.json()
+        item = payload["item"]
+        assert item["definition"]["nodes"][0]["agentCode"] == agent_code
+        assert isinstance(payload["agents"], list)
+        assert any(agent["code"] == agent_code for agent in payload["agents"])
+        assert payload["canWrite"] is True
+    finally:
+        async with AdminSessionLocal() as db:
+            await workflow_repo.delete(db, code)
+            await agent_repo.delete(db, agent_code)
+            await db.commit()
+        await client.aclose()
 
-        # 画布本体
-        assert 'id="workflow-editor-canvas"' in text
-        assert 'id="workflow-editor-inspector"' in text
-        # 画布脚本与样式
-        assert "/admin/static/workflow-editor.js" in text
-        assert "/admin/static/workflow-editor-core.js" in text
-        assert "/admin/static/workflow-editor.css" in text
-        assert "/admin/static/admin.css" in text
-        # 写路径没变，落点回到片段页
-        assert f'action="/admin/workflows/{code}/update"' in text
-        assert f'value="/admin/workflows/{code}/canvas"' in text
-        assert 'name="csrf_token"' in text
 
-        # **没有**外壳：导航与顶栏归 SvelteKit 那一层
-        assert 'class="sidebar"' not in text
-        assert "nav-link" not in text
-
-        # 要能被同源的 SvelteKit 外壳用 iframe 承载：默认的 DENY 会让
-        # 浏览器直接拒绝渲染这一帧（表现为 iframe 里「拒绝连接」）。
-        assert response.headers.get("x-frame-options") == "SAMEORIGIN"
-        assert "frame-ancestors 'self'" in response.headers.get(
+@pytest.mark.asyncio
+async def test_python_responses_deny_framing() -> None:
+    """Python 侧不再有可嵌入页面：所有响应都禁止被 iframe 承载。"""
+    client = await _client()
+    try:
+        response = await client.get("/admin/api/session")
+        assert response.status_code == 200, response.text
+        assert response.headers.get("x-frame-options") == "DENY"
+        assert "frame-ancestors 'none'" in response.headers.get(
             "content-security-policy", ""
         )
     finally:
-        async with AdminSessionLocal() as db:
-            await workflow_repo.delete(db, code)
-            await agent_repo.delete(db, agent_code)
-            await db.commit()
         await client.aclose()
 
 
 @pytest.mark.asyncio
-async def test_only_the_fragment_route_is_left() -> None:
-    """Ludic 视图层下线后，画布只剩片段页这一条入口。
-
-    整页画布（``/admin/workflows/{code}``）随视图层一起退休：页面由
-    SvelteKit 渲染，外壳归它管，Python 侧不再提供整页。
-    """
-    client = await _client()
-    code, agent_code = await _seed_workflow(client)
-    try:
-        fragment = await client.get(f"/admin/workflows/{code}/canvas")
-        assert fragment.status_code == 200, fragment.text
-        assert 'id="workflow-editor-canvas"' in fragment.text
-
-        page = await client.get(f"/admin/workflows/{code}")
-        assert page.status_code == 404, page.text
-    finally:
-        async with AdminSessionLocal() as db:
-            await workflow_repo.delete(db, code)
-            await agent_repo.delete(db, agent_code)
-            await db.commit()
-        await client.aclose()
-
-
-@pytest.mark.asyncio
-async def test_canvas_fragment_requires_login() -> None:
-    """未登录拿不到画布片段。"""
+async def test_canvas_api_requires_login() -> None:
+    """未登录拿不到画布需要的 JSON。"""
     from services.admin_web.app import app as admin_asgi_app
 
     client = httpx.AsyncClient(
@@ -176,7 +188,7 @@ async def test_canvas_fragment_requires_login() -> None:
         follow_redirects=False,
     )
     try:
-        response = await client.get("/admin/workflows/whatever/canvas")
-        assert response.status_code in (302, 303, 404)
+        response = await client.get("/admin/api/workflows/whatever")
+        assert response.status_code == 401
     finally:
         await client.aclose()

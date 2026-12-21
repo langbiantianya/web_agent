@@ -1,22 +1,18 @@
 """管理端应用装配。
 
-路由与页面已按业务域拆到 ``services.admin_web.routes`` 与
-``services.admin_web.views`` 两个包里；这里只负责把应用组装起来：
-创建 app、装生命周期、加中间件、挂静态资源、注册路由。
+路由已按业务域拆到 ``services.admin_web.routes``；这里只负责把纯 JSON /
+认证 API 应用组装起来：创建 app、装生命周期、加中间件、注册路由。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from ludic.web import LudicApp, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
-from starlette.staticfiles import StaticFiles
 
 from app.core.oauth_login_guard import start_attempt_cleanup, stop_attempt_cleanup
 from services.admin_web.accounts import (
@@ -29,7 +25,6 @@ from services.admin_web.rbac import casbin_service
 from services.admin_web.registry import seed_registry
 
 logger = logging.getLogger(__name__)
-STATIC_DIR = Path(__file__).with_name("static")
 
 
 def _ensure_app_logging() -> None:
@@ -104,13 +99,8 @@ async def _notify_password(**kwargs):
 
 
 app = LudicApp(lifespan=lifespan)
-app.mount("/admin/static", StaticFiles(directory=str(STATIC_DIR)), name="admin-static")
 app.state.admin_password_sender = _notify_password
 
-
-#: 画布片段页的路径。它要能被**同源**的 SvelteKit 外壳以 iframe 承载，
-#: 所以这两条响应头与其它后台页面不同——见 ``security_headers``。
-CANVAS_FRAGMENT = re.compile(r"^/admin/workflows/[^/]+/canvas$")
 
 _CSP_BASE = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; "
@@ -119,33 +109,19 @@ _CSP_BASE = (
 
 
 async def security_headers(request: Request, call_next):
-    """添加后台安全响应头。
+    """给纯 JSON / 重定向的管理端响应加防嵌入与安全响应头。
 
-    **画布片段页是唯一的例外**：它要被 SvelteKit 的画布外壳用 ``<iframe>``
-    承载，因此允许被**同源**文档嵌入（``frame-ancestors 'self'``）。
-    跨源仍然拒绝——片段页里有 CSRF 令牌与画布状态，别的站点框住它没有好处。
+    Python 只提供管理面 API、会话 Cookie 与 OAuth 重定向，不再返回任何
+    SvelteKit 页面；因此所有响应都不应被嵌入。
     """
     response: Response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
-    if CANVAS_FRAGMENT.match(request.url.path):
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        response.headers["Content-Security-Policy"] = (
-            _CSP_BASE + "frame-ancestors 'self'"
-        )
-    else:
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            _CSP_BASE + "frame-ancestors 'none'",
-        )
-    if response.headers.get("content-type", "").startswith("text/html"):
-        response.headers.setdefault("Cache-Control", "no-store")
-    elif request.url.path.startswith("/admin/static/"):
-        # 静态资源只要求「再验证」（ETag/Last-Modified 命中就是 304），不要求
-        # 重新下载：不给这个头，浏览器会按启发式新鲜度直接复用缓存，页面行为
-        # 就会和刚部署的代码对不上（例如新加的按钮点了没反应）。
-        response.headers.setdefault("Cache-Control", "no-cache")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        _CSP_BASE + "frame-ancestors 'none'",
+    )
     return response
 
 
@@ -153,12 +129,9 @@ app.add_middleware(BaseHTTPMiddleware, dispatch=security_headers)
 
 from services.admin_web import routes
 
-# 既有测试从本模块导入这两个纯函数；它们随工作流域搬到 workflow_canvas
-# 与 workflow_validation 模块，这里保留导入点，避免既有调用方失效。
-from services.admin_web.routes.workflow_canvas import (  # noqa: F401
-    _definition_errors,
-)
+# 既有测试从本模块导入这两个纯函数；页面层下线后仍保留导入点。
 from services.admin_web.workflow_validation import (  # noqa: F401
+    _definition_errors,
     _pydantic_message,
 )
 

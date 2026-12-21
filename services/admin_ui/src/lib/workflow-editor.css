@@ -1,3 +1,102 @@
+/* 画布页面把旧令牌映射到 SvelteKit 的新主题变量，CSS 其余部分沿用原实现。 */
+.workflow-editor-page {
+  --color-bg-surface: var(--admin-surface);
+  --color-bg-subtle: var(--admin-surface-2);
+  --color-border: var(--admin-border);
+  --color-text-primary: var(--admin-text);
+  --color-text-secondary: var(--admin-text-muted);
+  --color-accent: var(--admin-accent);
+  --color-accent-text: var(--admin-accent-contrast);
+  --color-danger: var(--admin-danger);
+  --color-warning: var(--admin-warning);
+  --radius-surface: var(--admin-radius);
+}
+
+.workflow-editor-page .surface {
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  padding: 14px;
+}
+
+.workflow-editor-page .status-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  color: var(--admin-text-muted);
+  font-size: 0.75rem;
+}
+
+.workflow-editor-page .block-muted {
+  display: block;
+  color: var(--admin-text-muted);
+}
+
+.workflow-editor-page .btn {
+  border: 1px solid var(--admin-border);
+  border-radius: calc(var(--admin-radius) * 0.65);
+  background: var(--admin-surface);
+  color: var(--admin-text);
+  padding: 0.45rem 0.75rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.workflow-editor-page .btn:hover:not(:disabled) {
+  background: var(--admin-surface-2);
+}
+
+.workflow-editor-page .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.workflow-editor-page .btn-primary {
+  border-color: var(--admin-accent);
+  background: var(--admin-accent);
+  color: var(--admin-accent-contrast);
+}
+
+.workflow-editor-page .btn-secondary {
+  background: var(--admin-surface);
+}
+
+.workflow-editor-page .btn-danger {
+  border-color: var(--admin-danger);
+  color: var(--admin-danger);
+}
+
+.workflow-editor-page .btn-small {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.75rem;
+}
+
+.workflow-editor-page h2,
+.workflow-editor-page h3 {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--admin-text-muted);
+}
+
+.workflow-editor-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-editor-page .workflow-agent-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--admin-border);
+  font-size: 0.78rem;
+}
+
 /* Workflow 画布编排器。颜色一律走 admin.css 已有的 CSS 变量，
    这样三套主题与日夜模式自动跟随，不另起一套调色板。 */
 

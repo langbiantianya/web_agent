@@ -156,12 +156,13 @@ python -m scripts.seed
 uvicorn app.main:app --reload
 ```
 
-服务启动后可以访问：
+服务启动后可以访问（**Python 进程不返回任何前端页面**，`GET /` 是 404；
+页面由两个 SvelteKit 服务渲染，完整栈见 `deploy/docker-compose.stack.yml`）：
 
-- 功能验证台：<http://127.0.0.1:8000/>
-- 后台管理（独立 admin-web）：<http://127.0.0.1:8001/admin/>
 - OpenAPI：<http://127.0.0.1:8000/docs>
 - 健康检查：<http://127.0.0.1:8000/api/health>
+- 客户端验证台（client-ui，宿主 8000 归它）：<http://127.0.0.1:8000/>
+- 后台管理（admin-ui，宿主 8001 归它）：<http://127.0.0.1:8001/admin/>
 
 ## 数据库与密钥
 

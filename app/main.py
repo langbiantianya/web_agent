@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
 from redis.exceptions import RedisError
 
 from app import __version__
@@ -267,13 +265,14 @@ async def _close_resources() -> None:
 
 
 def create_app() -> FastAPI:
-    """应用工厂：装配 CORS、路由、验证台静态页与统一异常处理器。
+    """应用工厂：装配 CORS、路由与统一异常处理器。
 
     抽成工厂而非在模块顶层堆配置，是为了让测试能造多个互不干扰的实例。工厂
     只做装配，不含业务逻辑。
 
-    注意根路由 ``/`` 是**有条件注册**的：``web/index.html`` 不存在（比如生产镜像
-    不带 web/ 目录）就不注册，此时 GET / 走 FastAPI 默认的 404，而不是启动报错。
+    **不提供任何前端页面**：客户端验证台由独立的 SvelteKit 服务
+    （``services/client_ui``）渲染，管理端页面由 ``services/admin_ui`` 渲染；
+    本进程只提供 ``/api/*``、``/auth/*`` 与文档端点。``GET /`` 因此是 404。
     """
     app = FastAPI(
         title="多 Agent 协作服务",
@@ -328,25 +327,6 @@ def create_app() -> FastAPI:
             return response
         finally:
             reset_traceparent(token)
-
-    # ------------------------------------------------- 静态页（验证台 / 后台）
-    # 单文件、无构建步骤；同源提供，方便直接验证 SSE 续传等行为。
-    web_dir = Path(__file__).resolve().parents[1] / "web"
-    web_index = web_dir / "index.html"
-    if web_index.exists():
-
-        @app.get("/", include_in_schema=False)
-        async def verification_page() -> FileResponse:
-            """功能验证台：直接返回单文件页面 ``web/index.html``。
-
-            刻意做成同源、无构建步骤、零外部依赖：它要用来验证 SSE 续传、心跳、
-            断线重连这些行为，任何跨域代理或打包产物都会干扰 EventSource 的真实
-            时序。返回 FileResponse 而非 HTMLResponse，是让浏览器自己带
-            ETag / 304，改了页面也不用强刷。
-
-            ``include_in_schema=False``：内部验证工具，不属于对外 API 契约。
-            """
-            return FileResponse(web_index)
 
     # ------------------------------------------------------ 统一异常处理
     register_error_handlers(app)

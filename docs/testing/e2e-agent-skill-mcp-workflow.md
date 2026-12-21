@@ -179,7 +179,7 @@ studio 跑脚本。所以「工具真的被调了」反过来证明「技能真�
 ## 5. 怎么跑
 
 ```bash
-# 1) 部署（改了 app/ scripts/ web/ 都要重建镜像）
+# 1) 部署（改了 app/ scripts/ 要重建 web-client；前端改动重建 client-ui / admin-ui）
 cd /docker/web-agent-stack
 docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build web-client
 

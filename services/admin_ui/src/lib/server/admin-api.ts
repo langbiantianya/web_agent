@@ -31,6 +31,7 @@ import type {
 	LlmEndpoint,
 	LlmInput,
 	LlmListPayload,
+	LoginProvider,
 	MappingItem,
 	OAuthProviderListPayload,
 	MappingListPayload,
@@ -44,8 +45,11 @@ import type {
 	RoleListPayload,
 	SkillInput,
 	SkillListPayload,
+	WorkflowEditorAgent,
 	WorkflowInput,
-	WorkflowListPayload
+	WorkflowListPayload,
+	WorkflowSaveInput,
+	WorkflowValidationResult
 } from '#lib/types';
 import { adminApiBaseUrl } from '#lib/server/config';
 import type { OriginPolicy } from '#lib/server/origin';
@@ -63,6 +67,9 @@ export class AdminApiError extends Error {
 	/** 字段级错误：字段名 → 可直接展示的说明。 */
 	readonly fieldErrors: Record<string, string>;
 
+	/** 结构化错误列表（例如工作流图定义校验失败）。 */
+	readonly errors: unknown[];
+
 	/**
 	 * 构造错误。
 	 *
@@ -75,13 +82,15 @@ export class AdminApiError extends Error {
 		status: number,
 		message: string,
 		code = '',
-		fieldErrors: Record<string, string> = {}
+		fieldErrors: Record<string, string> = {},
+		errors: unknown[] = []
 	) {
 		super(message);
 		this.name = 'AdminApiError';
 		this.status = status;
 		this.code = code || inferCode(status);
 		this.fieldErrors = fieldErrors;
+		this.errors = errors;
 	}
 }
 
@@ -128,19 +137,22 @@ export async function adminFetch<T>(
 		let message = `管理端接口返回 ${response.status}`;
 		let code = '';
 		let fieldErrors: Record<string, string> = {};
+		let errors: unknown[] = [];
 		try {
 			const payload = (await response.json()) as {
 				message?: string;
 				code?: string;
 				fieldErrors?: Record<string, string>;
+				errors?: unknown[];
 			};
 			if (payload?.message) message = payload.message;
 			if (payload?.code) code = payload.code;
 			if (payload?.fieldErrors) fieldErrors = payload.fieldErrors;
+			if (Array.isArray(payload?.errors)) errors = payload.errors;
 		} catch {
 			// 响应体不是 JSON：用状态码兜底，不把原文透给前端。
 		}
-		throw new AdminApiError(response.status, message, code, fieldErrors);
+		throw new AdminApiError(response.status, message, code, fieldErrors, errors);
 	}
 	return (await response.json()) as T;
 }
@@ -167,6 +179,14 @@ export async function loadOriginPolicy(): Promise<OriginPolicy> {
 	} catch {
 		return { mode: 'host', origins: [] };
 	}
+}
+
+/** 读取管理端登录页可用的 OAuth 供应商。 */
+export async function loadLoginProviders(): Promise<LoginProvider[]> {
+	const payload = await adminFetch<{ providers: LoginProvider[] }>(
+		'/admin/api/login-providers'
+	);
+	return payload.providers ?? [];
 }
 
 /** 读取当前会话摘要；未登录时返回 null。 */
@@ -593,21 +613,62 @@ export async function deleteOAuthProvider(
 	);
 }
 
-/**
- * 取单个工作流（含图定义）。
- *
- * 画布 island 自己会读图定义（它在 iframe 里向 Python 直接请求），这里的
- * 详情只用来渲染外壳上的名称、状态与节点数。
- */
+/** 取单个工作流、画布 Agent 列表与当前写权限。 */
 export async function loadWorkflowDetail(
 	cookie: string,
 	code: string
-): Promise<AdminWorkflowDetail> {
-	const result = await adminFetch<{ item: AdminWorkflowDetail }>(
+): Promise<{
+	workflow: AdminWorkflowDetail;
+	agents: WorkflowEditorAgent[];
+	canWrite: boolean;
+}> {
+	const result = await adminFetch<{
+		item: AdminWorkflowDetail;
+		agents?: WorkflowEditorAgent[];
+		canWrite?: boolean;
+	}>(`/admin/api/workflows/${encodeURIComponent(code)}`, { cookie });
+	return {
+		workflow: result.item,
+		agents: result.agents ?? [],
+		canWrite: Boolean(result.canWrite)
+	};
+}
+
+/** 保存工作流元信息与完整图定义。 */
+export async function saveWorkflowDefinition(
+	cookie: string,
+	csrfToken: string,
+	code: string,
+	input: WorkflowSaveInput
+): Promise<AdminWorkflow> {
+	const result = await adminFetch<{ ok?: boolean; item: AdminWorkflow }>(
 		`/admin/api/workflows/${encodeURIComponent(code)}`,
-		{ cookie }
+		{
+			method: 'PUT',
+			cookie,
+			csrfToken,
+			body: JSON.stringify(input)
+		}
 	);
 	return result.item;
+}
+
+/** 调用 Python 的图定义校验 API。 */
+export async function validateWorkflowDefinition(
+	cookie: string,
+	csrfToken: string,
+	definition: Record<string, unknown>,
+	locale: string
+): Promise<WorkflowValidationResult> {
+	return await adminFetch<WorkflowValidationResult>(
+		'/admin/api/workflows/validate',
+		{
+			method: 'POST',
+			cookie,
+			csrfToken,
+			body: JSON.stringify({ definition, locale })
+		}
+	);
 }
 
 /** 新建工作流。 */

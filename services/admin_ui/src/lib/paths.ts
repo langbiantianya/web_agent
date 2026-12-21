@@ -11,7 +11,7 @@
 /** 后台公开路径前缀。 */
 export const ADMIN_BASE = '/admin';
 
-/** 指向仍由 Python 提供的页面。 */
+/** 指向仍由 Python 提供的认证/后端端点（不是页面）。 */
 export function pythonPath(path: string): string {
 	return `${ADMIN_BASE}${path.startsWith('/') ? path : `/${path}`}`;
 }
@@ -19,30 +19,23 @@ export function pythonPath(path: string): string {
 /**
  * 指向 SvelteKit 自己的路由。
  *
- * 与 {@link pythonPath} 分开，是为了让「这条链接归谁处理」在代码里一眼
- * 看得出：Python 独占的页面（登录、OAuth 供应商、旧画布）走前者，
- * 已经迁过来的页面走后者。
+ * 与 {@link pythonPath} 分开，是为了让「这条路径归谁处理」在代码里一眼
+ * 看得出：SvelteKit 页面与接口走后者，Python 的认证/OAuth 后端动作走前者。
  */
 export function appPath(path: string): string {
 	return `${ADMIN_BASE}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 /**
- * 仍由 Python **独占**的路径前缀（相对 base）。
+ * 仍由 Python 独占的后端路径前缀（相对 base）。
  *
- * 这些路径不归 SvelteKit 管：登录、OAuth 回调、静态资源与登出走的是
- * Python 的会话体系；`/workflows/validate` 是画布 island 的**实时校验协议**
- * 端点。
- *
- * 最后一条尤其要留意：画布页是 `/admin/workflows/{code}`，SvelteKit 的
- * 动态路由 `/admin/workflows/[code]` 会把 `/admin/workflows/validate`
- * 一并吃掉——那正是画布提交校验请求的地址。撞上了，校验就会静默失败
- * （画布上只剩一句「校验没完成」）。所以它必须显式列在这里。
+ * 这些不是页面：登录页、错误页和管理员业务页都由 SvelteKit 渲染。这里只
+ * 保留必须由 Python 执行的认证动作——会话 Cookie、CSRF 与 OAuth 回调都在
+ * Python 侧。未列出的路径一律交给 SvelteKit（未知路径渲染 404 错误页）。
  */
 export const PYTHON_OWNED_PATHS = [
-	'/login',
+	'/login/super-admin',
+	'/login/oauth',
 	'/auth',
-	'/static',
-	'/logout',
-	'/workflows/validate'
+	'/super-admin/forgot-password'
 ];

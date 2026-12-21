@@ -1,10 +1,5 @@
 [
   {
-    "methods": [],
-    "name": "admin-static",
-    "path": "/admin/static"
-  },
-  {
     "methods": [
       "GET",
       "HEAD"
@@ -17,8 +12,8 @@
       "GET",
       "HEAD"
     ],
-    "name": "login_get",
-    "path": "/admin/login"
+    "name": "admin_login_providers",
+    "path": "/admin/api/login-providers"
   },
   {
     "methods": [
@@ -51,25 +46,10 @@
   },
   {
     "methods": [
-      "GET",
-      "HEAD"
-    ],
-    "name": "workflow_canvas_get",
-    "path": "/admin/workflows/{code}/canvas"
-  },
-  {
-    "methods": [
       "POST"
     ],
-    "name": "workflows_validate",
-    "path": "/admin/workflows/validate"
-  },
-  {
-    "methods": [
-      "POST"
-    ],
-    "name": "workflows_update",
-    "path": "/admin/workflows/{code}/update"
+    "name": "forgot_password",
+    "path": "/admin/super-admin/forgot-password"
   },
   {
     "methods": [
@@ -278,6 +258,13 @@
     ],
     "name": "api_workflows_list",
     "path": "/admin/api/workflows"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "name": "api_workflows_validate",
+    "path": "/admin/api/workflows/validate"
   },
   {
     "methods": [

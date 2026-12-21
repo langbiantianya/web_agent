@@ -7,15 +7,16 @@
  *
  * 归属顺序（先匹配先生效）：
  *
- * 1. **Python 独占路径**（`/login`、`/auth`、`/logout`、`/static`）：反向代理。
- *    会话 Cookie、CSRF、Argon2 校验和审计都还在那边，代理时把 `Set-Cookie`
- *    原样带回浏览器，登录态才不会丢。
- * 2. **公开路径**（`/admin/health`）：本服务自己的存活探针。
- * 3. **未匹配到 SvelteKit 路由的路径**：回退给 Python。这条是**增量迁移的
- *    关键**——已迁的页面由 SvelteKit 渲染，没迁的仍然走旧的 Ludic 页面，
- *    用户看不出区别，也随时能把某个页面切回去。
- * 4. **已匹配的 SvelteKit 路由**：本服务处理。先装载会话，没登录就 302 到
- *    登录页。
+ * 1. **Python 认证动作**（`/login/super-admin`、`/login/oauth`、`/auth`、
+ *    `/super-admin/forgot-password`）：反向代理。会话 Cookie、CSRF、
+ *    Argon2 校验和审计都在那边，代理时把 `Set-Cookie` 原样带回浏览器。
+ * 2. **公开路径**（`/admin/health`、`/admin/login`）：不装载会话、不跳转。
+ *    `/admin/health` 由 `routes/health/+server.ts` 回答；`/admin/login` 由
+ *    SvelteKit 的登录页渲染。
+ * 3. **其余路径**：只由 SvelteKit 处理。**Python 不再渲染任何页面**，所以
+ *    这里不再把未匹配路径回退给 Python——未知路径渲染 SvelteKit 的 404。
+ * 4. **需要登录的 SvelteKit 路由**：先装载会话，没登录就 303 到登录页。
+ *    登出由本服务的 `routes/logout/+server.ts` 带服务端 CSRF 调用 Python。
  */
 
 import { redirect } from '@sveltejs/kit';
@@ -29,7 +30,7 @@ import { PYTHON_OWNED_PATHS, pythonPath } from '#lib/paths';
 const PYTHON_OWNED = PYTHON_OWNED_PATHS.map((path) => pythonPath(path));
 
 /** 无需登录即可访问的路径（相对 base）。 */
-const PUBLIC_PATHS = [pythonPath('/health')];
+const PUBLIC_PATHS = [pythonPath('/health'), pythonPath('/login')];
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
@@ -44,16 +45,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return await resolve(event);
 	}
 
-	// 3) 没有匹配到 SvelteKit 路由：回退给 Python 的旧页面
-	if (event.route.id === null) {
-		return await proxy(event);
-	}
-
-	// 4) 装载会话
+	// 3) 装载会话
 	const cookie = event.request.headers.get('cookie') ?? '';
 	event.locals.session = await loadSession(cookie);
 
-	// 5) 未登录：页面请求回登录页
+	// 4) 未登录：页面请求回登录页
 	if (!event.locals.session && event.request.method === 'GET') {
 		redirect(303, pythonPath('/login'));
 	}

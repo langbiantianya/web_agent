@@ -20,23 +20,29 @@
 
 ## 迁移状态
 
-后台前端正从 **Ludic SSR + 手写 DOM JS** 迁到这里，分 A–E 五个阶段推进，
-每个阶段都能单独回退（关掉本容器，反向代理直指 `admin-web` 即可）。
+迁移**已完成**（V4.10 阶段 A–E + 画布收尾）：**所有页面**都由本工程渲染——
+登录页、业务页、错误页与工作流画布。`admin-web` 只剩管理面 JSON API 与认证
+动作，**不再渲染任何前端页面**（没有 `views/`，也没有 `/admin/static`）。
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | A | 工程骨架、主题令牌、i18n 词典、会话装载、概览页 | ✅ 已完成（含与真实 admin-web 的联调） |
 | B | 资源页（agents / skills / mcp / llm / workflows） | ✅ 已完成（五页全部迁移） |
 | C | 访问控制页（pages / components / roles / mappings / platform-admins / preferences / audit） | ✅ 已完成（七页全部迁移，含浏览器实测） |
-| D | workflow 画布作为 island 接入（**不重写画布**） | ✅ 已完成（`/admin/workflows/{code}` 外壳 + `<iframe>` 承载 Python 的画布片段页） |
-| E | 下线 Ludic 视图层 | ✅ 已完成（`admin-web` 收敛为纯 JSON API + 登录页 + 画布 island） |
+| D | workflow 画布 | ✅ 已完成（画布 DOM 与交互直接由本工程渲染；脚本在 `static/workflow-editor*.js`） |
+| E | 下线 Ludic 视图层，登录页与画布收尾 | ✅ 已完成（`admin-web` 收敛为纯 JSON API + 认证动作） |
 
-**新旧共存的仲裁点在 `src/hooks.server.ts`**：路径落在 Python 独占清单里就
-代理给 Python；没匹配到 SvelteKit 路由的路径也回退给 Python——所以没迁的
-页面仍然可用，某个页面删掉对应路由就自动切回旧实现。
+**归属仲裁点在 `src/hooks.server.ts`**：
 
-设计与取舍见 [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md)，
-剩余阶段在 [TODO](../../docs/design/TODO.md) 里跟踪。
+- `PYTHON_OWNED_PATHS`（`/login/super-admin`、`/login/oauth`、`/auth`、
+  `/super-admin/forgot-password`）在服务端转发给 `admin-web`——会话 Cookie、
+  CSRF、Argon2 校验与 OAuth 回调都在 Python 侧；
+- `/admin/health` 与 `/admin/login` 是公开路径：不装载会话、不跳转；
+- 其余路径**只由 SvelteKit 处理**，未知路径渲染 404 错误页（不再回退给 Python）；
+- 登出由 `routes/logout/+server.ts` 带服务端 CSRF 调用 Python，再把清理
+  Cookie 原样带回浏览器。
+
+设计与取舍见 [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md)。
 
 ## 本地运行
 
@@ -45,8 +51,8 @@ npm install
 ADMIN_API_BASE_URL=http://127.0.0.1:8001 npm run dev
 ```
 
-打开 <http://127.0.0.1:5173/admin/>。未登录会被 302 到 Python 的登录页
-（`/admin/login`），由 SvelteKit 代理过去。
+打开 <http://127.0.0.1:5173/admin/>。未登录会被 303 到登录页
+（`/admin/login`，由本工程渲染）。
 
 ## 部署
 
@@ -55,8 +61,8 @@ ADMIN_API_BASE_URL=http://127.0.0.1:8001 npm run dev
 
 容器编排在 `deploy/docker-compose.stack.yml` 与
 `deploy/docker-compose.admin.yml`。**对外端口归本容器**（`8001` → 容器内
-`3000`）：它接管 `/admin/*`，已迁的页面自己渲染，仍属 Python 的路径与
-尚未迁完的页面转发回 `admin-web`；`admin-web` 只在 compose 网络内可达。
+`3000`）：它接管 `/admin/*` 的**全部页面**，只有 Python 独占的认证动作与
+OAuth 回调在服务端转发给 `admin-web`；`admin-web` 只在 compose 网络内可达。
 
 两个环境变量：
 
@@ -89,18 +95,25 @@ src/
 ├── lib/
 │   ├── i18n.ts                # 双语词典（构建期固定，不做运行时 DOM 翻译）
 │   ├── types.ts               # 与 /admin/api/* 对齐的类型
+│   ├── workflow-editor.css    # 画布样式（由旧 admin_web/static 迁入）
 │   ├── server/admin-api.ts    # 服务端转发客户端
 │   └── components/            # 壳层与通用组件
-└── routes/
-    ├── +layout.server.ts      # 会话 + 语言
-    ├── +layout.svelte         # 壳层（侧栏 + 顶栏）
-    ├── +page.svelte           # 概览
-    ├── agents/ skills/ mcp/ llm/ workflows/   # 资源页
-    ├── workflows/[code]/        # 画布外壳（iframe 承载 Python 的画布片段页）
-    ├── access/pages|components|roles|mappings/  # 访问控制
-    ├── platform-admins/ preferences/ audit/     # 其余三页
-    ├── locale/+server.ts      # 语言切换
-    └── ...
+├── routes/
+│   ├── +layout.server.ts      # 会话 + 语言
+│   ├── +layout.svelte         # 壳层（侧栏 + 顶栏）；登录页用 bare 布局
+│   ├── +error.svelte          # 全局错误页
+│   ├── +page.svelte           # 概览
+│   ├── login/                 # 登录页（OAuth / 超管密码 / 忘记密码）
+│   ├── logout/+server.ts      # 登出（带服务端 CSRF 调 Python）
+│   ├── health/+server.ts      # 健康探针
+│   ├── agents/ skills/ mcp/ llm/ workflows/   # 资源页
+│   ├── workflows/validate/+server.ts          # 画布实时校验（转发 Python API）
+│   ├── workflows/[code]/                      # 画布页（DOM 直接渲染）
+│   ├── workflows/[code]/save/+server.ts       # 画布保存（转发 Python API）
+│   └── access/pages|components|roles|mappings/, platform-admins/, preferences/, audit/
+└── static/
+    ├── workflow-editor-core.js  # 画布纯逻辑（无 DOM 依赖）
+    └── workflow-editor.js       # 画布 DOM/SVG 渲染与交互
 ```
 
 ## 删除后能撤销

@@ -18,7 +18,7 @@ from app.core.crypto import decrypt, encrypt
 from app.core.oidc import (
     OIDCError, exchange_code, resolve_provider_endpoints, verify_id_token,
 )
-from app.models.admin_control import AdminSession, SuperAdminSession
+from app.models.admin_control import AdminSession, SuperAdminAccount, SuperAdminSession
 from app.models.base import utcnow
 from app.models.oauth import OAuthLoginAttempt, OAuthProvider
 from services.admin_web.accounts import (
@@ -27,8 +27,8 @@ from services.admin_web.accounts import (
 )
 from services.admin_web.audit import audit_principal_action, record_admin_audit
 from services.admin_web.common import (
-    append_query, callback_uri, login_redirect, origin_ok, principal_of,
-    require_csrf, safe_next,
+    append_query, callback_uri, json_response_no_store, login_redirect,
+    origin_ok, principal_of, require_csrf, safe_next,
 )
 from services.admin_web.db import AdminSessionLocal
 from services.admin_web.oauth_admin import (
@@ -43,7 +43,6 @@ from services.admin_web.security import (
     clear_super_admin_cookies, set_admin_session_cookies,
     set_oauth_binding_cookie, set_super_session_cookies, token_hash,
 )
-from services.admin_web.views import login_page
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +64,10 @@ def register(app: Any) -> None:
             )
         return JSONResponse({"status": "ok", "service": "admin-web"})
 
-    @app.get("/admin/login")
-    async def login_get(request: Request):
-        """渲染管理员登录页。"""
+    @app.get("/admin/api/login-providers")
+    async def admin_login_providers():
+        """列出允许管理端登录的 OAuth 供应商（SvelteKit 登录页读取）。"""
         async with AdminSessionLocal() as db:
-            existing = await principal_of(db, request)
-            if existing is not None:
-                return RedirectResponse("/admin/", status_code=303)
             providers = list(
                 await db.scalars(
                     sa.select(OAuthProvider)
@@ -83,13 +79,13 @@ def register(app: Any) -> None:
                     .order_by(OAuthProvider.code)
                 )
             )
-        error = request.query_params.get("error")
-        notice = request.query_params.get("notice")
-        message = notice or error
-        return login_page(
-            providers=providers,
-            flash=message,
-            flash_kind="warn" if error else "info",
+        return json_response_no_store(
+            {
+                "providers": [
+                    {"code": provider.code, "displayName": provider.display_name}
+                    for provider in providers
+                ]
+            }
         )
 
     @app.post("/admin/login/super-admin")

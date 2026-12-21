@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADMIN_BASE, PYTHON_OWNED_PATHS, appPath, pythonPath } from '#lib/paths';
 
 describe('后台路径', () => {
-	it('Python 独占页面走 pythonPath', () => {
+	it('后端端点路径走 pythonPath', () => {
 		expect(pythonPath('/login')).toBe('/admin/login');
 		expect(pythonPath('login')).toBe('/admin/login');
 	});
@@ -20,16 +20,17 @@ describe('后台路径', () => {
 });
 
 describe('Python 独占路径', () => {
-	it('画布的实时校验端点必须独占', () => {
-		// SvelteKit 的 /admin/workflows/[code] 会把 /admin/workflows/validate
-		// 一起吃掉；不显式列出来，画布的校验请求就会打到 SvelteKit 路由上，
-		// 表现为「校验没完成」而没有任何报错。
-		expect(PYTHON_OWNED_PATHS).toContain('/workflows/validate');
-	});
-
-	it('登录与登出仍然归 Python', () => {
+	it('只代理认证/OAuth 后端动作，不代理登录页面', () => {
+		expect(PYTHON_OWNED_PATHS).not.toContain('/login');
+		expect(PYTHON_OWNED_PATHS).not.toContain('/static');
+		expect(PYTHON_OWNED_PATHS).not.toContain('/workflows/validate');
 		expect(PYTHON_OWNED_PATHS).toEqual(
-			expect.arrayContaining(['/login', '/auth', '/logout', '/static'])
+			expect.arrayContaining([
+				'/login/super-admin',
+				'/login/oauth',
+				'/auth',
+				'/super-admin/forgot-password'
+			])
 		);
 	});
 });

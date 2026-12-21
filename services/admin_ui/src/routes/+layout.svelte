@@ -12,11 +12,10 @@
 	const session = $derived(data.session);
 
 	$effect(() => {
-		if (session) {
-			document.documentElement.dataset.adminTheme = session.preferences.theme;
-			document.documentElement.dataset.adminColorMode = session.preferences.colorMode;
-			document.documentElement.dataset.adminDensity = session.preferences.density;
-		}
+		document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en';
+		document.documentElement.dataset.adminTheme = session?.preferences.theme ?? 'fluent';
+		document.documentElement.dataset.adminColorMode = session?.preferences.colorMode ?? 'system';
+		document.documentElement.dataset.adminDensity = session?.preferences.density ?? 'comfortable';
 	});
 </script>
 
@@ -25,20 +24,26 @@
 	<title>{t(locale, 'app.title')}</title>
 </svelte:head>
 
-<div class="flex min-h-screen">
-	<Sidebar
-		pages={session?.pages ?? []}
-		{locale}
-		titleFor={(code, fallback) => pageTitle(locale, code, fallback)}
-		groupFor={(group, fallback) => groupTitle(locale, group, fallback)}
-	/>
-	<div class="flex min-w-0 flex-1 flex-col">
-		<Topbar principal={session?.principal} {locale} />
-		<main class="flex-1 p-6">
-			{@render children()}
-		</main>
+{#if data.bare}
+	<main class="min-h-screen">
+		{@render children()}
+	</main>
+{:else}
+	<div class="flex min-h-screen">
+		<Sidebar
+			pages={session?.pages ?? []}
+			{locale}
+			titleFor={(code, fallback) => pageTitle(locale, code, fallback)}
+			groupFor={(group, fallback) => groupTitle(locale, group, fallback)}
+		/>
+		<div class="flex min-w-0 flex-1 flex-col">
+			<Topbar principal={session?.principal} {locale} />
+			<main class="flex-1 p-6">
+				{@render children()}
+			</main>
+		</div>
 	</div>
-</div>
+{/if}
 
 <style>
 	:global(body) {

@@ -1,7 +1,8 @@
 """管理面 JSON API —— 工作流资源（V4.10）。
 
-锁住两件事：**图定义只有画布这一条写路径**（管理面 API 只改名称与
-描述，不改图），以及新建时初始 Agent 必须真实存在且已启用。
+锁住两件事：**不带 definition 的更新只改元信息、不碰图定义**（画布
+保存时才带 definition 走整图校验），以及新建时初始 Agent 必须真实存在
+且已启用。
 """
 
 from __future__ import annotations
@@ -132,8 +133,8 @@ async def test_workflow_crud_round_trip() -> None:
         await client.aclose()
 
 
-async def test_workflow_update_does_not_touch_definition() -> None:
-    """改名称不能动图定义。"""
+async def test_workflow_metadata_update_does_not_touch_definition() -> None:
+    """只改名称（不带 definition）不能动图定义。"""
     client = await _client()
     code = f"wf-{uuid.uuid4().hex[:8]}"
     agent_code = f"agent-{uuid.uuid4().hex[:8]}"
@@ -170,12 +171,13 @@ async def test_workflow_update_does_not_touch_definition() -> None:
         updated = await client.put(
             f"/admin/api/workflows/{code}",
             headers=_headers(client),
-            json={"name": "新名", "definition": {"nodes": []}},
+            json={"name": "新名"},
         )
         assert updated.status_code == 200, updated.text
         after = (await client.get(f"/admin/api/workflows/{code}")).json()["item"]
         assert after["name"] == "新名"
-        # 传入的 definition 被忽略：图仍然由画布独占写路径。
+        # 不带 definition 的更新不碰图定义（带 definition 的整图保存见
+        # tests/test_admin_workflow_canvas.py）。
         assert after["definition"] == before["definition"]
     finally:
         async with AdminSessionLocal() as db:

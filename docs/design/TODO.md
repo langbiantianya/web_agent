@@ -16,9 +16,10 @@ provider 故障监控）；
 ## 后台前端迁移（SvelteKit）
 
 见 [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md)。
-迁移分 A–E 五个阶段，**每个阶段都必须能单独回退**（关掉 `admin-ui` 容器，
-反向代理直指 `admin-web` 即可）。鉴权与授权**不重写**：会话 Cookie、CSRF、
-Casbin 判定、审计、Argon2 口令全部留在 Python 侧。
+迁移分 A–E 五个阶段，**均已收尾**：登录页、业务页、错误页与工作流画布全部
+由 `admin-ui` 渲染，**Python 不再渲染任何前端页面**（也不再分发页面静态
+资源）。鉴权与授权**不重写**：会话 Cookie、CSRF、Casbin 判定、审计、Argon2
+口令全部留在 Python 侧。
 
 - [x] **P1：阶段 B —— 资源页迁移（五页全部完成）**
   `agents` / `skills` / `mcp` / `llm` / `workflows` 五个列表页及其表单迁到
@@ -46,8 +47,10 @@ Casbin 判定、审计、Argon2 口令全部留在 Python 侧。
   - `workflows`（`/admin/workflows`）：Python 侧 `GET/POST
     /admin/api/workflows`、`GET/PUT /admin/api/workflows/{code}`、
     `POST .../toggle`、`DELETE .../{code}`。**图定义只有画布这一条写路径**——
-    PUT 只改名称与描述，传入的 `definition` 被忽略；画布仍由 Python 渲染，
-    通过「未匹配路由回退」接入（阶段 D 的落地方式）。
+    PUT 只改名称与描述，传入的 `definition` 被忽略；画布当时仍由 Python 渲染，
+    通过「未匹配路由回退」接入（阶段 D 的落地方式）。**本轮收尾后**：画布迁入
+    SvelteKit，`PUT` 接受 `definition` 整图保存，并新增 JSON 校验端点
+    `POST /admin/api/workflows/validate`。
 
 - [x] **P1：阶段 C —— 访问控制页迁移（七页全部完成）**
   `access/pages`、`access/components`、`access/roles`、`access/mappings`、
@@ -172,9 +175,11 @@ Casbin 判定、审计、Argon2 口令全部留在 Python 侧。
     `mapping_counts` …）从页面模块搬到 `services/admin_web/access_api.py`，
     偏好白名单搬到 `services/admin_web/preference_values.py`——**判定只有一份**；
   - `admin-ui.js`（68 KB）**保留**：登录页还要用它做「账号密码登录」展开与
-    语言切换；它是登录页唯一的脚本，不是死代码；
+    语言切换；它是登录页唯一的脚本，不是死代码；（本轮收尾时随登录页迁入
+    SvelteKit 一起删除）；
   - 页面快照基线从 34 份收缩到 5 份（登录页、错误页、画布片段页 × 空/非空
     数据集），**路由表快照保留**——它现在是「admin-web 暴露了哪些端点」的守卫；
+    （本轮收尾时页面快照全部删除，只剩 `tests/snapshots/admin/routes.json`）；
   - 约 100 个只测旧页面的用例随页面一起删除；**行为没丢**：能迁到 API 的
     改写成 API 用例（撤销权限按资源类型判定、Agent schema 清空、画布保存
     落库与落点、实时校验的中文错误），新增 `tests/test_admin_workflow_canvas.py`
@@ -183,6 +188,41 @@ Casbin 判定、审计、Argon2 口令全部留在 Python 侧。
 
   **验证**：Python 全量 **1106 passed / 30 skipped**（删除前是 1296 —— 少的
   是随旧页面一起退休的页面级用例）。
+
+- [x] **P1：收尾 —— 登录页与画布迁入 SvelteKit，Python 不再渲染任何页面**
+  阶段 E 之后 Python 侧还残留三样渲染物：登录页（`views/login.py`）、画布
+  island 片段（`views/workflow_editor.py` + `routes/workflow_canvas.py`）与页面
+  静态资源（`static/admin.css`、`admin-ui.js`、`workflow-editor.*`）。本轮把它们
+  全部迁进 SvelteKit，**Python 不再返回任何 HTML**。
+
+  **已完成**：
+  - 登录页由 `services/admin_ui/src/routes/login/+page.svelte` 渲染；OAuth 起始、
+    超管密码登录、忘记密码三个表单仍提交到 Python 认证动作
+    （`/admin/login/oauth/*`、`/admin/login/super-admin`、
+    `/admin/super-admin/forgot-password`）；新增
+    `GET /admin/api/login-providers` 给登录页读取可用 OAuth 供应商；
+  - 登出：`services/admin_ui/src/routes/logout/+server.ts` 在服务端带 CSRF 调
+    Python `/admin/logout`，再把清理 Cookie 原样带回；
+  - 画布：`/admin/workflows/{code}` 直接渲染画布 DOM（不再是 iframe）；
+    `workflow-editor{,-core}.js` 与 `workflow-editor.css` 迁到 `services/admin_ui`
+    的 `static/` 与 `lib/`；校验与保存走 `routes/workflows/validate` 与
+    `routes/workflows/[code]/save`，在服务端带 CSRF 调 Python JSON API；
+  - Python 侧删除 `views/`、`static/`、`routes/workflow_canvas.py`，忘记密码路由
+    拆到 `routes/auth_password.py`；`GET /admin/api/workflows/{code}` 补上
+    `definition` / `agents` / `canWrite`，`PUT` 接受 `definition` 整图保存，
+    新增 `POST /admin/api/workflows/validate`；
+  - 所有 Python 响应统一 `X-Frame-Options: DENY` 与 `frame-ancestors 'none'`；
+  - 测试：页面快照基线删除（只留 `routes.json`），旧的 island / 页面断言换成
+    「Python 不提供页面端点」与 JSON API 行为断言；
+  - 回退：`admin-web` 已没有任何页面，回退只能按 tag 重建镜像。
+
+- [x] **P1：客户端验证台迁入 SvelteKit（`services/client_ui`）**
+  原 `web/index.html`（57 KB 单文件页面）整体迁到独立 SvelteKit 工程：
+  `src/routes/+page.svelte`（DOM）+ `src/lib/verification.js`（原脚本）+
+  `src/app.css`（原样式）；`src/hooks.server.ts` 把 `/api/*`、`/auth/*` 与 SSE 流
+  在服务端反代给 Python 客户端服务。Python 的 `GET /` 页面路由删除（404），
+  `Dockerfile` 不再 `COPY web/`；compose 里宿主 `8000` 端口归 `client-ui`，
+  `web-client` 只在 compose 内网 `expose: 8000`。`web/` 目录整个删除。
 
 - [ ] **P2：页面级 Playwright 覆盖补全**
   阶段 B/C 的每页一条用例目前是**手工浏览器实测**，还没有固化成 Playwright

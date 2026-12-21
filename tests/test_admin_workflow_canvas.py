@@ -1,20 +1,17 @@
-"""画布 island 的协议端点（V4.10 阶段 E）。
+"""画布迁进 SvelteKit 之后的协议端点（JSON API）。
 
-Ludic 视图层下线后，画布是 Python 侧**唯一**还渲染 DOM 的东西，它靠三个
-端点活着：
+画布 DOM 与交互全部在 SvelteKit 里，Python 侧只保留两个 JSON 端点：
 
-- ``GET /admin/workflows/{code}/canvas``——片段页；
-- ``POST /admin/workflows/validate``——实时校验；
-- ``POST /admin/workflows/{code}/update``——保存。
+- ``POST /admin/api/workflows/validate``——实时校验，不写库；
+- ``PUT /admin/api/workflows/{code}``——带 ``definition`` 时校验并保存整张图。
 
-图定义的**唯一写路径**就是第三个端点，所以它的行为必须被钉住：坐标、
-label、inputTemplate 原样落库；校验不过时留在画布上（返回 JSON 错误），
-而不是把管理员还没保存的图丢掉。
+图定义的**写路径**就是第二个端点，所以它的行为必须被钉住：坐标、label、
+inputTemplate 原样落库；校验不过时回 400 + 逐条错误（``ok: false``），
+管理员在画布上还没保存的图不会被静默丢掉。
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 
 import pytest
@@ -77,7 +74,7 @@ async def _seed_workflow() -> tuple[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_canvas_update_persists_layout_and_label() -> None:
+async def test_canvas_save_persists_layout_and_label() -> None:
     """保存后 layout 坐标与节点 label 必须原样落库。"""
     client, _, _, csrf = await _client()
     code, agent_code = await _seed_workflow()
@@ -99,23 +96,19 @@ async def test_canvas_update_persists_layout_and_label() -> None:
         },
     }
     try:
-        updated = await client.post(
-            f"/admin/workflows/{code}/update",
-            data={
-                "csrf_token": csrf,
+        updated = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={
                 "name": "Layout Flow",
                 "description": "",
-                "enabled": "1",
-                "definition": json.dumps(definition, ensure_ascii=False),
-                "next": f"/admin/workflows/{code}/canvas",
+                "enabled": True,
+                "definition": definition,
+                "locale": "zh-CN",
             },
         )
-        assert updated.status_code == 303, updated.text
-        # 保存成功要回到画布并带上可见反馈。
-        assert (
-            updated.headers["location"]
-            == f"/admin/workflows/{code}/canvas?notice=updated"
-        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["ok"] is True
         async with AdminSessionLocal() as db:
             row = await db.scalar(
                 sa.select(Workflow).where(Workflow.code == code)
@@ -127,39 +120,36 @@ async def test_canvas_update_persists_layout_and_label() -> None:
             }
             assert row.definition["layout"]["viewport"]["scale"] == 1.5
             assert row.definition["nodes"][0]["label"] == "意图识别"
+            assert row.definition["inputTemplate"] == "问：{{user_input}}"
     finally:
         await client.aclose()
 
 
 @pytest.mark.asyncio
-async def test_canvas_update_reports_errors_to_json_clients() -> None:
-    """画布是 fetch 提交的：校验不过要回 JSON，留在画布上。"""
+async def test_canvas_save_reports_errors_as_json() -> None:
+    """校验不过要回 400 + 逐条错误，让画布留在原地标红。"""
     client, _, _, csrf = await _client()
-    code, agent_code = await _seed_workflow()
+    code, _agent_code = await _seed_workflow()
     try:
-        response = await client.post(
-            f"/admin/workflows/{code}/update",
-            data={
-                "csrf_token": csrf,
+        response = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={
                 "name": "Layout Flow",
                 "description": "",
-                "enabled": "1",
-                "definition": json.dumps(
-                    {
-                        "entry": "step1",
-                        "nodes": [
-                            {
-                                "id": "step1",
-                                "type": "agent",
-                                "agentCode": "does-not-exist",
-                            }
-                        ],
-                        "edges": [],
-                    },
-                    ensure_ascii=False,
-                ),
+                "enabled": True,
+                "definition": {
+                    "entry": "step1",
+                    "nodes": [
+                        {
+                            "id": "step1",
+                            "type": "agent",
+                            "agentCode": "does-not-exist",
+                        }
+                    ],
+                    "edges": [],
+                },
             },
-            headers={"Accept": "application/json"},
         )
         assert response.status_code == 400, response.text
         payload = response.json()
@@ -170,16 +160,38 @@ async def test_canvas_update_reports_errors_to_json_clients() -> None:
 
 
 @pytest.mark.asyncio
+async def test_canvas_save_requires_definition_object() -> None:
+    """definition 不是 JSON 对象时也必须回 400，而不是 500。"""
+    client, _, _, csrf = await _client()
+    code, _agent_code = await _seed_workflow()
+    try:
+        response = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={
+                "name": "Layout Flow",
+                "enabled": True,
+                "definition": ["not", "an", "object"],
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["ok"] is False
+        assert response.json()["errors"]
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_canvas_validate_reports_definition_errors() -> None:
     """实时校验：图不合法时给出错误，合法时给出 ok。"""
     client, _, _, csrf = await _client()
-    code, agent_code = await _seed_workflow()
+    _code, agent_code = await _seed_workflow()
     try:
         # 边指向不存在的节点 → 图不合法
         bad = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "step1",
                     "nodes": [
@@ -200,9 +212,9 @@ async def test_canvas_validate_reports_definition_errors() -> None:
         assert bad.json()["errors"]
 
         good = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "step1",
                     "nodes": [
@@ -223,12 +235,33 @@ async def test_canvas_validate_reports_definition_errors() -> None:
 
 
 @pytest.mark.asyncio
-async def test_canvas_fragment_missing_workflow_returns_404() -> None:
-    """不存在的编排返回 404，不泄露存在性差异。"""
-    client, _, _, _ = await _client()
+async def test_canvas_validate_requires_a_definition_object() -> None:
+    """缺 definition / 形状不对时回 400，不让校验端点 500。"""
+    client, _, _, csrf = await _client()
     try:
-        response = await client.get("/admin/workflows/does-not-exist/canvas")
-        assert response.status_code == 404
+        for payload in ({}, {"definition": None}, {"definition": "x"}):
+            response = await client.post(
+                "/admin/api/workflows/validate",
+                headers={"x-csrf-token": csrf},
+                json=payload,
+            )
+            assert response.status_code == 400, (payload, response.text)
+            assert response.json()["ok"] is False
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_canvas_save_missing_workflow_returns_404() -> None:
+    """不存在的编排返回 404，不泄露存在性差异。"""
+    client, _, _, csrf = await _client()
+    try:
+        response = await client.put(
+            "/admin/api/workflows/does-not-exist",
+            headers={"x-csrf-token": csrf},
+            json={"name": "n", "definition": {"nodes": [], "edges": []}},
+        )
+        assert response.status_code == 404, response.text
     finally:
         await client.aclose()
 

@@ -21,6 +21,38 @@ export const DEFAULT_LOCALE: Locale = 'en';
 /** 词典键。 */
 export type MessageKey =
 	| 'app.title'
+	| 'login.title'
+	| 'login.eyebrow'
+	| 'login.lead'
+	| 'login.identityHeading'
+	| 'login.identityHint'
+	| 'login.usePassword'
+	| 'login.username'
+	| 'login.password'
+	| 'login.signIn'
+	| 'login.resetPassword'
+	| 'login.resetHint'
+	| 'login.sendNewPassword'
+	| 'login.backToSignIn'
+	| 'login.noProviders'
+	| 'login.error.invalidCredentials'
+	| 'login.error.locked'
+	| 'login.error.rateLimited'
+	| 'login.error.invalidOrigin'
+	| 'login.error.providerNotFound'
+	| 'login.error.provider'
+	| 'login.error.sessionExpired'
+	| 'login.error.forbidden'
+	| 'login.error.generic'
+	| 'login.notice.passwordSent'
+	| 'error.title'
+	| 'error.description'
+	| 'error.notFound'
+	| 'error.unauthorized'
+	| 'error.forbidden'
+	| 'error.generic'
+	| 'error.signIn'
+	| 'error.home'
 	| 'nav.group.overview'
 	| 'nav.group.access'
 	| 'nav.group.resources'
@@ -296,6 +328,38 @@ export type MessageKey =
 
 const EN: Record<MessageKey, string> = {
 	'app.title': 'web_agent',
+	'login.title': 'Sign in',
+	'login.eyebrow': 'WEB_AGENT CLOUD',
+	'login.lead': 'Manage platform configuration, access policy, and operations.',
+	'login.identityHeading': 'Administrator identity',
+	'login.identityHint': 'Use your organization identity. Roles are synchronized from OAuth claims.',
+	'login.usePassword': 'Use username and password',
+	'login.username': 'Username',
+	'login.password': 'Password',
+	'login.signIn': 'Sign in',
+	'login.resetPassword': 'Reset password',
+	'login.resetHint': 'Enter your username and we will send a new password to the registered contact channel.',
+	'login.sendNewPassword': 'Send new password',
+	'login.backToSignIn': 'Back to sign in',
+	'login.noProviders': 'No OAuth provider is configured.',
+	'login.error.invalidCredentials': 'The username or password is incorrect.',
+	'login.error.locked': 'This account is temporarily locked. Try again later.',
+	'login.error.rateLimited': 'Too many login attempts. Try again later.',
+	'login.error.invalidOrigin': 'The request origin is not allowed.',
+	'login.error.providerNotFound': 'The selected sign-in provider is not configured.',
+	'login.error.provider': 'The identity provider could not complete sign-in.',
+	'login.error.sessionExpired': 'Your login session was incomplete or expired. Try again.',
+	'login.error.forbidden': 'This identity is not allowed to enter the admin console.',
+	'login.error.generic': 'Sign-in failed. Please try again.',
+	'login.notice.passwordSent': 'If the account exists, a new password was sent.',
+	'error.title': 'Something went wrong',
+	'error.description': 'The management console could not complete this request.',
+	'error.notFound': 'The requested page does not exist.',
+	'error.unauthorized': 'Sign in to continue.',
+	'error.forbidden': 'You do not have permission to view this page.',
+	'error.generic': 'An unexpected error occurred.',
+	'error.signIn': 'Return to sign in',
+	'error.home': 'Back to dashboard',
 	'nav.group.overview': 'Overview',
 	'nav.group.access': 'Access control',
 	'nav.group.resources': 'Resources',
@@ -576,6 +640,38 @@ const EN: Record<MessageKey, string> = {
 
 const ZH_CN: Record<MessageKey, string> = {
 	'app.title': 'web_agent',
+	'login.title': '登录管理后台',
+	'login.eyebrow': 'WEB_AGENT CLOUD',
+	'login.lead': '管理平台配置、访问策略与运行操作。',
+	'login.identityHeading': '管理员身份',
+	'login.identityHint': '使用组织身份登录，角色由 OAuth claims 同步。',
+	'login.usePassword': '使用用户名和密码',
+	'login.username': '用户名',
+	'login.password': '密码',
+	'login.signIn': '登录',
+	'login.resetPassword': '重置密码',
+	'login.resetHint': '输入用户名，我们会把新密码发送到账户登记的渠道。',
+	'login.sendNewPassword': '发送新密码',
+	'login.backToSignIn': '返回登录',
+	'login.noProviders': '尚未配置 OAuth 登录供应商。',
+	'login.error.invalidCredentials': '用户名或密码不正确。',
+	'login.error.locked': '账号已被临时锁定，请稍后再试。',
+	'login.error.rateLimited': '登录尝试过于频繁，请稍后再试。',
+	'login.error.invalidOrigin': '请求来源不在允许范围内。',
+	'login.error.providerNotFound': '所选登录供应商尚未配置或已停用。',
+	'login.error.provider': '身份提供方未能完成登录。',
+	'login.error.sessionExpired': '登录会话不完整或已过期，请重新登录。',
+	'login.error.forbidden': '该身份无权进入管理后台。',
+	'login.error.generic': '登录失败，请重试。',
+	'login.notice.passwordSent': '如果账号存在，新密码已经发送。',
+	'error.title': '页面出错',
+	'error.description': '管理后台无法完成本次请求。',
+	'error.notFound': '请求的页面不存在。',
+	'error.unauthorized': '请先登录后继续。',
+	'error.forbidden': '你没有权限查看该页面。',
+	'error.generic': '发生了未预期的错误。',
+	'error.signIn': '返回登录',
+	'error.home': '返回概览',
 	'nav.group.overview': '概览',
 	'nav.group.access': '访问控制',
 	'nav.group.resources': '资源',

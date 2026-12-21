@@ -159,8 +159,12 @@ async def test_undo_permission_follows_the_restored_resource_type(db):
 
 
 @pytest.mark.asyncio
-async def test_workflow_save_still_redirects_without_json_client(db):
-    """没有 JS 的客户端仍然走原来的 303，行为不变。"""
+async def test_workflow_save_failure_reports_json_without_losing_the_canvas(db):
+    """UX-03：画布保存失败必须回 400 + 逐条错误，不能 303 跳走丢图。
+
+    画布迁进 SvelteKit 之后，保存走 ``PUT /admin/api/workflows/{code}``；
+    校验不过时回 JSON（``ok: false`` + ``errors``），画布留在原地标红。
+    """
     from app.repo.workflow_repo import workflow_repo
 
     code = f"ux3-wf-plain-{uuid.uuid4().hex[:8]}"
@@ -178,23 +182,30 @@ async def test_workflow_save_still_redirects_without_json_client(db):
     )
     client, csrf = await _logged_in_client()
     try:
-        response = await client.post(
-            f"/admin/workflows/{code}/update",
-            data={
-                "csrf_token": csrf,
+        response = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={
                 "name": "UX3 Plain",
                 "description": "",
-                "enabled": "1",
-                "definition": (
-                    '{"entry":"step1","nodes":[{"id":"step1","type":"agent",'
-                    '"agentCode":"missing-agent"}],"edges":[]}'
-                ),
+                "enabled": True,
+                "definition": {
+                    "entry": "step1",
+                    "nodes": [
+                        {
+                            "id": "step1",
+                            "type": "agent",
+                            "agentCode": "missing-agent",
+                        }
+                    ],
+                    "edges": [],
+                },
             },
-            follow_redirects=False,
         )
-        assert response.status_code == 303, response.text
-        # 跳回**编排页**，不是列表页——列表页会把画布丢掉。
-        assert f"/admin/workflows/{code}" in response.headers["location"]
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["ok"] is False
+        assert body["errors"], body
     finally:
         await client.aclose()
 

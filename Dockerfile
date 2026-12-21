@@ -36,7 +36,6 @@ COPY .env.example ./
 COPY alembic/ ./alembic/
 COPY app/ ./app/
 COPY scripts/ ./scripts/
-COPY web/ ./web/
 COPY proto/ ./proto/
 COPY webagent/ ./webagent/
 

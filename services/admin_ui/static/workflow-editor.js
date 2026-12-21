@@ -32,6 +32,23 @@
     return activeLocale() === "en" ? en : zh;
   }
 
+  /** 当前画布挂载期间登记的监听器；销毁时逐条摘除，支持 SPA 反复进入画布页。 */
+  const managedListeners = [];
+
+  function listen(target, type, handler, options) {
+    target.addEventListener(type, handler, options);
+    managedListeners.push([target, type, handler, options]);
+  }
+
+  function clearManagedListeners() {
+    managedListeners.forEach(([target, type, handler, options]) => {
+      if (target && target.removeEventListener) {
+        target.removeEventListener(type, handler, options);
+      }
+    });
+    managedListeners.length = 0;
+  }
+
   const state = {
     model: null,
     stack: null,
@@ -628,7 +645,7 @@
       };
     }
 
-    canvas.addEventListener("pointerdown", (event) => {
+    listen(canvas, "pointerdown", (event) => {
       // 输出端口要先于节点本身判断：端口就在节点卡片里面。
       const port = event.target.closest
         ? event.target.closest(".port-out")
@@ -687,7 +704,7 @@
       event.preventDefault();
     });
 
-    canvas.addEventListener("pointermove", (event) => {
+    listen(canvas, "pointermove", (event) => {
       if (!drag) {
         return;
       }
@@ -804,15 +821,15 @@
       endDrag(event);
     }
 
-    canvas.addEventListener("pointerup", endPointer);
-    canvas.addEventListener("pointercancel", cancelPointer);
+    listen(canvas, "pointerup", endPointer);
+    listen(canvas, "pointercancel", cancelPointer);
 
     // 指针在画布外松手时也要把待连的边作废。
-    document.addEventListener("pointerup", () => {
+    listen(document, "pointerup", () => {
       portDrag = null;
     });
 
-    canvas.addEventListener(
+    listen(canvas, 
       "wheel",
       (event) => {
         event.preventDefault();
@@ -841,7 +858,7 @@
 
     // 空格 + 拖拽 = 平移。在输入框里打字时不要把空格当成平移键，
     // 否则在检查器里按空格会把画布拖跑（页面还会跟着空格滚动）。
-    document.addEventListener("keydown", (event) => {
+    listen(document, "keydown", (event) => {
       const tag = String(
         (event.target && event.target.tagName) || "",
       ).toLowerCase();
@@ -852,7 +869,7 @@
         spaceDown = true;
       }
     });
-    document.addEventListener("keyup", (event) => {
+    listen(document, "keyup", (event) => {
       if (event.code === "Space" || event.key === " ") {
         spaceDown = false;
       }
@@ -907,7 +924,7 @@
       ? document.querySelectorAll(".workflow-palette-item")
       : [];
     buttons.forEach((button) => {
-      button.addEventListener("click", () => {
+      listen(button, "click", () => {
         if (!state.canWrite) {
           return;
         }
@@ -1097,7 +1114,7 @@
     button.className = className;
     button.textContent = text;
     button.disabled = !state.canWrite;
-    button.addEventListener("click", onClick);
+    listen(button, "click", onClick);
     return button;
   }
 
@@ -1539,16 +1556,16 @@
     const undo = document.getElementById("workflow-editor-undo");
     const redo = document.getElementById("workflow-editor-redo");
     if (undo) {
-      undo.addEventListener("click", () => {
+      listen(undo, "click", () => {
         applyHistory(state.stack.undo());
       });
     }
     if (redo) {
-      redo.addEventListener("click", () => {
+      listen(redo, "click", () => {
         applyHistory(state.stack.redo());
       });
     }
-    document.addEventListener("keydown", (event) => {
+    listen(document, "keydown", (event) => {
       const target = event.target || {};
       const tag = String(target.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") {
@@ -1626,7 +1643,7 @@
     if (!button) {
       return;
     }
-    button.addEventListener("click", () => {
+    listen(button, "click", () => {
       if (!state.canWrite) {
         return;
       }
@@ -1646,7 +1663,7 @@
     if (!button) {
       return;
     }
-    button.addEventListener("click", () => {
+    listen(button, "click", () => {
       fitCanvas();
     });
   }
@@ -1761,14 +1778,12 @@
     } catch (err) {
       return;
     }
-    const csrfInput = document.querySelector('input[name="csrf_token"]');
     try {
       const response = await globalThis.fetch("/admin/workflows/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          csrf_token: csrfInput ? csrfInput.value : "",
           definition,
           locale: activeLocale(),
         }),
@@ -1839,7 +1854,7 @@
     if (!toggle || !panel || !view) {
       return;
     }
-    toggle.addEventListener("click", () => {
+    listen(toggle, "click", () => {
       const showing = !panel.hidden;
       if (!showing) {
         // 面板里是页面渲染时的初始定义，展开时先刷新成当前内容。
@@ -1859,7 +1874,7 @@
 
   /** Delete / Backspace 删除选中的节点或边。 */
   function bindKeyboard() {
-    document.addEventListener("keydown", (event) => {
+    listen(document, "keydown", (event) => {
       if (!state.canWrite || !state.selection) {
         return;
       }
@@ -1902,6 +1917,33 @@
     );
     commit(next);
     select(null, null);
+  }
+
+  /** 清掉当前挂载的监听器和校验计时器。 */
+  function destroy() {
+    cancelValidation();
+    clearManagedListeners();
+    drag = null;
+    portDrag = null;
+    state.model = null;
+    state.selection = null;
+    state.stack = null;
+    state.issues = [];
+    state.dirty = false;
+    state.inspectorSignature = null;
+  }
+
+  /** 挂载/重新挂载画布；SvelteKit 路由每次进入都调用这里。 */
+  function mount() {
+    destroy();
+    state.agents = [];
+    state.canWrite = false;
+    state.code = "";
+    state.viewport = { x: 0, y: 0, scale: 1 };
+    state.inspectorBuilds = 0;
+    state.validationDelayMs = 300;
+    state.validationEnabled = true;
+    init();
   }
 
   /** 初始化。 */
@@ -1961,7 +2003,7 @@
   function bindSaveForm() {
     const form = document.querySelector(".workflow-editor-save-form");
     if (!form || form.tagName !== "FORM") return;
-    form.addEventListener("submit", (event) => {
+    listen(form, "submit", (event) => {
       event.preventDefault();
       void submitWorkflow(form);
     });
@@ -2028,6 +2070,8 @@
     showNotice,
     applyHistory,
     fitCanvas,
+    mount,
+    destroy,
     scheduleValidation,
     runValidation,
     cancelValidation,
@@ -2039,9 +2083,14 @@
     window.WorkflowEditor = api;
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  if (
+    typeof document !== "undefined" &&
+    !globalThis.__WORKFLOW_EDITOR_DISABLE_AUTO_INIT__
+  ) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", mount);
+    } else {
+      mount();
+    }
   }
 })();

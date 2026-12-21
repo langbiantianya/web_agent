@@ -1,13 +1,19 @@
-"""管理端包结构契约。
+"""管理端包结构契约（Python 侧只做 API，不再渲染任何页面）。
 
-重构的目标是「按业务域拆成两个包」，这个测试把目标本身钉住：
-模块清单、导出清单、单文件行数上限，都不允许在重构中途悄悄偏离。
+V4.10 阶段 E 下线 Ludic 视图层，画布 island 随后也迁进 SvelteKit；
+**Python 不再渲染任何前端页面**——登录页、业务页、工作流画布全部由
+SvelteKit 渲染。这个测试把下面几条钉住：
+
+- 没有视图层：``services/admin_web/views`` 与 ``services/admin_web/static``
+  都不存在（既不渲染页面，也不分发页面静态资源）；
+- 路由包按业务域拆模块，每个模块暴露 ``register(app)``，且不反向 import
+  ``services.admin_web.app``；
+- 单文件行数上限（350 行）。
 """
 
 from __future__ import annotations
 
 import ast
-import inspect
 import re
 from pathlib import Path
 
@@ -15,24 +21,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = ROOT / "services" / "admin_web"
+ADMIN_UI = ROOT / "services" / "admin_ui"
 
-#: Ludic 视图层下线后（V4.10 阶段 E），Python 侧只剩三样渲染物：
-#: 后台片段（``shell``）、登录页（``login``）与画布 island（``workflow_editor``）。
-VIEW_MODULES = (
-    "shell",
-    "login",
-    "workflow_editor",
-)
-
-#: 路由模块：管理面 JSON API + 登录/登出 + 画布 island 的三个端点。
+#: 路由模块：管理面 JSON API + 必须留在 Python 侧的认证动作
+#: （登录/登出/OAuth 回调 + 忘记密码）。
 ROUTE_MODULES = (
     "auth",
-    "workflow_canvas",
+    "auth_password",
     "api",
     "api_agents",
+    "api_agents_write",
     "api_llm",
     "api_skills",
     "api_mcp",
+    "api_mcp_write",
     "api_workflows",
     "api_oauth_providers",
     "api_access",
@@ -50,11 +52,55 @@ ROUTE_MODULES = (
 MAX_MODULE_LINES = 350
 MAX_APP_LINES = 200
 
+#: common.py 必须提供的跨域辅助（页面层专用的 flash/redirect 辅助已随
+#: 页面一起下线，不再要求存在）。
+COMMON_HELPERS = (
+    "origin_ok",
+    "safe_next",
+    "callback_uri",
+    "append_query",
+    "principal_of",
+    "preference_of",
+    "require_csrf",
+    "login_redirect",
+    "unauthorized",
+    "tenant_id_of",
+    "as_bool",
+    "csv_list",
+    "json_object",
+    "can_edit_resource",
+)
 
-@pytest.mark.parametrize("name", VIEW_MODULES)
-def test_views_module_exists(name: str) -> None:
-    """视图包下每个业务域都要有独立模块。"""
-    assert (ADMIN / "views" / f"{name}.py").is_file()
+#: 已经退休的页面模块：它们的存在就等于「Python 又在渲染页面」。
+RETIRED_PAGE_PATHS = (
+    ADMIN / "views",
+    ADMIN / "views_legacy.py",
+    ADMIN / "static",
+    ADMIN / "routes" / "workflow_canvas.py",
+)
+
+
+@pytest.mark.parametrize("path", RETIRED_PAGE_PATHS, ids=lambda p: str(p.name))
+def test_page_layer_is_gone(path: Path) -> None:
+    """视图包、静态资源与画布 island 路由都必须被删掉。"""
+    assert not path.exists(), f"{path} 是页面层的残留，应随迁移删除"
+
+
+def test_no_python_module_renders_html() -> None:
+    """Python 侧不许再 import/使用 HTML 响应或模板引擎。
+
+    页面渲染整体交给 SvelteKit 之后，``HTMLResponse`` 与 Ludic 的页面
+    组件（``ludic.html``）都不应再出现在 ``services/admin_web`` 里。
+    """
+    offenders: list[str] = []
+    for path in sorted(ADMIN.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        source = path.read_text(encoding="utf-8")
+        for needle in ("HTMLResponse", "ludic.html", "TemplateResponse"):
+            if needle in source:
+                offenders.append(f"{path.relative_to(ADMIN)}:{needle}")
+    assert not offenders, "Python 侧仍有页面渲染痕迹：" + "、".join(offenders)
 
 
 @pytest.mark.parametrize("name", ROUTE_MODULES)
@@ -63,37 +109,10 @@ def test_route_module_exists(name: str) -> None:
     assert (ADMIN / "routes" / f"{name}.py").is_file()
 
 
-def test_legacy_views_module_is_gone() -> None:
-    """过渡期的 views_legacy.py 必须被删掉——留着它就等于没拆完。"""
-    assert not (ADMIN / "views_legacy.py").exists()
-
-
-def test_views_package_still_exports_every_page() -> None:
-    """改名让位期间，视图包必须仍然导出全部页面函数。
-
-    拆包是**逐步**进行的：中途任何一步都不能让
-    ``from services.admin_web.views import X`` 失效——那会让整个管理端
-    起不来，43 个既有测试当场全红。
-    """
-    import services.admin_web.views as views
-
-    for name in (
-        "login_page",
-        "workflow_editor_page",
-        "error_page",
-    ):
-        assert callable(getattr(views, name, None)), name
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        *(ADMIN / "views" / f"{name}.py" for name in VIEW_MODULES),
-        *(ADMIN / "routes" / f"{name}.py" for name in ROUTE_MODULES),
-    ],
-)
-def test_module_stays_small(path: Path) -> None:
+@pytest.mark.parametrize("name", ROUTE_MODULES)
+def test_module_stays_small(name: str) -> None:
     """任何单文件不得超过行数上限。"""
+    path = ADMIN / "routes" / f"{name}.py"
     lines = len(path.read_text(encoding="utf-8").splitlines())
     assert lines <= MAX_MODULE_LINES, f"{path.name} 有 {lines} 行，超出上限"
 
@@ -122,29 +141,7 @@ def test_register_all_is_callable() -> None:
 def test_common_module_exposes_shared_helpers() -> None:
     """跨域辅助集中在 common.py，且不再带下划线前缀。"""
     module = __import__("services.admin_web.common", fromlist=["origin_ok"])
-    for name in (
-        "origin_ok",
-        "safe_next",
-        "callback_uri",
-        "append_query",
-        "principal_of",
-        "preference_of",
-        "authenticated",
-        "with_auth",
-        "require_csrf",
-        "login_redirect",
-        "unauthorized",
-        "not_found",
-        "html_error",
-        "tenant_id_of",
-        "flash_from_query",
-        "as_bool",
-        "csv_list",
-        "json_object",
-        "can_edit_resource",
-        "operation_authorized",
-        "business_redirect",
-    ):
+    for name in COMMON_HELPERS:
         assert callable(getattr(module, name, None)), name
 
 
@@ -171,21 +168,14 @@ def test_app_module_has_no_inline_route_handlers() -> None:
 def test_every_route_file_stays_small(path: Path) -> None:
     """路由包下的**每个** .py 都受行数上限约束，``__init__.py`` 也包含在内。
 
-    既有的 ``test_module_stays_small`` 按 ``ROUTE_MODULES`` 常量逐名列举，
-    漏掉了 ``workflows_write`` 与 ``access_components``——恰恰是离上限最近
-    的两个模块。这里改用 glob 枚举，以后新增模块自动纳入，不用再补名单。
+    用 glob 枚举而不是逐名列举，以后新增模块自动纳入，不用再补名单。
     """
     lines = len(path.read_text(encoding="utf-8").splitlines())
     assert lines <= MAX_MODULE_LINES, f"{path.name} 有 {lines} 行，超出上限"
 
 
 def test_every_route_domain_module_exposes_register() -> None:
-    """除 ``__init__.py`` 外，路由包下每个模块都要暴露 ``register(app)``。
-
-    ``__init__.py`` 不提供 ``register``，它提供 ``register_all``（既有测试
-    已单独覆盖），因此这里按文件名排除它；其余文件一律用 glob 枚举，避免
-    像 ``ROUTE_MODULES`` 那样漏掉后来新增的模块。
-    """
+    """除 ``__init__.py`` 外，路由包下每个模块都要暴露 ``register(app)``。"""
     paths = sorted(
         path
         for path in (ADMIN / "routes").glob("*.py")
@@ -199,25 +189,24 @@ def test_every_route_domain_module_exposes_register() -> None:
         assert callable(getattr(module, "register", None)), path.name
 
 
-def test_mobile_layout_contains_table_overflow() -> None:
-    """窄屏表格应只在自身容器横滚，不能撑宽整页和表单。"""
-    stylesheet = (ADMIN / "static" / "admin.css").read_text(encoding="utf-8")
-    assert re.search(
-        r"\.stack\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)",
-        stylesheet,
-        re.DOTALL,
-    )
-    assert re.search(
-        r"\.table-scroll\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;"
-        r"[^}]*overflow-x:\s*auto;",
-        stylesheet,
-        re.DOTALL,
-    )
-    assert re.search(
-        r"\.main-content\s*\{[^}]*min-width:\s*0;",
-        stylesheet,
-        re.DOTALL,
-    )
+def test_sveltekit_tables_scroll_inside_their_own_container() -> None:
+    """窄屏表格应只在自身容器横滚，不能撑宽整页和表单。
+
+    页面迁到 SvelteKit 之后，这条约束落在各业务页的 ``overflow-x-auto``
+    容器上：每个 ``<table>`` 都必须被它包住。
+    """
+    pages = sorted((ADMIN_UI / "src" / "routes").rglob("*.svelte"))
+    assert pages, "找不到任何 SvelteKit 页面"
+    offenders: list[str] = []
+    for path in pages:
+        source = path.read_text(encoding="utf-8")
+        tables = source.count("<table")
+        if tables == 0:
+            continue
+        wrappers = source.count("overflow-x-auto")
+        if wrappers < tables:
+            offenders.append(f"{path.relative_to(ADMIN_UI)}：{tables} 张表 / {wrappers} 个横滚容器")
+    assert not offenders, "这些页面里的表格没有横滚容器：" + "、".join(offenders)
 
 
 def _parent_app_imports(path: Path) -> list[str]:
@@ -227,7 +216,6 @@ def _parent_app_imports(path: Path) -> list[str]:
     ``from services.admin_web import app``（含 ``as`` 别名）、
     ``import services.admin_web.app`` 与
     ``from services.admin_web.app import ...``。
-    ``from services.admin_web.routes import access`` 这类同包导入不算违规。
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     hits: list[str] = []
@@ -247,11 +235,7 @@ def _parent_app_imports(path: Path) -> list[str]:
 
 
 def test_route_modules_never_import_the_parent_app_via_ast() -> None:
-    """用 AST 复核反向 import 守卫：正则漏掉的等价写法也拦得住。
-
-    既有正则版只认 ``from services.admin_web.app`` 开头的写法，
-    ``from services.admin_web import app`` 这样的等价写法可以绕过。
-    """
+    """用 AST 复核反向 import 守卫：正则漏掉的等价写法也拦得住。"""
     offenders = [
         hit
         for path in sorted((ADMIN / "routes").glob("*.py"))

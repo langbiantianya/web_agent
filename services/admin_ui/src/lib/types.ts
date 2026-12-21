@@ -35,6 +35,12 @@ export interface AdminSession {
 	components?: Record<string, Record<string, boolean>>;
 }
 
+/** 管理端登录页可选用的 OAuth 供应商。 */
+export interface LoginProvider {
+	code: string;
+	displayName: string;
+}
+
 /** 概览页指标。 */
 export interface DashboardCounts {
 	conversations: number;
@@ -215,6 +221,28 @@ export interface AdminWorkflow {
 	nodeCount: number;
 	createdAt: string | null;
 	updatedAt: string | null;
+}
+
+/** 工作流画布可选的已启用 Agent。 */
+export interface WorkflowEditorAgent {
+	code: string;
+	name: string;
+	enabled: boolean;
+}
+
+/** 工作流画布保存时提交的完整载荷。 */
+export interface WorkflowSaveInput {
+	name: string;
+	description: string;
+	enabled: boolean;
+	definition: Record<string, unknown>;
+	locale?: string;
+}
+
+/** 一次图定义校验的结果。 */
+export interface WorkflowValidationResult {
+	ok: boolean;
+	errors: Array<Record<string, unknown>>;
 }
 
 /**

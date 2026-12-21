@@ -138,47 +138,36 @@ async def _seed_and_create_oauth_admin(
         return principal, provider
 
 
-def test_admin_login_slides_password_panel_over_oauth_view():
-    """账号密码登录默认隐藏，并由独立入口切换到密码重置界面。"""
+def test_admin_login_page_is_sveltekit_and_posts_to_python_auth():
+    """登录页由 SvelteKit 渲染；Python 侧只剩三个认证动作的落点。
+
+    账号密码面板默认收起，由独立入口展开；OAuth 与「忘记密码」也是同一张
+    页面上的入口。三个表单的 action 必须指向 Python 侧的认证路由——那是
+    Python 仍然负责的会话与 Cookie 事务。
+    """
     from pathlib import Path
 
-    from services.admin_web.views import login_page
-
-    rendered = login_page(providers=[]).to_html()
-
-    def opening_tag(element_id: str) -> str:
-        marker = f'id="{element_id}"'
-        position = rendered.index(marker)
-        start = rendered.rfind("<", 0, position)
-        end = rendered.index(">", position)
-        return rendered[start : end + 1]
-
-    assert " hidden" in opening_tag("super-admin-login-panel")
-    assert " hidden" in opening_tag("super-admin-password-reset-view")
-    assert 'class="login-methods login-stage"' in rendered
-    assert 'class="login-card primary-login-card"' in rendered
-    assert 'class="login-card super-admin-login-card"' in rendered
-    assert 'id="toggle-super-admin-login"' in rendered
-    assert 'class="btn btn-oauth login-disclosure-button"' in rendered
-    assert 'data-admin-login-toggle="super-admin-login-panel"' in rendered
-    assert ">Back to OAuth</button>" in rendered
-    assert 'data-admin-view-show="super-admin-password-reset-view"' in rendered
-    assert 'action="/admin/login/super-admin"' in rendered
-    assert rendered.count('action="/admin/super-admin/forgot-password"') == 1
-
-    script = (
-        Path(__file__).parents[1]
+    root = Path(__file__).parents[1]
+    page = (
+        root
         / "services"
-        / "admin_web"
-        / "static"
-        / "admin-ui.js"
+        / "admin_ui"
+        / "src"
+        / "routes"
+        / "login"
+        / "+page.svelte"
     ).read_text(encoding="utf-8")
-    assert "function bindLoginControls()" in script
-    assert 'panel.classList.add("is-active");' in script
-    assert 'primaryCard?.classList.add("is-replaced");' in script
-    assert 'panel.classList.remove("is-active");' in script
-    assert "panel.hidden = true;" in script
-    assert "showLoginView(showView, hideView)" in script
+
+    # 三种入口都在 SvelteKit 页面里，表单仍提交到 Python 的认证动作。
+    assert "pythonPath(`/login/oauth/${encodeURIComponent(provider.code)}`)" in page
+    assert "pythonPath('/login/super-admin')" in page
+    assert "pythonPath('/super-admin/forgot-password')" in page
+    # 账号密码面板默认收起（先选 OAuth），由独立入口展开；重置密码另一步。
+    assert "let showPassword = $state(false);" in page
+    assert "let showReset = $state(false);" in page
+    assert "login.usePassword" in page
+    assert "login.resetPassword" in page
+
 
 def test_eight_character_password_contract_and_argon2id():
     """密码固定 8 位、字符集受限且只保存 Argon2id 摘要。"""
@@ -613,7 +602,6 @@ async def test_admin_workflow_validate_endpoint_reports_graph_issues():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         payload = {
-            "csrf_token": csrf,
             "definition": {
                 "entry": "step1",
                 "nodes": [
@@ -626,7 +614,11 @@ async def test_admin_workflow_validate_endpoint_reports_graph_issues():
                 ],
             },
         }
-        response = await client.post("/admin/workflows/validate", json=payload)
+        response = await client.post(
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
+            json=payload,
+        )
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["ok"] is False
@@ -650,9 +642,9 @@ async def test_admin_workflow_validate_endpoint_locates_whole_cycle():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "a",
                     "nodes": [
@@ -685,9 +677,9 @@ async def test_admin_workflow_validate_endpoint_accepts_valid_definition():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "a",
                     "nodes": [
@@ -715,8 +707,9 @@ async def test_admin_workflow_validate_rejects_malformed_definition():
             {"entry": "a", "nodes": [{"id": "a"}], "edges": ["x"]},
         ):
             response = await client.post(
-                "/admin/workflows/validate",
-                json={"csrf_token": csrf, "definition": bad},
+                "/admin/api/workflows/validate",
+                headers={"x-csrf-token": csrf},
+                json={"definition": bad},
             )
             assert response.status_code == 400, (bad, response.text)
             assert response.json()["ok"] is False
@@ -729,9 +722,9 @@ async def test_admin_workflow_validate_reports_node_level_problems():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "step1",
                     "nodes": [{"id": "step1", "type": "agent"}],
@@ -754,7 +747,7 @@ async def test_admin_workflow_validate_requires_csrf():
     client, _, _, _ = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
             json={
                 "definition": {
                     "entry": "a",
@@ -764,13 +757,13 @@ async def test_admin_workflow_validate_requires_csrf():
             },
         )
         assert response.status_code == 403
-        assert response.json()["ok"] is False
+        assert response.json()["code"] == "invalid_csrf"
     finally:
         await client.aclose()
 
 
 async def test_admin_workflow_validate_rejects_anonymous_client():
-    """未登录时回 403 JSON，不能 303 跳登录页（fetch 跟随后拿到的是 HTML）。"""
+    """未登录时回 401 JSON，不能 303 跳登录页（fetch 跟随后拿到的是 HTML）。"""
     from services.admin_web.app import app as admin_asgi_app
 
     client = httpx.AsyncClient(
@@ -780,7 +773,7 @@ async def test_admin_workflow_validate_rejects_anonymous_client():
     )
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
             json={
                 "definition": {
                     "entry": "a",
@@ -789,10 +782,9 @@ async def test_admin_workflow_validate_rejects_anonymous_client():
                 }
             },
         )
-        assert response.status_code == 403, response.text
+        assert response.status_code == 401, response.text
         body = response.json()
-        assert body["ok"] is False
-        assert body["errors"][0]["message"] == "forbidden"
+        assert body["code"] == "unauthorized"
     finally:
         await client.aclose()
 
@@ -802,9 +794,9 @@ async def test_admin_workflow_validate_normalizes_pydantic_messages():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         missing_code = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "step1",
                     "nodes": [{"id": "step1", "type": "agent"}],
@@ -826,9 +818,9 @@ async def test_admin_workflow_validate_normalizes_pydantic_messages():
         assert any(item.get("node") == "step1" for item in errors), errors
 
         missing_id = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "a",
                     "nodes": [{"type": "agent", "agentCode": "p"}],
@@ -841,9 +833,9 @@ async def test_admin_workflow_validate_normalizes_pydantic_messages():
         assert any("缺少必填字段" in item["message"] for item in errors), errors
 
         extra_field = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "a",
                     "nodes": [
@@ -867,9 +859,9 @@ async def test_admin_workflow_validate_deduplicates_model_level_graph_issue():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "step1",
                     "nodes": [
@@ -895,9 +887,9 @@ async def test_admin_workflow_validate_normalizes_fractional_int_message():
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         response = await client.post(
-            "/admin/workflows/validate",
+            "/admin/api/workflows/validate",
+            headers={"x-csrf-token": csrf},
             json={
-                "csrf_token": csrf,
                 "definition": {
                     "entry": "a",
                     "nodes": [

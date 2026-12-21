@@ -6,9 +6,10 @@
 顺序是行为的一部分：Starlette 首个匹配 path 的路由胜出。域模块不 import
 app 对象（由参数传入），避免与 ``services.admin_web.app`` 形成循环导入。
 
-Ludic 视图层下线后（V4.10 阶段 E），这里只剩**管理面 JSON API** 与两样
-必须留在 Python 侧的东西：登录/登出（``auth``）与画布 island 的三个端点
-（``workflow_canvas``）。业务页面的读写全部走 ``/admin/api/*``，页面由
+Ludic 视图层下线后（V4.10 阶段 E），这里只剩**管理面 JSON API** 与
+必须留在 Python 侧的认证动作：登录/登出/OAuth 回调（``auth``）与
+忘记密码（``auth_password``）。业务页面的读写全部走 ``/admin/api/*``，
+**Python 不再渲染任何前端页面**——所有页面（含登录页与画布）均由
 SvelteKit 渲染。
 """
 
@@ -43,12 +44,12 @@ def register_all(app: Any) -> None:
         api_undo,
         api_workflows,
         auth,
-        workflow_canvas,
+        auth_password,
     )
 
     for module in (
         auth,
-        workflow_canvas,
+        auth_password,
         api,
         api_agents,
         api_llm,

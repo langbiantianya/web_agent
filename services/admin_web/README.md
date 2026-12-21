@@ -1,16 +1,19 @@
 # 独立 admin-web
 
-`services/admin_web/` 是基于 Ludic 的独立 ASGI 管理后台，入口为
-`services.admin_web.app:app`，默认监听 `8001`。它与客户端 FastAPI 进程不共享
-路由树、Cookie、静态资源或生命周期，只共享数据库、OAuth provider、用户身份和策略数据。
+`services/admin_web/` 是独立的管理面 ASGI 服务（**管理面 JSON API + 认证动作**），
+入口为 `services.admin_web.app:app`，默认监听 `8001`。它与客户端 FastAPI 进程
+不共享路由树、Cookie 或生命周期，只共享数据库、OAuth provider、用户身份和策略
+数据。**它不渲染任何前端页面**——登录页、业务页与工作流画布全部由
+`services/admin_ui`（SvelteKit）渲染。
 
 ## 架构
 
 ```mermaid
 flowchart LR
     Browser["浏览器"]
-    Proxy["反向代理<br/>/admin/*"]
-    Admin["admin-web:8001<br/>Ludic SSR"]
+    AdminUI["admin-ui:3000<br/>SvelteKit 页面渲染"]
+    Admin["admin-web:8001<br/>JSON API + 认证动作"]
+    ClientUI["client-ui:3000<br/>SvelteKit 验证台"]
     Client["web_agent:8000<br/>客户端 API"]
 
     OAuth["OAuth 管理员<br/>role claim"]
@@ -20,9 +23,10 @@ flowchart LR
     DB[("共享数据库")]
     Notify["SMTP / 阿里云 / 腾讯云"]
 
-    Browser --> Proxy
-    Proxy -->|"/admin/*"| Admin
-    Proxy -->|"其他路径"| Client
+    Browser --> AdminUI
+    Browser --> ClientUI
+    AdminUI -->|"服务端转发 Cookie + CSRF"| Admin
+    ClientUI -->|"/api/* /auth/* 转发"| Client
     Browser --> OAuth --> Admin
     Browser --> Password --> Admin
     Admin --> Casbin
@@ -31,39 +35,43 @@ flowchart LR
     Admin --> Notify
 ```
 
-业务页直接调用共享仓储与领域校验（Workflow、Agent、Skill、MCP、LLM、Tool Audit），
-不通过浏览器转调客户端 `/api/*`。客户端管理 API 只验证同一套管理员 Session 和
-Casbin 策略，浏览器不是权限边界。
+管理面 API 直接调用共享仓储与领域校验（Workflow、Agent、Skill、MCP、LLM、
+Tool Audit），不通过浏览器转调客户端 `/api/*`。SvelteKit 只在服务端转发请求，
+浏览器不是权限边界。
 
 ## 代码结构
 
 ```text
 services/admin_web/
-  app.py          应用装配：创建 app、lifespan、中间件、静态挂载、注册路由
-  common.py       跨业务域共用的请求处理辅助（21 个公开名）
-  routes/         管理面 JSON API（18 个模块）+ auth + workflow_canvas（20 个文件），每个暴露 register(app)
-  views/          3 个模块：shell（片段）/ login（登录页）/ workflow_editor（画布片段页）
+  app.py                       应用装配：创建 app、lifespan、中间件、注册路由
+  common.py                    跨业务域共用的请求处理辅助
+  api_support.py               管理面 JSON API 的认证 / CSRF / 权限 / 错误形状
+  workflow_api_support.py      工作流 API 的取值适配与响应形状
+  workflow_save.py             工作流创建 / 更新的校验准备
+  workflow_validation.py       图定义校验与可读错误
+  routes/                      管理面 JSON API + auth + auth_password，每个模块暴露 register(app)
 ```
 
-**Ludic 视图层已下线（V4.10 阶段 E）**：业务页面全部由 SvelteKit 渲染，
-`admin-web` 收敛为**纯 JSON API + 登录页 + 画布 island**。页面路由
-（`agents` / `llm` / `mcp` / `skills` / `access*` / `oauth_providers` /
-`platform_admins` / `preferences` / `undo` / `dashboard` / `audit` /
-`workflows` …）整体删除，只留下：
+**Python 不再渲染任何前端页面**（V4.10 阶段 E 下线 Ludic 视图层，画布随后迁进
+SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_ui`（SvelteKit）
+渲染。页面路由（`agents` / `llm` / `mcp` / `skills` / `access*` /
+`oauth_providers` / `platform_admins` / `preferences` / `undo` / `dashboard` /
+`audit` / `workflows` …）、`views/`、`static/` 与画布片段路由整体删除，
+`admin-web` 只留下：
 
-- `routes/auth.py`——登录、登出、OAuth 回调（会话与 CSRF 都在 Python 侧）；
-- `routes/workflow_canvas.py`——画布 island 的三个端点：片段页、实时校验、
-  保存（图定义的**唯一**写路径）；
+- `routes/auth.py`——登录、登出、OAuth 回调与登录 provider 列表（会话与
+  CSRF 都在 Python 侧）；
+- `routes/auth_password.py`——平台超级管理员的「忘记密码」发信；
 - `routes/api*.py`——管理面 JSON API。
 
-页面路由与 API 共用的判定（`may_bind_permissions`、`available_tenants`、
-`mapping_counts` …）搬到了 `services/admin_web/access_api.py`，偏好白名单搬到
+访问控制等共用的判定（`may_bind_permissions`、`available_tenants`、
+`mapping_counts` …）放在 `services/admin_web/access_api.py`，偏好白名单放在
 `services/admin_web/preference_values.py`——**判定只有一份**。
 单个文件仍遵守 350 行上限。
 
 `routes/api.py` 是**给 SvelteKit 前端用的管理面 JSON API**（V4.10）：
 `GET /admin/api/session` 返回身份、界面偏好、可见页面与 CSRF 令牌，
-`GET /admin/api/dashboard` 返回概览页指标与组件可见性。两者与页面路由共用
+`GET /admin/api/dashboard` 返回概览页指标与组件可见性。两者与认证路由共用
 同一套 `with_auth` / CSRF / Casbin 判定，差别只有两点：返回 JSON；未认证返回
 **401** 而不是 302。**前端不允许出现第二份权限判断**——它只消费这里下发的
 「可见页面/组件」用于渲染。
@@ -88,15 +96,13 @@ services/admin_web/
 `endpoint_in_use` / `in_use`），前端据此决定提示、重试还是跳登录页，
 **不去解析文案**。
 
-**画布的 island 片段页**：`GET /admin/workflows/{code}/canvas` 返回的是
-**不带外壳**的画布片段（画布 DOM + `workflow-editor.css` + 两份画布脚本 +
-`admin.css`），供 SvelteKit 用 `<iframe>` 承载。整页版本
-`/admin/workflows/{code}` 随视图层一起退休。画布的校验与保存请求仍然同源，
-经网关转发到本服务。
+**画布的数据端点**（画布 DOM 与交互在 SvelteKit 里）：
 
-**`admin-ui.js` 为什么还在**：68 KB 的旧前端脚本里，登录页还要用它的
-「账号密码登录」展开与语言切换。它是**登录页唯一的脚本**，不是死代码；
-其余绑定（导航、行内编辑、LLM 探针、MCP 传输方式…）都已随页面退休。
+- `GET /admin/api/workflows/{code}`——图定义（`item.definition`）、可用 Agent
+  列表（`agents`）与当前主体的写权限（`canWrite`）；
+- `POST /admin/api/workflows/validate`——实时校验，不写库；
+- `PUT /admin/api/workflows/{code}`——带 `definition` 时校验并保存整张图
+  （坐标、label、inputTemplate 原样落库；校验不过回 400 + 逐条错误）。
 
 **删除是硬删除，但可以撤销。** Agent、LLM 端点、MCP 服务器、工作流与平台
 超级管理员在删除前会留快照，删除响应带回 `undoId`；`POST /admin/api/undo/
@@ -105,25 +111,16 @@ Agent 编辑权。
 
 **路由注册顺序是行为的一部分。** Starlette 首个匹配 path 的路由胜出，所以
 顺序固化在 `routes/__init__.py` 的 `register_all` 里，并由
-`tests/snapshots/admin/routes.json`（118 条路由条目 / 88 个唯一路径，含 `/admin/static` 挂载）保序比对。
+`tests/snapshots/admin/routes.json`（71 条路由条目 / 45 个唯一路径）保序比对。
 往 `register_all` 里加域时，插在正确的位置比追加到末尾更重要。
 
 **回归保护有两层：**
 
-- `tests/snapshots/admin/` 下的元素树快照（登录页、错误页与画布片段页，
-  空/非空两套数据集）
-  页面）锁住页面渲染，比的是 `html_name` + `aliased_attrs` + children + 文本 +
-  class 值——**children 顺序变了也算差异**；
-- `tests/test_admin_structure.py` 锁住结构契约：模块清单、`views` 的导出面、
-  `common.py` 的 21 个公开名、单文件行数与 `app.py` 行数上限、以及「域模块不许
-  反向 import 应用模块」这条防循环导入红线。
-
-**快照守不到的一层，需要知道：** 元素树快照比的是属性**映射**，比不出「压根不发
-属性」与「发了个空值属性」的区别——ludic 1.0.3 会把空串属性从 HTML 和元素树里
-一并丢掉，所以 `<input name="command">` 与 `<input name="command" value="">`
-在快照里完全相同。表单统一改走 `views/fields.py` 之后，**空值字段的 HTML 会多出
-`value=""`**（浏览器里两者的值都是空串，提交语义等价）。这是重构中已声明并接受的
-差异，不是回归；但要靠人眼比对 HTML 才能发现同类漂移，改表单组件时请留意这层。
+- `tests/snapshots/admin/routes.json` 锁住路由表（路径、方法、名字与顺序）——
+  Python 侧如果又把页面端点挂回来，这张表会立刻变红；
+- `tests/test_admin_structure.py` 锁住结构契约：没有 `views/` / `static/` /
+  `workflow_canvas.py`，`common.py` 的公开名、单文件行数与 `app.py` 行数上限、
+  以及「域模块不许反向 import 应用模块」这条防循环导入红线。
 
 ## 身份链
 
@@ -177,6 +174,9 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 
 ## 当前页面
 
+以下页面路径由 `services/admin_ui`（SvelteKit）渲染；`admin-web` 只提供
+`/admin/api/*` JSON 数据接口与认证动作（页面的行为描述保留在这里，便于对照）。
+
 - `/admin/`：概览。
 - `/admin/access/pages`：按页面展示推荐权限、全局默认和租户覆盖；权限使用
   可勾选矩阵编辑，租户覆盖可显式重置为全局默认。
@@ -218,8 +218,9 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 - 所有修改请求校验 Origin、双提交 CSRF Cookie 和数据库 Session 中的 CSRF 摘要。
 - 同一浏览器同时存在普通用户 Session 时，后台 API 使用
   `X-Admin-CSRF-Token`，防止两套身份共用 `X-CSRF-Token` 时相互覆盖。
-- 页面和组件权限在 SSR 阶段分别过滤；组件隐藏不作为 API 授权边界。
-- 画布编排器的校验走 `POST /admin/workflows/validate`，与保存共用同一份
+- 页面和组件权限由 admin-web 判定，SvelteKit 只渲染下发的可见页面/组件；
+  组件隐藏不作为 API 授权边界。
+- 画布编排器的校验走 `POST /admin/api/workflows/validate`，与保存共用同一份
   `app/core/workflow_def.py` 规则；前端不自行判断图是否合法。
 - 只允许枚举主题、色温、密度、页面 key、组件 key 和权限 object/action。
 - 用户权限配置使用非空 `binding_scope` 唯一键，兼容 SQLite、PostgreSQL 和 MySQL
@@ -232,20 +233,21 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 ## 测试
 
 ```bash
-# 后台行为（登录、权限、业务页、CSRF）
+# 后台行为（登录、权限、CSRF、JSON API）
 python -m pytest tests/test_admin_web.py tests/test_migrations.py -q
 python -m pytest tests/test_admin_access_management.py -q
 python -m pytest tests/test_admin_page_component_access.py -q
+python -m pytest tests/test_admin_api_workflows.py tests/test_admin_workflow_canvas.py -q
 
-# 页面渲染快照 + 表单字段组件
-python -m pytest tests/test_admin_snapshots.py tests/test_admin_fields.py -q
+# 路由表快照 + 「Python 不提供页面端点」守卫
+python -m pytest tests/test_admin_snapshots.py tests/test_admin_canvas_island.py -q
 
-# 包结构契约（模块清单、行数上限、循环导入红线）
-python -m pytest tests/test_admin_structure.py -q
+# 包结构契约（无视图层/静态资源、行数上限、循环导入红线）
+python -m pytest tests/test_admin_structure.py tests/test_admin_complete.py -q
 ```
 
-快照默认只读；确需重抓基线时设 `ADMIN_SNAPSHOT_UPDATE=1`，并在评审里说明**为什么**
-基线该变——正常情况下基线红了是代码该改，不是基线该更新。
+路由表快照默认只读；确需重抓基线时设 `ADMIN_SNAPSHOT_UPDATE=1`，并在评审里说明
+**为什么**基线该变——正常情况下基线红了是代码该改，不是基线该更新。
 
 完整设计与验收项见 [V4.7 设计](../../app/design/v4.7-oauth-admin.md)。迁移结果：
 OAuth 管理员角色固定租户；平台超级管理员绕过 Casbin 并按请求选择租户；普通用户

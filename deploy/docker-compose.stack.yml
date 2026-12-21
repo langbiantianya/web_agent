@@ -55,8 +55,9 @@ services:
     image: webagent/app:0.2.0
     container_name: webagent-client
     restart: unless-stopped
-    ports:
-      - "0.0.0.0:8000:8000"
+    # 对外端口交给 client-ui；Python 客户端只保留 compose 内网地址。
+    expose:
+      - "8000"
     env_file:
       - ../.env
     environment:
@@ -78,12 +79,44 @@ services:
     mem_limit: 2g
     pids_limit: 512
 
+  # ---------------------------------------------------------------- 客户端前端
+  #
+  # SvelteKit 实现的功能验证台。宿主 8000 归它，/api、/auth 与 SSE 流由它
+  # 在服务端反代到 web-client；Python 客户端不再返回任何页面。
+  client-ui:
+    build:
+      context: ..
+      dockerfile: services/client_ui/Dockerfile
+    image: webagent/client-ui:0.1.0
+    container_name: webagent-client-ui
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8000:3000"
+    environment:
+      CLIENT_API_BASE_URL: "http://web-client:8000"
+      ORIGIN: ${CLIENT_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
+      AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-}
+      PORT: "3000"
+      HOST: "0.0.0.0"
+    depends_on:
+      web-client:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   # ---------------------------------------------------------------- 管理端前端
   #
-  # SvelteKit 实现的后台前端（V4.10）。它接管 `/admin/*`：
-  # 已迁的页面由自己渲染，仍属 Python 的路径（`/login`、`/auth`、`/logout`、
-  # `/static`）与**尚未迁完**的页面（workflow 画布、OAuth provider）原样
-  # 转发给 admin-web。
+  # SvelteKit 实现的后台前端（V4.10 / 迁移完成）。它接管 `/admin/*` 的
+  # 全部页面（包括登录、错误页与工作流画布）；只有 Python 认证动作与 OAuth
+  # 回调由服务端转发给 admin-web。
   #
   # 因此宿主端口 8001 归它：对外入口不变，浏览器地址不用改。admin-web 只在
   # compose 网络内可达，排查时用 `127.0.0.1:8011` 直连。

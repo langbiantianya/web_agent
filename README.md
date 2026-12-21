@@ -13,10 +13,10 @@
 | 核心运行时 | [app/core/README.md](app/core/README.md) | Workflow、LangGraph、审批、工具、Redis 和敏感内容过滤 |
 | 设计总目录 | [docs/design/README.md](docs/design/README.md) | V1–V4.10 版本、迭代记录和设计入口 |
 | 设计 TODO | [docs/design/TODO.md](docs/design/TODO.md) | 尚未完成的工作与优先级 |
-| Web 页面 | [web/README.md](web/README.md) | 客户端功能验证台 |
+| 客户端验证台 | [services/client_ui/README.md](services/client_ui/README.md) | 客户端功能验证台（SvelteKit）：页面渲染，`/api/*`、`/auth/*` 与 SSE 服务端转发 |
 | 独立服务 | [services/README.md](services/README.md) | studio、dispatcher、sandbox 的拓扑与信任边界 |
-| admin-web | [services/admin_web/README.md](services/admin_web/README.md) | 独立 Ludic 后台、Casbin、平台超级管理员与管理页面 |
-| admin-ui | [services/admin_ui/README.md](services/admin_ui/README.md) | 后台前端 SvelteKit 工程（迁移中）：主题令牌、i18n 词典与管理面 API 客户端 |
+| admin-web | [services/admin_web/README.md](services/admin_web/README.md) | 独立管理面服务：管理面 JSON API、认证动作、Casbin 与平台超级管理员（**不渲染页面**） |
+| admin-ui | [services/admin_ui/README.md](services/admin_ui/README.md) | 管理后台前端（SvelteKit）：全部页面（登录、业务页、工作流画布）的渲染与交互 |
 | studio | [services/studio/README.md](services/studio/README.md) | 脚本执行、档位、资源限制和运维入口 |
 | studio 设计 | [services/studio/design/README.md](services/studio/design/README.md) | gRPC 契约、进程隔离、沙箱和部署设计 |
 | dispatcher | [services/dispatcher/README.md](services/dispatcher/README.md) | isolated 档控制面、HTTP 接口和环境变量 |
@@ -34,9 +34,9 @@
 | 第一次启动项目 | [app/README.md](app/README.md#快速开始) |
 | 调接口或接入 SSE | [app/api/README.md](app/api/README.md) |
 | 配置 Workflow 或排查 run | [app/core/README.md](app/core/README.md) |
-| 修改 Web 验证台 | [web/README.md](web/README.md) |
+| 修改客户端验证台 | [services/client_ui/README.md](services/client_ui/README.md) |
 | 配置用户 OAuth 或排查登录态 | [V4.6 用户 OAuth](app/design/v4.6-user-oauth-conversation.md) |
-| 设计独立 admin-web、平台超级管理员或 Ludic SSR | [V4.7 管理员体系与 UI](app/design/v4.7-oauth-admin.md) |
+| 设计独立 admin-web、平台超级管理员或管理员体系 | [V4.7 管理员体系与 UI](app/design/v4.7-oauth-admin.md) |
 | 编辑工作流画布或排查流程校验 | [V4.8 Workflow 可视化编排器](app/design/v4.8-workflow-visual-editor.md) |
 | 配置 Agent 的 JSON 输出或结构要求 | [V4.9 Agent JSON 响应值配置](app/design/v4.9-agent-json-response.md) |
 | 迁移后台前端到 SvelteKit 或改管理面 API | [V4.10 后台前端迁移到 SvelteKit](app/design/v4.10-sveltekit-admin-ui.md) |
@@ -53,14 +53,16 @@
 ```mermaid
 flowchart LR
     Client["浏览器 / API 客户端"]
+    ClientUI["client-ui<br/>SvelteKit 客户端验证台"]
 
     subgraph Main["web_agent"]
-        API["FastAPI + SSE"]
+        API["FastAPI + SSE<br/>（不渲染页面）"]
         Runtime["LangGraph + AgentRunner"]
     end
 
     subgraph Admin["独立管理面"]
-        AdminWeb["admin-web<br/>Ludic SSR · Casbin"]
+        AdminUI["admin-ui<br/>SvelteKit 页面"]
+        AdminWeb["admin-web<br/>JSON API · 认证 · Casbin"]
     end
 
     DB[("数据库")]
@@ -73,8 +75,10 @@ flowchart LR
         Sandbox["一次性 sandbox"]
     end
 
-    Client --> API
-    Client -->|"/admin/*"| AdminWeb
+    Client --> ClientUI
+    ClientUI -->|"/api/* /auth/* 服务端转发"| API
+    Client -->|"/admin/*"| AdminUI
+    AdminUI -->|"服务端转发"| AdminWeb
     AdminWeb --> DB
     API --> Runtime
     Runtime --> DB
@@ -94,11 +98,18 @@ copy .env.example .env
 python run.py
 ```
 
+`python run.py` 只起 Python 客户端 API——**它不再返回任何前端页面**
+（`GET /` 是 404）。页面由两个 SvelteKit 服务渲染，用完整栈启动：
+
+```bash
+docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build
+```
+
 启动后访问：
 
-- 功能验证台：<http://127.0.0.1:8000/>
-- 后台管理（独立服务）：<http://127.0.0.1:8001/admin/>
-- OpenAPI：<http://127.0.0.1:8000/docs>
+- 客户端验证台（client-ui，SvelteKit）：<http://127.0.0.1:8000/>
+- 后台管理（admin-ui，SvelteKit）：<http://127.0.0.1:8001/admin/>
+- OpenAPI（Python 客户端 API）：<http://127.0.0.1:8000/docs>
 
 独立后台首次启动会自动创建 `superAdmin`，随机密码只在首次创建时的启动日志中输出；
 后续重启不会重复生成或打印。客户端和管理端的 OIDC Provider 都在

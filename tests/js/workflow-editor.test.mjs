@@ -8,8 +8,8 @@ import { createDom } from "./workflow-editor.dom-stub.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
-const corePath = path.join(root, "services/admin_web/static/workflow-editor-core.js");
-const editorPath = path.join(root, "services/admin_web/static/workflow-editor.js");
+const corePath = path.join(root, "services/admin_ui/static/workflow-editor-core.js");
+const editorPath = path.join(root, "services/admin_ui/static/workflow-editor.js");
 
 const coreSrc = fs.readFileSync(corePath, "utf8");
 const editorSrc = fs.readFileSync(editorPath, "utf8");
@@ -1120,10 +1120,11 @@ test("用例 33：实时校验成功时不显示错误条", async () => {
     assert.equal(dom.errorBar.getAttribute("hidden"), "hidden");
     assert.equal(editor.state.issues.length, 0);
     assert.equal(fake.calls.length, 1);
-    // 请求体里带 csrf_token 与 definition。
+    // 浏览器不再持有 CSRF 令牌；定义与语言由 SvelteKit 端点补会话后转发。
     const body = JSON.parse(fake.calls[0].options.body);
-    assert.equal(body.csrf_token, "csrf-demo");
+    assert.equal("csrf_token" in body, false);
     assert.ok(body.definition && Array.isArray(body.definition.nodes));
+    assert.equal(body.locale, "zh-CN");
     // 打的是校验端点。
     assert.equal(fake.calls[0].url, "/admin/workflows/validate");
   } finally {

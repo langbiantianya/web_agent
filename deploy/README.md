@@ -30,6 +30,11 @@ docker compose -f deploy/docker-compose.lab.yml up -d --build
 dispatcher 提供 `/health` Docker healthcheck，studio 会等待它 healthy 后再启动；
 studio 自身也会在 isolated 启动预算内重试，覆盖慢启动竞态。
 
+完整栈（[`docker-compose.stack.yml`](docker-compose.stack.yml)）里宿主 `8000`
+端口归 `client-ui`（SvelteKit 客户端验证台）：页面由它渲染，`/api/*`、`/auth/*`
+与 SSE 流由它在服务端反代给 `web-client`。Python 客户端不再返回任何页面，
+也不再占用宿主端口（只在 compose 网络内 `expose: 8000`）。
+
 如需在容器内运行 isolated 档，先构建 sandbox 镜像，再启动实验栈。具体环境变量和构建顺序见 compose 文件头部说明。
 
 ## 独立管理后台
@@ -44,16 +49,19 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 
 | 容器 | 职责 | 对外 |
 | --- | --- | --- |
-| `admin-ui` | SvelteKit 前端，接管 `/admin/*`：已迁的页面自己渲染，仍属 Python 的路径与**尚未迁完**的页面转发回 `admin-web` | `127.0.0.1:8001`（compose 网络内 `3000`） |
-| `admin-web` | Python 管理端：鉴权、Casbin 判定、审计、管理面 JSON API、登录页、画布 island | 只在 compose 网络内可达，另留 `127.0.0.1:8011` 回环口供排查 |
+| `admin-ui` | SvelteKit 前端，接管 `/admin/*` 的**全部页面**（登录页、业务页、错误页与工作流画布）；只有认证动作与 OAuth 回调由服务端转发给 `admin-web` | `127.0.0.1:8001`（compose 网络内 `3000`） |
+| `admin-web` | Python 管理端：鉴权、Casbin 判定、审计、管理面 JSON API 与认证动作（**不渲染任何页面**） | 只在 compose 网络内可达，另留 `127.0.0.1:8011` 回环口供排查 |
 
 **对外端口归 `admin-ui`**：浏览器地址与反代规则都不用改。反向代理把
-`/admin/*` 指向 `8001` 即可——`admin-ui` 会按归属表自己转发。
+`/admin/*` 指向 `8001` 即可——`admin-ui` 只在服务端转发 Python 独占的认证
+路径（`/login/super-admin`、`/login/oauth`、`/auth`、
+`/super-admin/forgot-password`），其余路径全部由 SvelteKit 渲染或走它自己的
+服务端路由。
 
-**回退**：Ludic 视图层下线后（V4.10 阶段 E），`admin-web` **不再渲染业务
-页面**，所以「把反代指回 `admin-web`」不再是可用的回退路径。回退方式改为
-**按 tag 重建镜像**（`v4.10-pre-stage-e` 是阶段 E 之前的基线）。鉴权与授权
-始终在 Python 侧，回退不需要迁任何数据。
+**回退**：**Python 不再渲染任何前端页面**（V4.10 阶段 E 下线 Ludic 视图层，
+画布随后迁进 SvelteKit），所以「把反代指回 `admin-web`」不再是可用的回退
+路径。回退方式改为**按 tag 重建镜像**（`v4.10-pre-stage-e` 是阶段 E 之前的
+基线）。鉴权与授权始终在 Python 侧，回退不需要迁任何数据。
 
 容器默认限制为 768 MiB（admin-web）/ 512 MiB（admin-ui）、1 CPU、256 PIDs。
 上线前需要：

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const CORE_PATH = new URL(
-  "../../services/admin_web/static/workflow-editor-core.js",
+  "../../services/admin_ui/static/workflow-editor-core.js",
   import.meta.url,
 );
 

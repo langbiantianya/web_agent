@@ -99,7 +99,7 @@ Redis 用例；其余测试使用真实 Docker socket 启动 sibling sandbox。�
 | 数据与并发 | `test_db_concurrency.py`、`test_event_writer.py`、`test_sse_resume.py` | seq、批量落库、回放和续传 |
 | 多实例 | `test_redis.py`、`test_orchestrator_resilience.py` | Pub/Sub、Stream、租约、取消和降级 |
 | API 端到端 | `test_api_e2e.py`、`test_approval_e2e.py` | 真实 uvicorn、假模型、SSE 和审批恢复 |
-| 独立后台 | `test_admin_web.py`、`test_api_admin_auth.py` | Ludic SSR、OAuth/平台 Session、Casbin、页面组件权限、业务页和旧 API Key 退役 |
+| 独立后台 | `test_admin_web.py`、`test_api_admin_auth.py` | OAuth/平台 Session、Casbin、页面组件权限、管理面 JSON API 和旧 API Key 退役 |
 | Skill/MCP | `test_skill_*.py`、`test_mcp_*.py` | 技能注入、资源读取、MCP 传输和工具调用 |
 | studio | `test_studio_*.py` | gRPC、超时、OOM、指标、启动检查和故障注入 |
 | 沙箱 | `test_sandbox_*.py`、`test_dispatcher*.py` | 控制帧、固定模板、HTTP 调度和隔离档 |
