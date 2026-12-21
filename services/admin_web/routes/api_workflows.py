@@ -24,10 +24,14 @@ from services.admin_web.api_support import (
     tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
-from services.admin_web.common import can_edit_resource
+from services.admin_web.common import as_bool, can_edit_resource
 from services.admin_web.deletion import record_deletion
 from services.admin_web.listing import parse_list_params, search_term
-from services.admin_web.workflow_api_support import JsonForm, workflow_payload
+from services.admin_web.workflow_api_support import (
+    JsonForm,
+    workflow_payload,
+    workflow_update_errors,
+)
 from services.admin_web.workflow_save import (
     prepare_workflow_create,
     prepare_workflow_update,
@@ -102,21 +106,11 @@ def register(app: Any) -> None:
                     {"ok": False, "errors": [{"message": "definition_required"}]},
                     status_code=400,
                 )
-            nodes = definition.get("nodes")
-            edges = definition.get("edges", [])
-            if not (
-                isinstance(nodes, list)
-                and isinstance(edges, list)
-                and all(isinstance(item, dict) for item in nodes)
-                and all(isinstance(item, dict) for item in edges)
-            ):
-                return json_response(
-                    {
-                        "ok": False,
-                        "errors": [{"message": "definition_shape_invalid"}],
-                    },
-                    status_code=400,
-                )
+            # 形状不对（nodes/edges 不是数组、元素不是对象）不再在这里另判：
+            # ``_definition_errors`` 会走 ``collect_graph_issues`` 的清洗分支，
+            # 给出与保存路径完全一致、且已本地化的逐条诊断（英文 locale 也是
+            # 英文）。这里只挡「definition 连对象都不是」——那不是图，没有可
+            # 定位的字段。
             locale = "en" if body.get("locale") == "en" else "zh-CN"
             errors = _definition_errors(definition, locale=locale)
             if not errors:
@@ -221,8 +215,13 @@ def register(app: Any) -> None:
             existing = await workflow_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "工作流不存在", status_code=404)
+            locale = "en" if body.get("locale") == "en" else "zh-CN"
+            field_errors = workflow_update_errors(body, locale=locale)
+            if field_errors:
+                return json_response(
+                    {"ok": False, "errors": field_errors}, status_code=400
+                )
             if "definition" in body:
-                locale = "en" if body.get("locale") == "en" else "zh-CN"
                 # 未提交的字段沿用现有值：只带 definition 的调用方不该把
                 # 名称清空，也不该顺手把工作流停用。
                 payload, errors = await prepare_workflow_update(
@@ -259,7 +258,9 @@ def register(app: Any) -> None:
                 if "description" in body:
                     fields["description"] = str(body.get("description") or "")
                 if "enabled" in body:
-                    fields["enabled"] = 1 if body.get("enabled") else 0
+                    # 用 as_bool 而不是 truthiness：JSON 里的 ``"false"`` /
+                    # ``"0"`` 是真值，直接 if 会把停用写成启用。
+                    fields["enabled"] = 1 if as_bool(body.get("enabled")) else 0
             row = await workflow_repo.update(db, code, fields)
             if row is None:
                 raise ApiError("missing", "工作流不存在", status_code=404)

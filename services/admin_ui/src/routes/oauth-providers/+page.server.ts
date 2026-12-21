@@ -9,6 +9,7 @@ import {
 	toggleOAuthProvider,
 	updateOAuthProvider
 } from '#lib/server/admin-api';
+import { appPath } from '#lib/paths';
 
 /** 表单错误载荷的形状。 */
 export interface OAuthProviderFormErrors {
@@ -87,7 +88,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/oauth-providers');
+		redirect(303, appPath('/oauth-providers'));
 	},
 
 	update: async ({ request, locals }) => {
@@ -113,7 +114,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/oauth-providers');
+		redirect(303, appPath('/oauth-providers'));
 	},
 
 	toggle: async ({ request, locals }) => {
@@ -130,7 +131,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/oauth-providers');
+		redirect(303, appPath('/oauth-providers'));
 	},
 
 	delete: async ({ request, locals }) => {
@@ -146,6 +147,6 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/oauth-providers');
+		redirect(303, appPath('/oauth-providers'));
 	}
 };

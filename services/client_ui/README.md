@@ -14,6 +14,10 @@ Python 侧不再返回任何页面（`GET /` 是 404）。
 - 展示 `event`、`id`/`seq` 和原始 `data`；实时检查 seq 是否单调、连续且无重复。
 - 自动在第 5 个事件后断开，再带 `last_seq` 重连，验证恢复链路。
 
+页面交互逻辑在 `src/lib/verification.js`：`mountVerification()` 负责挂载，
+**返回卸载清理函数**（关 EventSource、清重连定时器、摘键盘监听与按钮回调），
+由 `src/routes/+page.svelte` 的 `onMount` 在组件卸载时调用。
+
 ## 本地运行
 
 ```bash
@@ -29,20 +33,41 @@ CLIENT_API_BASE_URL=http://127.0.0.1:8000 npm run dev
 | --- | --- | --- |
 | `CLIENT_API_BASE_URL` | Python 客户端服务的**容器内**地址 | `http://127.0.0.1:8000` |
 | `ORIGIN` | 对外公开地址（adapter-node 推导 origin 用） | — |
-| `AUTH_ALLOWED_ORIGINS` | 配了显式 Origin 白名单时原样转发浏览器 Origin；没配则把 Origin 改写成后端自己的 origin | 空 |
+| `CLIENT_ALLOWED_ORIGINS` | 允许向本服务发跨源写请求的额外浏览器 Origin（逗号分隔）；同源永远放行 | 空 |
+
+`AUTH_ALLOWED_ORIGINS` **不是**这个服务的配置：它是 Python 侧的同源校验策略。
+本服务通过 `GET /api/auth/origin-policy` 读取它实际生效的模式（见下节），
+不需要、也不应该在 client-ui 的容器里再配一份。
 
 ## 转发规则
 
-`src/hooks.server.ts` 只代理 `/api/*`、`/api` 与 `/auth/*`（含 SSE：直接透传
-`upstream.body`），保留 Cookie、Accept、Content-Type、CSRF 与 `Set-Cookie`。
-其余路径由 SvelteKit 渲染。
+`src/hooks.server.ts` 代理 `/api/*`、`/api` 与 `/auth/*`，其余路径由 SvelteKit 渲染。
+
+- **请求头**：透传 Cookie、Content-Type、Accept、`X-CSRF-Token` 与
+  `Last-Event-ID`（SSE 续传靠它，漏了每次重连都会从头再来）。
+- **Origin 分层校验**：
+  1. 浏览器 → SvelteKit：`Origin` 必须等于 `event.url.origin`，或落在
+     `CLIENT_ALLOWED_ORIGINS` 里；不通过直接 **403**，不碰上游。
+  2. SvelteKit → Python：按 `GET /api/auth/origin-policy` 返回的
+     `{"mode": "allowlist" | "host", "origins": [...]}`（缓存 5 分钟，读不到
+     时退回 `host`）决定转发哪个 `Origin`——
+     - `allowlist` 模式（Python 配了 `AUTH_ALLOWED_ORIGINS`）：**原样转发**浏览器 Origin；
+     - `host` 模式（没配）：**改写成** Python 自己的 origin（内部地址）。
+
+     两种模式的改写方向相反，见 `src/lib/server/origin.ts` 的注释。
+- **超时**：普通 API 30 秒；SSE（`/stream` 或 `Accept: text/event-stream`）
+  不设超时——它是长连接，加超时会被硬生生切断。策略请求本身 5 秒。
+- **响应**：透传正文流（SSE 直接透传 `upstream.body`）、Content-Type、
+  Cache-Control、Location、`X-Accel-Buffering`、Content-Disposition 与逐条
+  `Set-Cookie`。
 
 ## 校验与构建
 
 ```bash
-npm run check
-npm run build
+npm test        # vitest：origin 策略 / 转发 / 网关钩子
+npm run check   # svelte-check
+npm run build   # adapter-node，产出 build/
 ```
 
 `npm run build` 产出 `build/`（adapter-node），容器入口为
-`node build/index.js`。
+`node build/index.js`。构建产物把运行期代码都打进去了，运行段只需要生产依赖。

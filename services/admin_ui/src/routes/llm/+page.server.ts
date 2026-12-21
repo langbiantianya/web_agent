@@ -11,6 +11,7 @@ import {
 	updateLlmEndpoint
 } from '#lib/server/admin-api';
 import type { LlmInput } from '#lib/types';
+import { appPath } from '#lib/paths';
 
 /** 表单错误载荷的形状。 */
 export interface LlmFormErrors {
@@ -81,7 +82,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/llm');
+		redirect(303, appPath('/llm'));
 	},
 
 	update: async ({ request, locals }) => {
@@ -99,7 +100,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/llm');
+		redirect(303, appPath('/llm'));
 	},
 
 	toggle: async ({ request, locals }) => {
@@ -117,7 +118,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/llm');
+		redirect(303, appPath('/llm'));
 	},
 
 	delete: async ({ request, locals }) => {
@@ -135,7 +136,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/llm' + (undoId ? `?undo=${undoId}` : ''));
+		redirect(303, appPath('/llm') + (undoId ? `?undo=${undoId}` : ''));
 	},
 
 	undo: async ({ request, locals }) => {
@@ -152,6 +153,6 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/llm');
+		redirect(303, appPath('/llm'));
 	}
 };

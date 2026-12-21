@@ -39,3 +39,39 @@ export const PYTHON_OWNED_PATHS = [
 	'/auth',
 	'/super-admin/forgot-password'
 ];
+
+/** 解析「未知来源路径」时用的哨兵 origin（只用来做 URL 解析，不外发）。 */
+const PARSE_ORIGIN = 'http://admin.invalid';
+
+/**
+ * 把「回到哪一页」的原始输入规范成站内 `/admin` 路径。
+ *
+ * 对照 Python 的 ``common.safe_next``：非 `/admin` 开头、`//` 开头、含 `\` 或
+ * 控制字符、解析出别的 origin、规范化后跑出 `/admin` 的路径，一律退回
+ * ``fallback``。重定向的 `Location` 直接用它，不能信表单里的任意字符串。
+ *
+ * @param raw 表单/查询串里带来的原始值。
+ * @param fallback 不合法时的落点（默认后台首页）。
+ */
+export function safeAdminBack(raw: string | null | undefined, fallback = `${ADMIN_BASE}/`): string {
+	const value = (raw ?? '').trim();
+	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
+		return fallback;
+	}
+	if (/[\u0000-\u001f\u007f]/.test(value)) {
+		return fallback;
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(value, PARSE_ORIGIN);
+	} catch {
+		return fallback;
+	}
+	if (parsed.origin !== PARSE_ORIGIN) {
+		return fallback;
+	}
+	if (parsed.pathname !== ADMIN_BASE && !parsed.pathname.startsWith(`${ADMIN_BASE}/`)) {
+		return fallback;
+	}
+	return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}

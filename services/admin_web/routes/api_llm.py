@@ -1,7 +1,7 @@
 """LLM 端点资源的 JSON API（V4.10）。
 
-给 SvelteKit 前端用。规则与页面路由一致：同一套仓储与 schema、同一套
-Casbin 判定，只是请求体是 JSON、CSRF 令牌走 ``X-CSRF-Token`` 头。
+给 SvelteKit 前端用。同一套仓储与 schema、同一套 Casbin 判定；
+请求体是 JSON、CSRF 令牌走 ``X-CSRF-Token`` 头。探测端点在 ``api_llm_probe``。
 
 **明文 Key 不回显**：读取形状里只有 ``hasApiKey``，没有 Key 本身。
 """
@@ -301,7 +301,7 @@ def register(app: Any) -> None:
             existing = await llm_endpoint_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "LLM 端点不存在", status_code=404)
-            # 删除前留快照：误删能在撤销窗口内原样恢复（与页面路由一致）。
+            # 删除前留快照：误删能在撤销窗口内原样恢复。
             entry = await record_deletion(
                 db,
                 resource_type="llm_endpoint",

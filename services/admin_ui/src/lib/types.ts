@@ -142,6 +142,31 @@ export interface LlmInput {
 	priority: number;
 	enabled: boolean;
 }
+
+/** LLM 端点探测的请求（`POST /admin/api/llm/probe`）。 */
+export interface LlmProbeInput {
+	mode: 'models' | 'test';
+	/** 指向已存端点时，缺省的地址/模型/密钥都从库里取。 */
+	code?: string;
+	baseUrl?: string;
+	apiKey?: string;
+	model?: string;
+}
+
+/** LLM 端点探测的结果。 */
+export interface LlmProbeResult {
+	ok: boolean;
+	mode?: string;
+	models?: string[];
+	model?: string;
+	latencyMs?: number;
+	reply?: string;
+	/** 稳定失败分类（`http_401` / `network` / `model_required` …）。 */
+	errorCode?: string;
+	message?: string;
+	/** 402/429：地址与密钥可用，只是账号被限流或额度不足。 */
+	limited?: boolean;
+}
 /** 技能。 */
 export interface AdminSkill {
 	code: string;

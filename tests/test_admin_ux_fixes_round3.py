@@ -234,21 +234,6 @@ def test_llm_probe_http_error_is_categorised_not_raw():
 # ---------------------------------------------------------------- UX-33
 
 
-def test_mcp_refresh_messages_are_categorised():
-    """UX-34：两种失败原因对应两条**不同**的提示文案。"""
-    from services.admin_web.common import flash_from_query
-
-    class _Request:
-        def __init__(self, error: str) -> None:
-            self.query_params = {"error": error}
-
-    unreachable, _ = flash_from_query(_Request("mcp_unreachable"))
-    in_use, _ = flash_from_query(_Request("mcp_tools_in_use"))
-    assert unreachable != in_use
-    assert "could not be reached" in unreachable
-    assert "still used by Agents" in in_use
-
-
 def test_llm_probe_errors_carry_a_stable_code():
     """UX-37：每类探测失败都要带机器可读的分类。"""
     from services.admin_web.llm_probe import LlmProbeError, _http_error

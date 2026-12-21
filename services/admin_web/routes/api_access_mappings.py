@@ -1,8 +1,8 @@
 """OAuth 外部角色映射的 JSON API（V4.10）。
 
-把「外部 IdP 里的角色值」映射到 Casbin 角色。与页面路由
-``routes/access_mappings.py`` 共用可见性判定（供应商必须在管理员的租户
-内、必须开启后台登录）与「角色必须在该租户存在」的检查。
+把「外部 IdP 里的角色值」映射到 Casbin 角色。可见性判定（供应商必须在
+管理员的租户内、必须开启后台登录）与「角色必须在该租户存在」的检查
+都在这里。
 """
 
 from __future__ import annotations

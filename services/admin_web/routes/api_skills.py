@@ -1,8 +1,8 @@
 """技能资源的 JSON API（V4.10）。
 
 技能比 Agent 多一层**修订历史**：每次更新都先把旧正文与资源快照写进
-``skill_revision``，这样正文写坏了可以回滚。这条逻辑与页面路由**共用同一
-套**（见 ``skill_repo.add_revision``），不在这里重写。
+``skill_revision``，这样正文写坏了可以回滚。这条逻辑**只有一份**
+（见 ``skill_repo.add_revision``），不在这里重写。
 
 **仍然只有一份授权判定**：越权、CSRF、页面与组件权限都在
 ``api_support.authorize`` 里，Python 侧唯一。

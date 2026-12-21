@@ -233,9 +233,9 @@ docker exec -w /app -e PYTHONPATH=/app webagent-client \
 
 实测截图：
 
-- `docs/testing/audit/client-selfcheck-m3flash-pass.png`（M3.1-Flash 全过）
-- `docs/testing/audit/client-selfcheck-m3flash-8of8.png`（动态探测 **8/8 通过**）
-- `docs/testing/audit/client-selfcheck-studio-pass.png`（加上 studio 后
+- `docs/archive/reviews/audit/client-selfcheck-m3flash-pass.png`（M3.1-Flash 全过）
+- `docs/archive/reviews/audit/client-selfcheck-m3flash-8of8.png`（动态探测 **8/8 通过**）
+- `docs/archive/reviews/audit/client-selfcheck-studio-pass.png`（加上 studio 后
   **9/9 通过**，含「脚本执行（studio）」一段）
 
 ### 6.1 自检面板的两处收尾（已修）

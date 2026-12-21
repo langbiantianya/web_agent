@@ -2,12 +2,15 @@
 
 主设计按版本拆分。当前已实现系统由 V1–V4.11 累积组成；V4.6 的用户 OIDC
 登录、服务端会话与历史归属已落地并通过真 PostgreSQL 验证。V4.7 已实现
-独立 admin-web 服务、OAuth 管理员、账号密码超级管理员、Casbin RBAC、Ludic SSR
-业务管理页，并退役旧管理员 API Key 栈。V4.8 已把 workflow 配置从手写 JSON
-替换为拖拽画布编排器。V4.9 已给 Agent 增加「输出格式」配置：可选 JSON
-输出并附 JSON Schema，服务端负责校验模型确实返回了 JSON。V4.10 启动后台
-前端的 SvelteKit 迁移：鉴权与授权仍留在 Python 侧，前端按 A–E 五个阶段
-增量替换。真实 IdP 联调、存量数据处置与迁移剩余阶段仍以 TODO 为准。
+独立 admin-web 服务、OAuth 管理员、账号密码超级管理员、Casbin RBAC 与业务
+管理页，并退役旧管理员 API Key 栈（其 Ludic 渲染层已在 V4.10 收尾时迁出）。
+V4.8 已把 workflow 配置从手写 JSON 替换为拖拽画布编排器。V4.9 已给 Agent
+增加「输出格式」配置：可选 JSON 输出并附 JSON Schema，服务端负责校验模型
+确实返回了 JSON。V4.10 已完成后台前端到 SvelteKit 的迁移（A–E + 收尾）：
+登录页、业务页、错误页与工作流画布全部由 `services/admin_ui` 渲染，
+**Python 不再渲染任何前端页面**；客户端验证台也迁到 `services/client_ui`。
+V4.11 把客户端账号与管理账号的权限域分开。仍未完成的事项（真实 IdP 联调等）
+以 [TODO](../../docs/design/TODO.md) 为准。
 版本页不重复粘贴早期章节，因此排障或修改基础协议时要回到对应版本。
 
 | 版本 | 文档 | 主要内容 |

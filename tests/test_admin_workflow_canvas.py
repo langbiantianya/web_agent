@@ -278,3 +278,38 @@ def test_unknown_pydantic_error_type_falls_back_to_chinese() -> None:
         _pydantic_message("some_unknown_type", "Input should be ...", None)
         == "定义不合法"
     )
+
+
+@pytest.mark.asyncio
+async def test_workflow_update_validates_metadata_fields() -> None:
+    """不带 definition 的 PUT 也要挡住空名称与非布尔 enabled。"""
+    client, _, _, csrf = await _client()
+    code, _agent_code = await _seed_workflow()
+    try:
+        blank = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={"name": "   "},
+        )
+        assert blank.status_code == 400, blank.text
+        body = blank.json()
+        assert body["ok"] is False
+        assert body["errors"][0]["field"] == "name"
+
+        bad_bool = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={"enabled": "false"},
+        )
+        assert bad_bool.status_code == 400, bad_bool.text
+        assert bad_bool.json()["errors"][0]["field"] == "enabled"
+
+        ok = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers={"x-csrf-token": csrf},
+            json={"name": "改名", "enabled": False},
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["item"]["name"] == "改名"
+    finally:
+        await client.aclose()

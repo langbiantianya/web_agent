@@ -165,6 +165,13 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "name": "api_llm_probe",
+    "path": "/admin/api/llm/probe"
+  },
+  {
+    "methods": [
       "GET",
       "HEAD"
     ],
@@ -367,34 +374,6 @@
     ],
     "name": "api_access_components_save",
     "path": "/admin/api/access/components/{page_code}/{component_code}"
-  },
-  {
-    "methods": [
-      "POST"
-    ],
-    "name": "api_access_roles_create",
-    "path": "/admin/api/access/roles"
-  },
-  {
-    "methods": [
-      "PUT"
-    ],
-    "name": "api_access_roles_update",
-    "path": "/admin/api/access/roles/{role_code}"
-  },
-  {
-    "methods": [
-      "PUT"
-    ],
-    "name": "api_access_roles_inheritance",
-    "path": "/admin/api/access/roles/{role_code}/inheritance"
-  },
-  {
-    "methods": [
-      "DELETE"
-    ],
-    "name": "api_access_roles_delete",
-    "path": "/admin/api/access/roles/{role_code}"
   },
   {
     "methods": [

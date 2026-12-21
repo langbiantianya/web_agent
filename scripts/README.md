@@ -130,6 +130,8 @@ python scripts/diff_workflow_def_behavior.py --base a1bdbc8
 
 ## 相关文档
 
+- [端到端验收手册](e2e-agent-skill-mcp-workflow.md)（与 `e2e_agent_skill_mcp_workflow.py` 配套：26 条用例、环境前提与复现步骤）
 - [测试说明](../tests/README.md)
+- [测试文档索引](../docs/testing/README.md)
 - [性能与容量](PERFORMANCE.md)
 - [proto 契约](../proto/README.md)

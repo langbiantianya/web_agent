@@ -14,8 +14,22 @@ const S = {
   approvalEl: null,
 };
 
+// 卸载清理：EventSource、重连定时器与键盘监听都挂在这个页面实例上。组件卸载后
+// 必须收掉，否则页面已经销毁，定时器还会继续打接口、改 DOM。
+let disposed = false;
+const timers = new Set();
+
+/** 登记一个可被卸载清掉的定时器（回调前再看一眼是否已卸载）。 */
+function later(fn, ms) {
+  if (disposed) return 0;
+  const id = setTimeout(() => { timers.delete(id); if (!disposed) fn(); }, ms);
+  timers.add(id);
+  return id;
+}
+
 // ---------------------------------------------------------------- 工具
 function log(ev, seq, data) {
+  if (disposed) return;
   const box = $('log');
   const row = document.createElement('div');
   const d = JSON.stringify(data ?? {});
@@ -26,13 +40,14 @@ function log(ev, seq, data) {
 }
 
 function banner(text, kind = 'warn') {
+  if (disposed) return;
   const b = $('banner');
   if (!text) { b.className = 'banner'; return; }
   b.className = 'banner show ' + kind;
   b.textContent = text;
 }
 
-function setState(t) { $('mState').textContent = t; }
+function setState(t) { if (disposed) return; $('mState').textContent = t; }
 
 // 统一错误出口：不用 alert()——它会阻塞整个页面
 function fail(e) {
@@ -42,6 +57,7 @@ function fail(e) {
 }
 
 function enableConv(on) {
+  if (disposed) return;
   $('btnSend').disabled = !on;
   $('btnNewConv').disabled = !on;
   $('btnResume').disabled = !on;
@@ -50,11 +66,13 @@ function enableConv(on) {
 }
 
 function enableRun(on) {
+  if (disposed) return;
   $('btnCancel').disabled = !on;
   $('btnReconnect').disabled = !on;
 }
 
 function syncMeta() {
+  if (disposed) return;
   $('mSeq').textContent = S.lastSeq;
   $('mCount').textContent = S.count;
   $('sTokens').textContent = S.tokens;
@@ -87,7 +105,7 @@ async function api(path, method = 'GET', body) {
       // 刷新一次，既刷屏又刷请求。
       if (AUTH_USER) {
         banner('登录已过期，正在返回登录页…', 'warn');
-        setTimeout(() => location.reload(), 500);
+        later(() => location.reload(), 500);
       }
     }
     throw err;
@@ -415,7 +433,7 @@ function handle(ev, seq, data) {
       // ticket 与登录态只在短期连接内信任；换一张新 ticket 并重新校验 session。
       S.streaming = true;
       if (S.es) { S.es.close(); S.es = null; }
-      setTimeout(() => { if (S.streaming && !S.finished) connect(); }, 100);
+      later(() => { if (S.streaming && !S.finished) connect(); }, 100);
       break;
   }
 }
@@ -453,32 +471,36 @@ async function connect() {
 
   // EventSource 不能带请求头，所以每次重连都换一张 60s 有效的新 ticket
   S.ticket = (await api('/api/auth/sse-ticket', 'POST', { run_id: S.runId })).ticket;
+  if (disposed) return;
 
   const url = `/api/runs/${S.runId}/stream?ticket=${encodeURIComponent(S.ticket)}&last_seq=${S.lastSeq}`;
-  S.es = new EventSource(url);
+  const es = new EventSource(url);
+  S.es = es;
   setState('connecting');
 
   // approval_* 也要订阅：审批是「人要做决定」的时刻，卡片靠这些事件亮起/结算
   for (const ev of ['node_start', 'node_end', 'token', 'reasoning', 'tool_call',
                     'tool_result', 'approval_required', 'approved', 'rejected',
                     'error', 'done', 'ticket_expired']) {
-    S.es.addEventListener(ev, e => {
+    es.addEventListener(ev, e => {
       let data = {};
       try { data = JSON.parse(e.data); } catch {}
       onEvent(ev, e.lastEventId ? Number(e.lastEventId) : null, data);
     });
   }
 
-  S.es.onopen = () => { setState('streaming'); banner('', 'ok'); };
+  es.onopen = () => { if (S.es === es) { setState('streaming'); banner('', 'ok'); } };
 
-  S.es.onerror = async () => {
-    // ticket 过期 / 网络抖动 → 关掉自己重连（不能依赖浏览器自带重连，它会复用旧 ticket）
-    if (S.es) S.es.readyState = 2;
+  es.onerror = async () => {
+    // ticket 过期 / 网络抖动 → 关掉自己重连（不能依赖浏览器自带重连，它会复用旧 ticket）。
+    // **不能**写 `S.es.readyState = 2`：readyState 是只读 getter，严格模式下赋值
+    // 直接抛 TypeError，重连根本走不到。要断就 close()，disconnect() 正是这么做的。
+    if (disposed || S.es !== es) return;
     await disconnect(false);
     if (S.streaming && !S.finished) {
       setState('reconnecting');
       banner('连接中断，正在用 last_seq=' + S.lastSeq + ' 重连…');
-      setTimeout(() => { if (S.streaming && !S.finished) connect(); }, 800);
+      later(() => { if (S.streaming && !S.finished) connect(); }, 800);
     }
   };
 }
@@ -1065,9 +1087,11 @@ $('btnReconnect').onclick = () => reconnectNow().catch(fail);
 $('btnResume').onclick = () => restore().catch(fail);
 $('btnSelfCheck').onclick = () => runSelfCheck().catch(fail);
 $('btnExport').onclick = () => exportSelfCheck();
-$('input').addEventListener('keydown', e => {
+function onKeydown(e) {
+  if (disposed) return;
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send().catch(fail); }
-});
+}
+$('input').addEventListener('keydown', onKeydown);
 
 // 自动断线测试：吐够 5 个字就主动断开，稍后带 last_seq 重连
 let autoFired = false;
@@ -1080,7 +1104,7 @@ onEvent = function (ev, seq, data) {
     banner(`自动断线测试：吐到第 ${S.tokens} 字时断开，稍后用 last_seq=${S.lastSeq} 重连…`);
     disconnect(false).then(() => {
       setState('reconnecting');
-      setTimeout(() => { if (S.streaming) connect(); }, 1500);
+      later(() => { if (S.streaming) connect(); }, 1500);
     });
   }
 };
@@ -1097,11 +1121,15 @@ async function initialize() {
     const clean = location.pathname + (params.toString() ? '?' + params.toString() : '');
     history.replaceState(null, '', clean);
   }
+  if (disposed) return;
   try {
     const authenticated = await loadSession();
+    if (disposed) return;
     await loadConfig(authenticated);
+    if (disposed) return;
     if (authenticated) await loadConversationList();
   } catch (e) {
+    if (disposed) return;
     $('healthDot').className = 'dot off';
     enableConv(false);
     banner('后端不可用：' + e.message, 'warn');
@@ -1110,4 +1138,21 @@ async function initialize() {
 
 initialize();
 syncMeta();
+
+/** 组件卸载时清理：关掉 EventSource、清掉定时器、摘掉键盘监听与按钮回调。 */
+return function dispose() {
+  if (disposed) return;
+  disposed = true;
+  for (const id of timers) clearTimeout(id);
+  timers.clear();
+  if (S.es) { S.es.close(); S.es = null; }
+  S.streaming = false;
+  const inputEl = $('input');
+  if (inputEl) inputEl.removeEventListener('keydown', onKeydown);
+  for (const id of ['btnLogin', 'btnLogout', 'btnNewConv', 'btnSend', 'btnCancel',
+                    'btnReconnect', 'btnResume', 'btnSelfCheck', 'btnExport']) {
+    const el = $(id);
+    if (el) el.onclick = null;
+  }
+};
 }

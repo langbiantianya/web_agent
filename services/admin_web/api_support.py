@@ -1,7 +1,7 @@
 """管理面 JSON API 的公共支撑（V4.10）。
 
 SvelteKit 前端通过这里定义的四个动作访问管理端：**认证、CSRF、权限**和
-**错误形状**。它们与页面路由共用同一套判定函数——差异只有两点：
+**错误形状**。页面层（Ludic SSR）下线后这里是管理面唯一的判定入口：
 
 1. CSRF 令牌从 ``X-CSRF-Token`` 头取，而不是表单字段；
 2. 失败时返回 JSON，而不是 HTML 错误页或 303 跳转。
@@ -144,7 +144,7 @@ async def authorize(
 async def verify_api_csrf(db, request: Request, principal) -> bool:
     """校验 ``X-CSRF-Token`` 头里的令牌。
 
-    判定逻辑与页面路由的 :func:`require_csrf` 完全一致：Cookie、表单/头、
+    判定逻辑与 :func:`require_csrf` 一致：Cookie、表单/头、
     数据库 Session 三方一致才算通过。
     """
     token = request.headers.get("x-csrf-token") or ""

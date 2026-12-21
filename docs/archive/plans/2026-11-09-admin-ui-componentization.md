@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.14 / Starlette（`LudicApp` 是其子类）/ Ludic SSR / pytest / `node --test`
 
-**设计文档：** `docs/superpowers/specs/2026-11-09-admin-ui-componentization-design.md`
+**设计文档：** `docs/archive/specs/2026-11-09-admin-ui-componentization-design.md`
 
 ## Global Constraints
 

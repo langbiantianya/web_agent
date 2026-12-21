@@ -193,63 +193,6 @@ def tenant_id_of(principal: AdminPrincipal) -> str:
     return principal.tenant_id or settings.auth_default_tenant or "default"
 
 
-def flash_from_query(request: Request) -> tuple[str | None, str]:
-    """把固定的 notice/error 查询值转换为页面提示，绝不回显任意查询文本。"""
-    notices = {
-        "created": "Resource created.",
-        "updated": "Changes saved.",
-        "deleted": "Resource deleted.",
-        "restored": "Resource restored.",
-        "toggled": "Resource state updated.",
-        "refreshed": "MCP tool catalog refreshed.",
-        "saved": "Preferences saved.",
-    }
-    errors = {
-        "invalid": "The submitted values are invalid.",
-        "duplicate": "A resource with that code already exists.",
-        "missing": "The requested resource no longer exists.",
-        "in_use": "This resource is in use and cannot be changed.",
-        "agent_in_use": "This Agent is referenced by one or more workflows.",
-        "owner_protected": "The owner account cannot be deleted.",
-        "forbidden": "The operation is not permitted.",
-        "failed": "The operation could not be completed.",
-        "undo_failed": (
-            "The deleted resource could not be restored. "
-            "The undo window may have expired."
-        ),
-        # MCP 目录刷新失败要能区分原因：连不上与「工具仍被 Agent 占用」
-        # 的处理方式完全不同（UX-34）。
-        "mcp_unreachable": (
-            "The MCP server could not be reached, or its tool catalog "
-            "could not be read. Check the URL or command and try again."
-        ),
-        "mcp_tools_in_use": (
-            "Some MCP tools are still used by Agents and cannot be removed "
-            "from the catalog. Release them first, then refresh again."
-        ),
-    }
-    notice = request.query_params.get("notice", "")
-    if notice in notices:
-        return notices[notice], "info"
-    error = request.query_params.get("error", "")
-    if error in errors:
-        return errors[error], "warn"
-    return None, "info"
-
-
-def undo_id_from_query(request: Request) -> int | None:
-    """读取 URL 上的撤销令牌。
-
-    只接受**正整数**：令牌是内部生成的，URL 上出现别的形态说明请求
-    不是本模块构造的，直接当作没有撤销入口。
-    """
-    raw = request.query_params.get("undo", "")
-    if not raw.isdigit():
-        return None
-    value = int(raw)
-    return value if value > 0 else None
-
-
 def as_bool(value: object, default: bool = False) -> bool:
     """把 HTML 表单值规范成布尔值。"""
     if value is None:
@@ -283,34 +226,21 @@ async def can_edit_resource(
     )
 
 
-async def operation_authorized(
-    request: Request, db, principal: AdminPrincipal, *, page_code: str,
-    component_code: str, form,
-) -> bool:
-    """校验写操作的同源、CSRF 和页面组件权限。"""
-    return (
-        origin_ok(request)
-        and await can_edit_resource(
-            db,
-            principal,
-            page_code=page_code,
-            component_code=component_code,
-        )
-        and await require_csrf(db, request, principal, form)
-    )
-
-
-def business_redirect(path: str, notice: str = "", error: str = "") -> RedirectResponse:
-    """返回业务页静态提示重定向。"""
-    suffix = f"?notice={notice}" if notice else f"?error={error}"
-    return RedirectResponse(f"{path}{suffix}", status_code=303)
-
-
 __all__ = [
-    "origin_ok", "safe_next", "callback_uri", "append_query", "principal_of",
-    "preference_of", "authenticated", "with_auth", "require_csrf",
-    "login_redirect", "unauthorized",
-    "tenant_id_of", "flash_from_query", "undo_id_from_query", "as_bool", "csv_list",
-    "json_object", "can_edit_resource", "operation_authorized",
-    "business_redirect",
+    "origin_ok",
+    "safe_next",
+    "callback_uri",
+    "append_query",
+    "principal_of",
+    "preference_of",
+    "authenticated",
+    "with_auth",
+    "require_csrf",
+    "login_redirect",
+    "unauthorized",
+    "tenant_id_of",
+    "as_bool",
+    "csv_list",
+    "json_object",
+    "can_edit_resource",
 ]

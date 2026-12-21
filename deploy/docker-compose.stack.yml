@@ -95,7 +95,11 @@ services:
     environment:
       CLIENT_API_BASE_URL: "http://web-client:8000"
       ORIGIN: ${CLIENT_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
-      AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-}
+      # 浏览器侧额外放行的跨源 Origin（逗号分隔）；同源永远放行，留空即可。
+      # **不要**把 `AUTH_ALLOWED_ORIGINS` 传进来：那是 Python 侧的校验策略，
+      # client-ui 通过 `GET /api/auth/origin-policy` 读实际生效的模式，
+      # 自己再根据模式决定转发哪个 Origin（见 services/client_ui/README.md）。
+      CLIENT_ALLOWED_ORIGINS: ${CLIENT_ALLOWED_ORIGINS:-}
       PORT: "3000"
       HOST: "0.0.0.0"
     depends_on:
@@ -121,9 +125,12 @@ services:
   # 因此宿主端口 8001 归它：对外入口不变，浏览器地址不用改。admin-web 只在
   # compose 网络内可达，排查时用 `127.0.0.1:8011` 直连。
   #
-  # **不设 ORIGIN**：SvelteKit 会用请求的 Host 头推导自己的 origin，这样
-  # 无论管理员用哪个地址访问，Origin 校验都对得上。放在 TLS 终止的反代后面
-  # 时才需要设 ORIGIN（或 PROTOCOL_HEADER / HOST_HEADER）。
+  # **ORIGIN 必须设**：adapter-node 在没有 PROTOCOL_HEADER 时默认按 https 推导
+  # 自己的 origin，而这里是 http 直连——推导出来的与浏览器发来的对不上，
+  # SvelteKit 自带的 CSRF 校验会把所有表单 POST 拒掉（"Cross-site POST form
+  # submissions are forbidden"），登录直接失败。放在 TLS 终止的反代后面时，
+  # 把 ADMIN_PUBLIC_BASE_URL 改成对外地址即可（或用 PROTOCOL_HEADER /
+  # HOST_HEADER 让 SvelteKit 从反代头里推导）。
   admin-ui:
     build:
       context: ..
@@ -136,11 +143,9 @@ services:
     environment:
       # 容器网络内的服务名；写 IP 反而会被 NAT 绕回宿主机。
       ADMIN_API_BASE_URL: "http://admin-web:8001"
-      # SvelteKit 用它推导自己的 origin。**必须设**：adapter-node 在没有
-      # PROTOCOL_HEADER 时默认按 https 推导，而我们这里是 http 直连——
-      # 推导出来的 origin 与浏览器发来的对不上，SvelteKit 自带的 CSRF 校验
-      # 会把所有表单 POST 拒掉（"Cross-site POST form submissions are
-      # forbidden"），登录直接失败。
+      # 浏览器侧额外放行的跨源 Origin（逗号分隔）；同源永远放行，留空即可。
+      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:-}
+      # SvelteKit 用它推导自己的 origin（见上面的说明，必须与浏览器地址一致）。
       ORIGIN: ${ADMIN_PUBLIC_BASE_URL:-http://127.0.0.1:8001}
       PORT: "3000"
       HOST: "0.0.0.0"

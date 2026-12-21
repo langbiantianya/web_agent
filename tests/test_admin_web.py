@@ -696,8 +696,13 @@ async def test_admin_workflow_validate_endpoint_accepts_valid_definition():
         await client.aclose()
 
 
-async def test_admin_workflow_validate_rejects_malformed_definition():
-    """形状不对的负载必须拿到 400，不能让校验端点 500。"""
+async def test_admin_workflow_validate_reports_malformed_definition_shape():
+    """形状不对的负载要拿到逐条本地化诊断：不 500，也不退化成机器码。
+
+    形状清洗在 ``collect_graph_issues`` 里统一做——校验端点不再自己先
+    判一遍 nodes/edges（那会把整份诊断压成一个 ``definition_shape_invalid``
+    机器码，英文界面也只能看到中文兜底）。
+    """
     client, _, _, csrf = await _create_seeded_logged_in_super_admin()
     try:
         for bad in (
@@ -706,13 +711,21 @@ async def test_admin_workflow_validate_rejects_malformed_definition():
             {"entry": "a", "nodes": [None], "edges": []},
             {"entry": "a", "nodes": [{"id": "a"}], "edges": ["x"]},
         ):
-            response = await client.post(
-                "/admin/api/workflows/validate",
-                headers={"x-csrf-token": csrf},
-                json={"definition": bad},
-            )
-            assert response.status_code == 400, (bad, response.text)
-            assert response.json()["ok"] is False
+            for locale in ("zh-CN", "en"):
+                response = await client.post(
+                    "/admin/api/workflows/validate",
+                    headers={"x-csrf-token": csrf},
+                    json={"definition": bad, "locale": locale},
+                )
+                assert response.status_code == 200, (bad, response.text)
+                body = response.json()
+                assert body["ok"] is False
+                messages = [item["message"] for item in body["errors"]]
+                assert messages, body
+                # 可读文案而不是机器码。
+                assert "definition_shape_invalid" not in messages
+                if locale == "en":
+                    assert any("must be" in m for m in messages), messages
     finally:
         await client.aclose()
 

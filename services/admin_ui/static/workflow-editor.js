@@ -1990,14 +1990,14 @@
 
      保存表单原本是一次普通的表单 POST：服务端校验不过就 303 跳回列表页，
      画布上还没保存的改动**全部丢失**，管理员只看到一句通用的「提交的值无效」。
-     这里把提交拦下来改成 fetch：
+     这里把提交拦下来改成 fetch（带 ``Accept: application/json``）：
 
      - 校验不过：留在画布上，把服务端返回的逐条错误显示到错误条里；
-     - 校验通过：跳回列表页。
+     - 校验通过：跳回 ``next`` 指向的工作流页并带 ``notice=updated``。
 
-     服务端对 ``Accept: application/json`` 的提交返回 JSON（见
-     ``routes/workflows_write.py``），没有 JS 时表单仍然走原来的 303，
-     行为不变。
+     端点见 SvelteKit 的 ``routes/workflows/[code]/save/+server.ts``：对
+     JSON 调用回 JSON，对**没有 JS** 的普通表单提交回 303 跳回 ``next``
+     （``notice=updated`` / ``notice=invalid``），不把 JSON 摊给浏览器。
      ------------------------------------------------------------------ */
 
   function bindSaveForm() {

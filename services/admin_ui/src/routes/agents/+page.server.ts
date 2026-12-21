@@ -11,6 +11,7 @@ import {
 	updateAgent
 } from '#lib/server/admin-api';
 import type { AgentInput } from '#lib/types';
+import { appPath } from '#lib/paths';
 
 /** 表单里的 JSON Schema 文本。 */
 function parseSchema(raw: string): Record<string, unknown> | null {
@@ -93,7 +94,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/agents');
+		redirect(303, appPath('/agents'));
 	},
 
 	update: async ({ request, locals }) => {
@@ -111,7 +112,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/agents');
+		redirect(303, appPath('/agents'));
 	},
 
 	toggle: async ({ request, locals }) => {
@@ -129,7 +130,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/agents');
+		redirect(303, appPath('/agents'));
 	},
 
 	delete: async ({ request, locals }) => {
@@ -143,7 +144,7 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/agents' + (undoId ? `?undo=${undoId}` : ''));
+		redirect(303, appPath('/agents') + (undoId ? `?undo=${undoId}` : ''));
 	},
 
 	undo: async ({ request, locals }) => {
@@ -160,6 +161,6 @@ export const actions: Actions = {
 		} catch (cause) {
 			return toFailure(cause);
 		}
-		redirect(303, '/admin/agents');
+		redirect(303, appPath('/agents'));
 	}
 };

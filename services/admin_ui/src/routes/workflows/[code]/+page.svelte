@@ -114,6 +114,13 @@
 		<div class="rounded-card border border-line bg-surface px-4 py-2 text-sm text-ink-muted">
 			{l('已保存修改', 'Changes saved')}
 		</div>
+	{:else if data.notice === 'invalid'}
+		<div class="rounded-card border border-danger bg-surface px-4 py-2 text-sm text-danger">
+			{l(
+				'保存失败：工作流定义未通过校验，请修改后重试。',
+				'Save failed: the workflow definition is invalid. Fix it and try again.'
+			)}
+		</div>
 	{/if}
 
 	<section class="surface workflow-editor-toolbar">

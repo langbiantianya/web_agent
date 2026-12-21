@@ -1,5 +1,5 @@
 import { redirect, type RequestHandler } from '@sveltejs/kit';
-import { pythonPath, ADMIN_BASE } from '#lib/paths';
+import { ADMIN_BASE, safeAdminBack } from '#lib/paths';
 import { normalizeLocale } from '#lib/i18n';
 
 /** 语言 Cookie 名。 */
@@ -10,7 +10,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const form = await request.formData();
 	const locale = normalizeLocale(String(form.get('locale') ?? ''));
 	cookies.set(LOCALE_COOKIE, locale, { path: ADMIN_BASE, httpOnly: false, sameSite: 'lax' });
-	const back = String(form.get('back') ?? '');
-	const root = `${ADMIN_BASE}/`;
-	redirect(303, back.startsWith(root) ? back : root);
+	// 不信任表单里的任意字符串：只接受 /admin 内部的路径（同 Python safe_next）。
+	const back = safeAdminBack(String(form.get('back') ?? ''), `${ADMIN_BASE}/`);
+	redirect(303, back);
 };

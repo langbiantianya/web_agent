@@ -4,7 +4,8 @@
 	import { mountVerification } from '#lib/verification';
 
 	onMount(() => {
-		mountVerification();
+		// mountVerification 返回卸载清理：关 EventSource、清重连定时器、摘监听。
+		return mountVerification();
 	});
 </script>
 

@@ -84,7 +84,8 @@ def repo_doc_segments() -> list[str]:
     """
     segs: list[str] = []
     for path in sorted(ROOT.rglob("*.md")):
-        if ".venv" in path.parts or "superpowers" in path.parts:
+        # 历史归档（旧计划 / 日期化评审）不是当前文档，与虚拟环境一样跳过。
+        if ".venv" in path.parts or "archive" in path.parts:
             continue
         for para in re.split(r"\n\s*\n", path.read_text(encoding="utf-8")):
             para = para.strip()

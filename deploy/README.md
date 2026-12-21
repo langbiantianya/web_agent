@@ -130,6 +130,12 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 登录），缓存 5 分钟。所以部署时**不需要**往 `AUTH_ALLOWED_ORIGINS` 里塞内部
 地址——那是把两种模式的语义搅在一起。
 
+客户端验证台（`client-ui`）走**同一套机制**：它的策略端点是
+`GET /api/auth/origin-policy`（由客户端服务的 `app/api/routes/auth.py` 提供），
+所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-ui` 容器。两者
+各自还有一个浏览器侧白名单（`ADMIN_ALLOWED_ORIGINS` / `CLIENT_ALLOWED_ORIGINS`）
+用于额外放行跨源写请求，留空即「只允许同源」。
+
 ## 生产拓扑：PostgreSQL 单一数据源 + 双账号
 
 管理端与客户端**共用一个 PostgreSQL 库，但用两个不同账号**。这不是「分库」——

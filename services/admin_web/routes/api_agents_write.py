@@ -1,10 +1,10 @@
 """Agent 资源的 JSON API —— 写侧（V4.10）。
 
-创建、更新、启停与删除。权限与 CSRF 判定与页面路由完全一致（见
-``api_support.authorize``）；差别只有请求体是 JSON、失败返回 JSON。
+创建、更新、启停与删除。权限与 CSRF 判定统一走 ``api_support.authorize``；
+请求体是 JSON、失败返回 JSON。
 
-**删除前留快照**：误删能在撤销窗口内原样恢复，与页面路由的行为一致
-（见 ``services.admin_web.deletion``）。
+**删除前留快照**：误删能在撤销窗口内原样恢复（见
+``services.admin_web.deletion``）。
 """
 
 from __future__ import annotations

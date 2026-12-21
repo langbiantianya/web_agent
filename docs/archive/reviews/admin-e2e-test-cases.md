@@ -1,6 +1,6 @@
 # 管理后台完整验收用例（按钮级）
 
-> [`e2e-agent-skill-mcp-workflow.md`](e2e-agent-skill-mcp-workflow.md)。
+> [`e2e-agent-skill-mcp-workflow.md`](../../../scripts/e2e-agent-skill-mcp-workflow.md)。
 
 测试环境：`http://192.168.5.19:8001/admin/`
 部署：`192.168.5.19` 的 `/docker/web-agent-stack`，

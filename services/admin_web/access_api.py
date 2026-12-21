@@ -4,8 +4,8 @@
 权限值解析、权限目录投影。把它们放在一处，是为了**只有一份实现**——
 四组端点各写一遍解析逻辑，迟早会在「跨租户」这条线上出现不一致。
 
-这些判定与页面路由（``routes/access*.py``）同源：同一套
-``parse_permission_values``、同一套 Casbin 判定、同一套租户正则。
+页面层下线后页面路由（``routes/access*.py``）已不存在；这里是唯一的实现：
+``parse_permission_values``、Casbin 判定与租户正则都只此一份。
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def permission_catalog(
 def parse_api_permissions(values: Any) -> list[tuple[str, str]]:
     """解析请求里的权限值列表。
 
-    与页面路由共用 :func:`parse_permission_values`，区别只在失败时的形状：
+    与 :func:`parse_permission_values` 共用同一份解析，区别只在失败时的形状：
     这里抛 :class:`ApiError`，让前端拿到稳定的机器码而不是一段 HTML。
     """
     if values is None:
@@ -109,11 +109,11 @@ def resolve_tenant(principal: Any, raw: Any) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# 页面路由与 JSON API 共用的判定
+# 访问控制 JSON API 的共享判定
 #
 # 这些函数原先住在 ``routes/access*.py`` 里，页面与 API 各自 import 过去。
-# Ludic 视图层下线后，页面路由整个消失，它们就成了**只有 API 在用**的
-# 公共判定——所以搬到这里，与租户解析、权限目录投影放在一起。
+# Ludic 视图层下线后，它们就成了**只有 API 在用**的公共判定——所以搬到
+# 这里，与租户解析、权限目录投影放在一起。
 # ---------------------------------------------------------------------------
 
 

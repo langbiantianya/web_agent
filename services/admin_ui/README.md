@@ -64,12 +64,21 @@ ADMIN_API_BASE_URL=http://127.0.0.1:8001 npm run dev
 `3000`）：它接管 `/admin/*` 的**全部页面**，只有 Python 独占的认证动作与
 OAuth 回调在服务端转发给 `admin-web`；`admin-web` 只在 compose 网络内可达。
 
-两个环境变量：
+环境变量：
 
 | 变量 | 作用 |
 | --- | --- |
 | `ADMIN_API_BASE_URL` | 管理端（Python）的**容器内**地址，如 `http://admin-web:8001` |
+| `ORIGIN` | 对外公开地址；`adapter-node` 用它推导 origin（见下） |
+| `ADMIN_ALLOWED_ORIGINS` | 浏览器侧额外放行的跨源 Origin（逗号分隔）；同源永远放行，默认空 |
 | `PORT` / `HOST` | 监听地址与端口，默认 `3000` / `0.0.0.0` |
+
+**Origin 是分层校验的**（`src/lib/server/origin.ts`）：浏览器 → SvelteKit 由本
+服务校验（同源或 `ADMIN_ALLOWED_ORIGINS`，不通过 403）；SvelteKit → Python 按
+`GET /admin/api/origin-policy`（缓存 5 分钟）返回的模式决定转发哪个 Origin——
+`allowlist` 模式原样转发浏览器 Origin，`host` 模式改写成 `admin-web` 自己的
+origin。两种模式的改写方向相反，写反了所有写请求都会被 Python 拒掉。
+`AUTH_ALLOWED_ORIGINS` 是 Python 侧的策略来源，**不要**在 admin-ui 容器里配它。
 
 **必须设 `ORIGIN`**（填管理端的公开地址，如 `http://192.168.5.16:8001`）：
 `adapter-node` 在没有 `PROTOCOL_HEADER` 时**默认按 https 推导** origin，
@@ -82,9 +91,13 @@ are forbidden`），登录直接失败。放在 TLS 终止的反代后面时改�
 
 ```bash
 npm run check   # svelte-check + tsc
-npm run test    # vitest
+npm run test    # vitest（paths / origin / i18n / llm 预设 / 路由处理函数）
 npm run build   # 生产构建
 ```
+
+`tests/` 下的 vitest 覆盖纯函数（路径安全、Origin 策略、i18n 文案、LLM 预设）
+与 `+server.ts` 处理函数（登出、语言回跳、画布保存与校验、LLM 探测）。
+画布脚本的纯逻辑另有 `tests/js/workflow-editor*.test.mjs`（根目录 `node --test`）。
 
 ## 目录
 
@@ -107,6 +120,7 @@ src/
 │   ├── logout/+server.ts      # 登出（带服务端 CSRF 调 Python）
 │   ├── health/+server.ts      # 健康探针
 │   ├── agents/ skills/ mcp/ llm/ workflows/   # 资源页
+│   ├── llm/probe/+server.ts                   # LLM 探测（获取模型列表 / 测试连接）
 │   ├── workflows/validate/+server.ts          # 画布实时校验（转发 Python API）
 │   ├── workflows/[code]/                      # 画布页（DOM 直接渲染）
 │   ├── workflows/[code]/save/+server.ts       # 画布保存（转发 Python API）
@@ -115,6 +129,21 @@ src/
     ├── workflow-editor-core.js  # 画布纯逻辑（无 DOM 依赖）
     └── workflow-editor.js       # 画布 DOM/SVG 渲染与交互
 ```
+
+## LLM 端点：服务商预设与探测
+
+- **服务商预设**（`src/lib/llm-presets.ts`）：DeepSeek、阿里百炼。选中只预填
+  `code` / `name` / `baseUrl`——**不填 Key 与模型**，避免把「预设」写成「凭据」。
+  创建表单里的预设下拉框走的是 `lib/components/Field.svelte` 的 `list`
+  （原生 `<datalist>`）。
+- **探测**（`POST /admin/llm/probe` → Python `POST /admin/api/llm/probe`）：
+  - `mode: "models"` 拉取模型列表（给模型输入框做 datalist 候选）；
+  - `mode: "test"` 测试连接。上游返回 402 / 429 时先探一次模型列表确认 Key
+    与地址可用，再以 `limited` 标记返回（「能连上，只是当前额度受限」）。
+  - 编辑态 Key 留空 = 沿用库里已存的密钥（由 Python 解密），不回显也不回传。
+  - 失败只回稳定的 `errorCode`（`http_401` / `network` / `timeout` …），
+    页面用 `lib/i18n.ts` 的 `probeErrorText()` 本地化，不把上游正文直接吐给用户。
+  - 审计只记 `llm.probe`，不写 Key、不写上游响应正文。
 
 ## 删除后能撤销
 

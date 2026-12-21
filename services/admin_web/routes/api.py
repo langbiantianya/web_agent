@@ -9,12 +9,12 @@
 校验、Casbin 策略求值与审计事务——安全关键逻辑出现第二份实现，两边的判定
 迟早不一致。
 
-与页面路由的差别只有两点：
+与已下线的页面路由相比，差别只有两点：
 
 1. 返回 JSON 而不是 HTML；未认证返回 **401**（不是 302），跳转由前端决定；
 2. 写操作继续走表单语义（``application/x-www-form-urlencoded`` 或 JSON），
-   CSRF 令牌用 ``X-CSRF-Token`` 头或 ``csrf_token`` 字段传递，与页面路由
-   共用同一套校验函数。
+   CSRF 令牌用 ``X-CSRF-Token`` 头或 ``csrf_token`` 字段传递，沿用页面层
+   时代同一套校验函数。
 """
 
 from __future__ import annotations

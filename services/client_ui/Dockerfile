@@ -26,7 +26,6 @@ COPY services/client_ui/package.json services/client_ui/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY --from=build /app/build ./build
-COPY --from=build /app/node_modules ./node_modules
 COPY services/client_ui/package.json ./package.json
 
 USER node

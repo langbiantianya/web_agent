@@ -10,6 +10,8 @@
 		placeholder?: string;
 		hint?: string;
 		error?: string;
+		/** 关联的 datalist id（模型候选等）。 */
+		list?: string;
 		textarea?: boolean;
 		rows?: number;
 		children?: Snippet;
@@ -24,6 +26,7 @@
 		placeholder,
 		hint,
 		error,
+		list,
 		textarea = false,
 		rows = 4,
 		children
@@ -49,6 +52,7 @@
 			{type}
 			{required}
 			{placeholder}
+			{list}
 			bind:value
 		/>
 	{/if}

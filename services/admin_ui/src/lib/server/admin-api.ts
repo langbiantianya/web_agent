@@ -31,6 +31,8 @@ import type {
 	LlmEndpoint,
 	LlmInput,
 	LlmListPayload,
+	LlmProbeInput,
+	LlmProbeResult,
 	LoginProvider,
 	MappingItem,
 	OAuthProviderListPayload,
@@ -70,6 +72,9 @@ export class AdminApiError extends Error {
 	/** 结构化错误列表（例如工作流图定义校验失败）。 */
 	readonly errors: unknown[];
 
+	/** 上游响应体（能解析成 JSON 时）；没有则为 null。 */
+	readonly payload: unknown;
+
 	/**
 	 * 构造错误。
 	 *
@@ -77,13 +82,16 @@ export class AdminApiError extends Error {
 	 * @param message 可直接展示给管理员的错误说明。
 	 * @param code 机器码；缺省时按状态码推断一个粗粒度的码。
 	 * @param fieldErrors 字段级错误。
+	 * @param errors 结构化错误列表。
+	 * @param payload 上游响应体（能解析成 JSON 时）。
 	 */
 	constructor(
 		status: number,
 		message: string,
 		code = '',
 		fieldErrors: Record<string, string> = {},
-		errors: unknown[] = []
+		errors: unknown[] = [],
+		payload: unknown = null
 	) {
 		super(message);
 		this.name = 'AdminApiError';
@@ -91,6 +99,7 @@ export class AdminApiError extends Error {
 		this.code = code || inferCode(status);
 		this.fieldErrors = fieldErrors;
 		this.errors = errors;
+		this.payload = payload;
 	}
 }
 
@@ -115,7 +124,18 @@ export interface AdminFetchOptions {
 	cookie?: string;
 	/** CSRF 令牌（写操作必填）。 */
 	csrfToken?: string;
+	/** 超时毫秒数；默认 {@link ADMIN_API_TIMEOUT_MS}。 */
+	timeoutMs?: number;
 }
+
+/**
+ * 调管理端 API 的默认超时。
+ *
+ * 没有超时的话，Python 挂起时 Node 侧的请求会一直挂着（`loadSession` 每个
+ * 请求都会同步打一次管理端），连接池被慢慢占满。管理面接口都是毫秒级，
+ * 15 秒足够宽裕。
+ */
+const ADMIN_API_TIMEOUT_MS = 15_000;
 
 /** 调用 Python 管理面 API。 */
 export async function adminFetch<T>(
@@ -131,28 +151,31 @@ export async function adminFetch<T>(
 	const response = await fetch(`${adminApiBaseUrl()}${path}`, {
 		method: options.method ?? 'GET',
 		headers,
-		body: options.body
+		body: options.body,
+		signal: AbortSignal.timeout(options.timeoutMs ?? ADMIN_API_TIMEOUT_MS)
 	});
 	if (!response.ok) {
 		let message = `管理端接口返回 ${response.status}`;
 		let code = '';
 		let fieldErrors: Record<string, string> = {};
 		let errors: unknown[] = [];
+		let payload: unknown = null;
 		try {
-			const payload = (await response.json()) as {
+			payload = await response.json();
+			const body = payload as {
 				message?: string;
 				code?: string;
 				fieldErrors?: Record<string, string>;
 				errors?: unknown[];
 			};
-			if (payload?.message) message = payload.message;
-			if (payload?.code) code = payload.code;
-			if (payload?.fieldErrors) fieldErrors = payload.fieldErrors;
-			if (Array.isArray(payload?.errors)) errors = payload.errors;
+			if (body?.message) message = body.message;
+			if (body?.code) code = body.code;
+			if (body?.fieldErrors) fieldErrors = body.fieldErrors;
+			if (Array.isArray(body?.errors)) errors = body.errors;
 		} catch {
 			// 响应体不是 JSON：用状态码兜底，不把原文透给前端。
 		}
-		throw new AdminApiError(response.status, message, code, fieldErrors, errors);
+		throw new AdminApiError(response.status, message, code, fieldErrors, errors, payload);
 	}
 	return (await response.json()) as T;
 }
@@ -518,6 +541,43 @@ export async function deleteMcpServer(
 		csrfToken
 	});
 	return result.undoId ?? null;
+}
+
+/**
+ * 调 LLM 探测（拉模型列表 / 最小对话测试）。
+ *
+ * Python 在探测失败时回 400 + ``{ok:false, errorCode, message, models}``：
+ * 这是**业务结果**而不是调用失败，所以把 payload 还原成结果交给页面按
+ * ``errorCode`` 本地化（UX-37），不把它当成抛错。
+ */
+export async function probeLlmEndpoint(
+	cookie: string,
+	csrfToken: string,
+	input: LlmProbeInput
+): Promise<LlmProbeResult> {
+	try {
+		return await adminFetch<LlmProbeResult>('/admin/api/llm/probe', {
+			method: 'POST',
+			cookie,
+			csrfToken,
+			body: JSON.stringify(input)
+		});
+	} catch (cause) {
+		if (cause instanceof AdminApiError && cause.payload && typeof cause.payload === 'object') {
+			const payload = cause.payload as Partial<LlmProbeResult> & { ok?: boolean };
+			if (payload.ok === false) {
+				return {
+					ok: false,
+					mode: input.mode,
+					models: Array.isArray(payload.models) ? payload.models : [],
+					errorCode: payload.errorCode ?? cause.code,
+					message: payload.message ?? cause.message,
+					limited: payload.limited === true
+				};
+			}
+		}
+		throw cause;
+	}
 }
 
 /** 读取工作流列表。 */

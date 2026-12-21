@@ -324,7 +324,35 @@ export type MessageKey =
 	| 'audit.source.mcp'
 	| 'access.roles.sort.default'
 	| 'access.roles.sort.code'
-	| 'access.roles.sort.domain';
+	| 'access.roles.sort.domain'
+	| 'llm.preset.label'
+	| 'llm.preset.placeholder'
+	| 'llm.preset.hint'
+	| 'llm.probe.models'
+	| 'llm.probe.test'
+	| 'llm.probe.busy'
+	| 'llm.probe.modelsFound'
+	| 'llm.probe.passed'
+	| 'llm.probe.limited'
+	| 'llm.probe.failed'
+	| 'llm.probe.error.http'
+	| 'llm.probe.error.http_400'
+	| 'llm.probe.error.http_401'
+	| 'llm.probe.error.http_402'
+	| 'llm.probe.error.http_403'
+	| 'llm.probe.error.http_404'
+	| 'llm.probe.error.http_408'
+	| 'llm.probe.error.http_429'
+	| 'llm.probe.error.http_500'
+	| 'llm.probe.error.http_502'
+	| 'llm.probe.error.http_503'
+	| 'llm.probe.error.http_504'
+	| 'llm.probe.error.network'
+	| 'llm.probe.error.invalid_response'
+	| 'llm.probe.error.no_models'
+	| 'llm.probe.error.model_required'
+	| 'llm.probe.error.invalid_base_url'
+	| 'llm.probe.error.unknown';
 
 const EN: Record<MessageKey, string> = {
 	'app.title': 'web_agent',
@@ -635,7 +663,35 @@ const EN: Record<MessageKey, string> = {
 	'audit.source.mcp': 'MCP',
 	'access.roles.sort.default': 'Default',
 	'access.roles.sort.code': 'Role code',
-	'access.roles.sort.domain': 'Domain'
+	'access.roles.sort.domain': 'Domain',
+	'llm.preset.label': 'Provider preset',
+	'llm.preset.placeholder': 'Choose a preset to fill code, name and base URL',
+	'llm.preset.hint': 'Choosing a preset fills the code, name and base URL only — never the API key or the model.',
+	'llm.probe.models': 'Fetch models',
+	'llm.probe.test': 'Test connection',
+	'llm.probe.busy': 'Probing…',
+	'llm.probe.modelsFound': '{count} model(s) found',
+	'llm.probe.passed': 'Passed · {latency} ms · {model}',
+	'llm.probe.limited': 'Reachable, chat limited · {reason}',
+	'llm.probe.failed': 'Failed · {reason}',
+	'llm.probe.error.http': 'The endpoint returned HTTP {status}.',
+	'llm.probe.error.http_400': 'The endpoint rejected the request. Check the model name.',
+	'llm.probe.error.http_401': 'The API key was rejected. Check the key and its account.',
+	'llm.probe.error.http_402': 'The account has no remaining credit for this endpoint.',
+	'llm.probe.error.http_403': 'The endpoint refused the request. The key may lack a scope.',
+	'llm.probe.error.http_404': 'The path was not found. Check the base URL.',
+	'llm.probe.error.http_408': 'The endpoint timed out.',
+	'llm.probe.error.http_429': 'The endpoint is rate limiting this key. Try again later.',
+	'llm.probe.error.http_500': 'The endpoint returned a server error.',
+	'llm.probe.error.http_502': 'The upstream gateway returned an invalid response.',
+	'llm.probe.error.http_503': 'The endpoint is temporarily unavailable.',
+	'llm.probe.error.http_504': 'The upstream gateway timed out.',
+	'llm.probe.error.network': 'Could not reach the endpoint. Check the base URL and network.',
+	'llm.probe.error.invalid_response': 'The endpoint returned an unparsable response.',
+	'llm.probe.error.no_models': 'The endpoint returned no models.',
+	'llm.probe.error.model_required': 'Fill in a model name first.',
+	'llm.probe.error.invalid_base_url': 'The base URL is not a valid http(s) URL.',
+	'llm.probe.error.unknown': 'The probe failed.',
 };
 
 const ZH_CN: Record<MessageKey, string> = {
@@ -944,7 +1000,35 @@ const ZH_CN: Record<MessageKey, string> = {
 	'audit.source.mcp': 'MCP',
 	'access.roles.sort.default': '默认',
 	'access.roles.sort.code': '角色编码',
-	'access.roles.sort.domain': '域名'
+	'access.roles.sort.domain': '域名',
+	'llm.preset.label': '服务商预设',
+	'llm.preset.placeholder': '选择预设以填入编码、名称与接口地址',
+	'llm.preset.hint': '选择预设只会填编码、名称和接口地址，不会填 API Key 与模型。',
+	'llm.probe.models': '获取模型列表',
+	'llm.probe.test': '测试连接',
+	'llm.probe.busy': '正在探测…',
+	'llm.probe.modelsFound': '已获取 {count} 个模型',
+	'llm.probe.passed': '通过 · {latency} ms · {model}',
+	'llm.probe.limited': '连接正常，对话受限 · {reason}',
+	'llm.probe.failed': '失败 · {reason}',
+	'llm.probe.error.http': '端点返回了 HTTP {status}。',
+	'llm.probe.error.http_400': '端点拒绝了这次请求，请检查模型名。',
+	'llm.probe.error.http_401': 'API 密钥被拒绝，请检查密钥及其所属账号。',
+	'llm.probe.error.http_402': '该端点的账号没有剩余额度。',
+	'llm.probe.error.http_403': '端点拒绝了这次请求，密钥可能缺少所需权限。',
+	'llm.probe.error.http_404': '路径不存在，请检查基础 URL。',
+	'llm.probe.error.http_408': '端点超时。',
+	'llm.probe.error.http_429': '端点正在限流这个密钥，请稍后再试。',
+	'llm.probe.error.http_500': '端点返回了服务端错误。',
+	'llm.probe.error.http_502': '上游网关返回了无效响应。',
+	'llm.probe.error.http_503': '端点暂时不可用。',
+	'llm.probe.error.http_504': '上游网关超时。',
+	'llm.probe.error.network': '连不上端点，请检查基础 URL 与网络。',
+	'llm.probe.error.invalid_response': '端点返回了无法解析的响应。',
+	'llm.probe.error.no_models': '端点没有返回任何模型。',
+	'llm.probe.error.model_required': '请先填写模型名。',
+	'llm.probe.error.invalid_base_url': '基础 URL 不是合法的 http(s) 地址。',
+	'llm.probe.error.unknown': '探测失败。',
 };
 
 /** 各语言的词典。 */
@@ -977,6 +1061,43 @@ export function t(
 	return raw.replace(/\{(\w+)\}/g, (match, name: string) =>
 		name in params ? String(params[name]) : match
 	);
+}
+
+/** 探测失败分类 → 词条键（`http_<status>` 的兜底走 `llm.probe.error.http`）。 */
+const PROBE_ERROR_KEYS: Record<string, MessageKey> = {
+	http_400: 'llm.probe.error.http_400',
+	http_401: 'llm.probe.error.http_401',
+	http_402: 'llm.probe.error.http_402',
+	http_403: 'llm.probe.error.http_403',
+	http_404: 'llm.probe.error.http_404',
+	http_408: 'llm.probe.error.http_408',
+	http_429: 'llm.probe.error.http_429',
+	http_500: 'llm.probe.error.http_500',
+	http_502: 'llm.probe.error.http_502',
+	http_503: 'llm.probe.error.http_503',
+	http_504: 'llm.probe.error.http_504',
+	network: 'llm.probe.error.network',
+	invalid_response: 'llm.probe.error.invalid_response',
+	no_models: 'llm.probe.error.no_models',
+	model_required: 'llm.probe.error.model_required',
+	invalid_base_url: 'llm.probe.error.invalid_base_url',
+	unknown: 'llm.probe.error.unknown'
+};
+
+/**
+ * 把服务端的探测失败分类翻成当前语言的说明。
+ *
+ * 服务端只给稳定分类（`http_401` / `network` / …）加一句英文原文；中文
+ * 界面按分类给中文说明，不把英文原文直接贴到页面上（UX-37）。认不出的分类
+ * 退回 `fallback` 原文，再不行才用「探测失败」。
+ */
+export function probeErrorText(locale: Locale, code: string | undefined, fallback = ''): string {
+	const key = code ? PROBE_ERROR_KEYS[code] : undefined;
+	if (key) return t(locale, key);
+	if (code && code.startsWith('http_')) {
+		return t(locale, 'llm.probe.error.http', { status: code.slice(5) });
+	}
+	return fallback || t(locale, 'llm.probe.error.unknown');
 }
 
 /** 页面 code 到导航文案的映射（导航标题来自服务端注册表，这里只做兜底翻译）。 */

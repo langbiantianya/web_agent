@@ -42,6 +42,68 @@ class JsonForm:
         return default
 
 
+def workflow_update_errors(
+    body: dict[str, Any], *, locale: str = "zh-CN"
+) -> list[dict[str, str]]:
+    """校验 ``PUT /admin/api/workflows/{code}`` 的元信息字段。
+
+    只在字段**出现**时校验：未提交的字段沿用库里现值（只带 ``definition``
+    的调用方不该把名称清空，也不该顺手把工作流停用）。名称必须非空且不
+    超长、描述不超长、``enabled`` 必须是布尔值——与创建路径的
+    ``WorkflowCreate`` 约束保持一致，否则一个 PUT 就能把名字改成空串。
+    """
+    errors: list[dict[str, str]] = []
+    if "name" in body:
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip():
+            errors.append(
+                {
+                    "field": "name",
+                    "message": (
+                        "Workflow name is required"
+                        if locale == "en"
+                        else "工作流名称不能为空"
+                    ),
+                }
+            )
+        elif len(name) > 128:
+            errors.append(
+                {
+                    "field": "name",
+                    "message": (
+                        "Workflow name is too long"
+                        if locale == "en"
+                        else "工作流名称过长"
+                    ),
+                }
+            )
+    if "description" in body:
+        description = body.get("description")
+        if not isinstance(description, str) or len(description) > 512:
+            errors.append(
+                {
+                    "field": "description",
+                    "message": (
+                        "Workflow description is invalid or too long"
+                        if locale == "en"
+                        else "工作流描述不合法或过长"
+                    ),
+                }
+            )
+    if "enabled" in body and not isinstance(body.get("enabled"), bool):
+        errors.append(
+            {
+                "field": "enabled",
+                "message": (
+                    "enabled must be a boolean"
+                    if locale == "en"
+                    else "enabled 必须是布尔值"
+                ),
+            }
+        )
+    return errors
+
+
 def workflow_payload(row: Any, *, include_definition: bool = False) -> dict[str, Any]:
     """把工作流行整理成前端形状。"""
     payload: dict[str, Any] = {

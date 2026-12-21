@@ -13,6 +13,19 @@ class AuthProviderOut(BaseModel):
     kind: str
 
 
+class OriginPolicyOut(BaseModel):
+    """客户端服务的同源校验策略（给 client-ui 网关用）。
+
+    ``mode=allowlist`` 时 Python 按 ``AUTH_ALLOWED_ORIGINS`` 白名单比对，
+    网关必须原样转发浏览器的 Origin；``mode=host`` 时按请求自身的
+    ``scheme://Host`` 比对，网关要把 Origin 改写成客户端服务自己的地址。
+    白名单里都是公开地址，不含任何用户数据。
+    """
+
+    mode: str
+    origins: list[str]
+
+
 class OAuthStartIn(BaseModel):
     """发起 OIDC 登录。"""
 

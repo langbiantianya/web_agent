@@ -1,7 +1,7 @@
 """Agent 资源的 JSON API —— 读侧（V4.10）。
 
-给 SvelteKit 前端用。与页面路由**共用**同一套仓储与判定规则，差别只有
-三点：请求体是 JSON、CSRF 令牌从 ``X-CSRF-Token`` 头取、失败返回 JSON。
+给 SvelteKit 前端用。仓储与判定规则只有这一套：请求体是 JSON、
+CSRF 令牌从 ``X-CSRF-Token`` 头取、失败返回 JSON。
 
 写侧在 ``api_agents_write.py``；两边共用 ``agent_api`` 里的形状与校验。
 """

@@ -97,7 +97,10 @@ async function proxy(event: Parameters<Handle>[0]['event']): Promise<Response> {
 		method: event.request.method,
 		headers,
 		body,
-		redirect: 'manual'
+		redirect: 'manual',
+		// 认证动作里有 OAuth 回调（最多等 IdP 10 秒），给 30 秒上限：
+		// 没有超时的话 Python 挂起时这里的请求会一直挂着。
+		signal: AbortSignal.timeout(30_000)
 	});
 
 	const outHeaders = new Headers();

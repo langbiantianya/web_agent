@@ -1,26 +1,37 @@
 """管理端表单校验错误到字段级文案的映射（UX-03）。
 
-校验失败时页面要**指出具体字段**，而不是丢一句通用提示。这里把
-pydantic 的 :class:`ValidationError` 摊平成 ``{字段名: 文案}``，并为
-业务级异常（连接方式、整数解析等）指定落点字段。
+校验失败时要**指出具体字段**，而不是丢一句通用提示。这里把 pydantic 的
+:class:`ValidationError` 摊平成 ``{字段名: 文案}``，并为 MCP 的连接类异常
+（传输方式、整数解析等）指定落点字段。
+
+页面时代还有「保留已填值 + 一次性 nonce」的支撑（``form_state.py``）——
+那套状态只服务于服务端渲染的页面；页面迁到 SvelteKit 之后校验错误直接
+以 JSON 回到浏览器，它已经没有调用方，因此随之删除。
 """
 
 from __future__ import annotations
 
 from pydantic import ValidationError
 
-from services.admin_web.form_state import field_errors
 
-def _llm_field_errors(exc: Exception) -> dict[str, str]:
-    """把 LLM 表单的校验错误映射到字段（UX-03）。
+def field_errors(exc: ValidationError) -> dict[str, str]:
+    """把 pydantic 校验错误摊平成 ``{字段名: 文案}``。
 
-    pydantic 的 :class:`ValidationError` 能给出字段名；``ValueError``
-    来自 ``priority`` 的整数解析（表单里那一栏填了非数字），定位到
-    ``priority`` 字段上。
+    只保留**第一条**错误：同一个字段报多条时，全列出来反而更难读。
+    字段名取定位元组的最后一段——嵌套结构的字段（如
+    ``extra_params`` 内部）统一归到顶层字段上。
     """
-    if isinstance(exc, ValidationError):
-        return field_errors(exc)
-    return {"priority": "Priority must be a whole number."}
+    errors: dict[str, str] = {}
+    for item in exc.errors():
+        location = item.get("loc") or ()
+        if not location:
+            continue
+        name = str(location[-1])
+        if name in errors:
+            continue
+        errors[name] = str(item.get("msg") or "Invalid value.")
+    return errors
+
 
 def _mcp_field_errors(
     exc: Exception, transport: str | None = None
@@ -61,9 +72,4 @@ def _mcp_field_errors(
     return {"url": "The connection could not be validated."}
 
 
-def _oauth_field_errors(exc: Exception) -> dict[str, str]:
-    """把校验错误映射成字段级文案（UX-03）。"""
-    if isinstance(exc, ValidationError):
-        return field_errors(exc)
-    return {"display_name": "The submitted values are invalid."}
-
+__all__ = ["field_errors", "_mcp_field_errors"]

@@ -114,8 +114,28 @@ python scripts/check_proto_contract.py
 pytest -q tests/test_proto_contract.py
 ```
 
+## 前端与画布脚本的测试
+
+`pytest` 只覆盖 Python 侧。两个 SvelteKit 工程与画布脚本另有自己的用例，命令见
+[测试文档索引](../docs/testing/README.md)：
+
+```bash
+# services/admin_ui
+npm test          # vitest：paths / origin / i18n / llm 预设 / 路由处理函数 / DOM 契约
+npm run check     # svelte-check
+
+# services/client_ui
+npm test          # vitest：origin 策略 / 网关钩子
+npm run check
+
+# 根目录：画布脚本
+node --test tests/js/workflow-editor.test.mjs tests/js/workflow-editor-core.test.mjs
+```
+
 ## 相关文档
 
+- [测试文档索引](../docs/testing/README.md)
+- [端到端验收手册](../scripts/e2e-agent-skill-mcp-workflow.md)（26 条：MiniMax × 智能体 × 技能 × MCP × studio × 工作流）
 - [脚本说明](../scripts/README.md)
 - [proto 契约](../proto/README.md)
 - [性能测试](../scripts/PERFORMANCE.md)
