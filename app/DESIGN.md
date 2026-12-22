@@ -1,11 +1,11 @@
 # 主服务设计（兼容入口）
 
-主设计已按版本拆分，当前最新版本为 V4.12；**唯一的设计总入口**是
+主设计已按版本拆分，当前最新版本为 V4.13；**唯一的设计总入口**是
 [docs/design/README.md](../docs/design/README.md) 与
 [app/design/README.md](design/README.md)（按版本列的阅读顺序）。
 
 - [设计总目录](../docs/design/README.md)（跨服务：主服务 / studio / 配套设计 / 版本演进 / 已移除方案）
-- [主服务设计索引](design/README.md)（V1–V4.12 的阅读顺序）
+- [主服务设计索引](design/README.md)（V1–V4.13 的阅读顺序）
 - [设计 TODO](../docs/design/TODO.md)（**唯一**的未完成事项清单）
 
 版本页一览：
@@ -28,6 +28,7 @@
 | V4.10 | [后台前端迁移到 SvelteKit](design/v4.10-sveltekit-admin-ui.md) |
 | V4.11 | [客户端账号与管理账号的权限域分离](design/v4.11-account-separation.md) |
 | V4.12 | [admin-ui 改为 SSG，由 admin-web 同源托管](design/v4.12-admin-ui-ssg.md) |
+| V4.13 | [Agent 运行时上下文与工具闭环收尾](design/v4.13-agent-runtime-context.md) |
 
 本章节目录保留为兼容路径。当前实现说明在各自代码目录的 README 里（如
 [app/api/README.md](api/README.md)、[app/core/README.md](core/README.md)、

@@ -33,6 +33,7 @@ from langgraph.types import Command
 
 from app.config.db import SessionLocal
 from app.config.settings import settings
+from app.core.agent_context import build_agent_runtime_context
 from app.core.agent_response_format import (
     build_response_format_messages,
     is_json_response,
@@ -602,10 +603,15 @@ class Orchestrator:
                     messages = (
                         [{"role": MessageRole.SYSTEM.value, "content": agent.system_prompt}]
                         + skill_plan.messages
+                        # 运行时上下文（V4.13）：此刻的日期时间与知识截止提醒，
+                        # 配了可用工具时再带上工具使用准则。放在技能正文之后、
+                        # 输出格式指令之前——输出格式那条仍然是「离用户输入
+                        # 最近的硬约束」。
+                        + build_agent_runtime_context(agent)
                         # JSON 输出指令：文本模式下这里是**空列表**，一个字符都
                         # 不会多插；json 模式下追加一条 system 消息，位置在技能
-                        # 正文之后、对话历史之前——离用户输入最近，模型最容易
-                        # 记住这条硬约束。
+                        # 正文与运行时上下文之后、对话历史之前——离用户输入最近，
+                        # 模型最容易记住这条硬约束。
                         + build_response_format_messages(
                             getattr(agent, "response_format", "text"),
                             getattr(agent, "response_schema", None),

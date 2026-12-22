@@ -249,7 +249,9 @@ class AgentRunner:
             for name in names
         }
 
-    async def run(self, messages: list[dict]) -> AgentResult:
+    async def run(
+        self, messages: list[dict], *, force_no_tools: bool = False
+    ) -> AgentResult:
         """流式跑完一次对话，把每个 delta 实时发出去。
 
         流式调用有两个协议坑：
@@ -263,6 +265,9 @@ class AgentRunner:
 
         Args:
             messages: 已装配好的 system + 历史上下文 + 本轮输入。
+            force_no_tools: 为 True 时在协议层禁止再要工具
+                （``tool_choice="none"``）。工具轮次预算的**最后一轮**用它把模型
+                按回「直接作答」（V4.13，见 :meth:`run_with_tools`）。
 
         Returns:
             ``AgentResult``：完整文本、思维链、工具调用与 usage 汇总。
@@ -285,7 +290,9 @@ class AgentRunner:
             endpoint = self.endpoints[index]
             self._attempt_emitted_output = False
             try:
-                result = await self._run_endpoint(messages, endpoint)
+                result = await self._run_endpoint(
+                    messages, endpoint, force_no_tools=force_no_tools
+                )
             except APIError as exc:
                 if self.is_cancelled():
                     raise RunCancelled(f"run {self.run_id} 已被取消") from exc
@@ -308,7 +315,11 @@ class AgentRunner:
         raise last_exc
 
     async def _run_endpoint(
-        self, messages: list[dict], endpoint: LlmEndpointSpec
+        self,
+        messages: list[dict],
+        endpoint: LlmEndpointSpec,
+        *,
+        force_no_tools: bool = False,
     ) -> AgentResult:
         """在单一接口上完成一次流式调用。
 
@@ -318,6 +329,8 @@ class AgentRunner:
         Args:
             messages: 已装配并过滤过的消息。
             endpoint: 当前尝试的接口配置。
+            force_no_tools: 透传给 :meth:`_build_kwargs`：把 ``tool_choice``
+                固定成 ``"none"``。
 
         Returns:
             该接口返回的完整结果。
@@ -330,7 +343,9 @@ class AgentRunner:
 
         try:
             while True:
-                kwargs = await self._build_kwargs(messages, want_usage)
+                kwargs = await self._build_kwargs(
+                    messages, want_usage, force_no_tools=force_no_tools
+                )
                 try:
                     stream = await client.chat.completions.create(**kwargs)
                     break
@@ -430,12 +445,16 @@ class AgentRunner:
 
         ## 轮次预算怎么算
 
-        ``tool_max_rounds`` 是**模型调用次数**的上限，不是工具执行次数。模型在
-        最后一轮还想要工具，就判定它陷住了——这时**不执行**那次工具：执行了也
-        没有下一轮去读结果，白跑一次。
+        ``tool_max_rounds`` 是**模型调用次数**的上限，不是工具执行次数。预算的
+        实际效果是：模型最多能用上 ``max_rounds - 1`` 个工具结果，并在第
+        ``max_rounds`` 次调用里给出最终答案。
 
-        于是预算的实际效果是：模型最多能用上 ``max_rounds - 1`` 个工具结果，
-        并在第 ``max_rounds`` 次调用里给出最终答案。
+        最后一轮不只是「希望它不要工具」，而是**协议层直接把工具收走**
+        （``tool_choice="none"``，V4.13）：既然这一轮再要工具也没有下一轮去读
+        结果，那就别让它去要——旧行为是模型顺手要了一次工具就被判「陷住」、
+        整个节点失败，而它本可以拿着已有的工具结果把话说完。端点不认
+        ``tool_choice``、仍然返回工具调用时，才按「陷住」收口：那次工具
+        **不执行**，直接失败。
 
         Args:
             messages: 已装配好的 system + 历史上下文 + 本轮输入。
@@ -456,7 +475,9 @@ class AgentRunner:
         max_rounds = max(1, settings.tool_max_rounds)
 
         for round_no in range(1, max_rounds + 1):
-            result = await self.run(convo)
+            # 最后一轮：协议层收走工具（``tool_choice="none"``），让模型直接给最终答案。
+            is_last_round = round_no == max_rounds
+            result = await self.run(convo, force_no_tools=is_last_round)
             total_text += result.text
             for key in total_usage:
                 total_usage[key] += result.usage.get(key, 0)
@@ -469,9 +490,9 @@ class AgentRunner:
                 return result
 
             rounds = round_no
-            if round_no == max_rounds:
-                # 预算用尽，模型还要工具：判定它陷住了。
-                # 这里**不执行**那次工具——执行了也没人消费（没有下一轮去读结果），
+            if is_last_round:
+                # 已经明令禁止工具，模型还要工具（端点不认 tool_choice）：
+                # 判定它陷住了。这次工具**不执行**——没有下一轮去消费结果，
                 # 白跑一次。直接失败，把「陷住了」告诉用户。
                 break
 
@@ -754,6 +775,14 @@ class AgentRunner:
 
         裁剪以**轮次**为单位（见 :meth:`_split_turns`），保住 system 消息与
         最近的几轮；实在超预算时至少留下最近的一轮，不能把上下文清空。
+
+        ## 开头的 system 指令一条都不裁（V4.13）
+
+        ``messages`` 开头那段 system 消息不是「历史」，而是指令：Agent 自己的
+        ``system_prompt``、技能正文、运行时上下文（时间与工具准则）、JSON 输出
+        契约。旧代码只保 ``turns[0]``（system_prompt 那一条），于是上下文一紧，
+        技能与「必须输出 JSON」就会被当成普通历史从头裁掉——模型掉头就忘了
+        硬约束。指令比历史重要：预算再紧也是先裁历史，不是先裁指令。
         """
         budget = settings.context_max_tokens
         if budget <= 0:
@@ -777,20 +806,32 @@ class AgentRunner:
         if total <= budget:
             return messages
 
-        # 第一轮通常是 system，永远保留；然后从最近往回凑。
-        head = turns[0]
-        used = _cost(head)
+        # 开头连续的 system 轮全部保留（指令不裁）；剩下的历史从最近往回凑。
+        head_count = 0
+        while head_count < len(turns) and all(
+            isinstance(m, dict) and m.get("role") == "system"
+            for m in turns[head_count]
+        ):
+            head_count += 1
+        head = turns[:head_count]
+        used = sum(_cost(t) for t in head)
         kept: list[list[dict]] = []
-        for turn in reversed(turns[1:]):
+        for turn in reversed(turns[head_count:]):
             cost = _cost(turn)
             if kept and used + cost > budget:
                 break
             kept.append(turn)
             used += cost
         kept.reverse()
-        return [m for turn in [head, *kept] for m in turn]
+        return [m for turn in [*head, *kept] for m in turn]
 
-    async def _build_kwargs(self, messages: list[dict], want_usage: bool) -> dict[str, Any]:
+    async def _build_kwargs(
+        self,
+        messages: list[dict],
+        want_usage: bool,
+        *,
+        force_no_tools: bool = False,
+    ) -> dict[str, Any]:
         """拼 ``chat.completions.create`` 的参数。
 
         ``extra_params`` 里的自定义键（top_p、seed、thinking 等）在最后覆盖基础
@@ -805,6 +846,8 @@ class AgentRunner:
             messages: 已装配好的 system + 会话历史 + 本轮输入。
             want_usage: 为 False 时不带 ``stream_options``，用于兼容不支持
                 ``include_usage`` 的端点（配合 run() 里的重试逻辑）。
+            force_no_tools: 为 True 时把 ``tool_choice`` 固定成 ``"none"``（最后
+                一轮强制收尾），压过 ``extra_params.tool_choice``。
         """
         extra = self.agent.extra_params or {}
         messages = self._trim_to_budget(messages)
@@ -823,13 +866,18 @@ class AgentRunner:
         )
         if tools:
             kwargs["tools"] = tools
-            if extra.get("tool_choice") is not None:
+            if force_no_tools:
+                # 最后一轮：协议层禁止再要工具，逼模型直接给出最终答案。
+                kwargs["tool_choice"] = "none"
+            elif extra.get("tool_choice") is not None:
                 kwargs["tool_choice"] = extra["tool_choice"]
         if want_usage:
             kwargs["stream_options"] = {"include_usage": True}
         # extra_params 里的自定义参数（如 top_p、seed、thinking）优先级最高
         for k, v in extra.items():
-            if k == "tool_choice" and not tools:
+            if k == "tool_choice" and (not tools or force_no_tools):
+                # 没工具时带 tool_choice 会被多数端点拒；强制收尾时不允许
+                # 被 extra_params 里的 tool_choice 覆盖回去。
                 continue
             kwargs[k] = v
         return kwargs

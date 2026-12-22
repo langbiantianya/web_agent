@@ -166,8 +166,14 @@ class _AuditRunner(AgentRunner):
         super().__init__(*args, **kwargs)
         self._next_result = result
 
-    async def run(self, messages: list[dict]) -> AgentResult:
-        """首次请求一个工具，工具处理后返回最终答案。"""
+    async def run(
+        self, messages: list[dict], *, force_no_tools: bool = False
+    ) -> AgentResult:
+        """首次请求一个工具，工具处理后返回最终答案。
+
+        ``force_no_tools`` 是 V4.13 给 ``AgentRunner.run`` 新增的关键字参数
+        （工具轮次最后一轮强制收尾），替身必须跟着接受它。
+        """
         if not getattr(self, "_tool_requested", False):
             self._tool_requested = True
             return self._next_result

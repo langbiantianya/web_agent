@@ -270,6 +270,34 @@ async def test_prompt_preview_matches_runtime_instruction(client):
     assert messages[-1] == expected[0]
 
 
+async def test_prompt_preview_includes_runtime_context(client):
+    """提示词预览里带着运行时上下文（V4.13），且排在 JSON 输出指令之前。"""
+    code = f"runtime_preview_{next(_counter)}"
+    created = await client.post(
+        "/api/agents",
+        json=_agent_payload(
+            code,
+            response_format="json",
+            response_schema={"type": "object", "required": ["answer"]},
+            tools=["calc"],
+        ),
+    )
+    assert created.status_code == 201, created.text
+
+    r = await client.get(f"/api/agents/{code}/prompt-preview")
+    assert r.status_code == 200, r.text
+    messages = r.json()["messages"]
+    runtime = [m for m in messages if "【运行时上下文】" in m.get("content", "")]
+    assert len(runtime) == 1, messages
+    assert runtime[0]["role"] == "system"
+    assert "当前时间：" in runtime[0]["content"]
+    # 配了 calc 工具：预览里应带工具使用准则
+    assert "【工具使用】" in runtime[0]["content"]
+    # 输出格式指令仍然排在最后（离用户输入最近）
+    assert messages.index(runtime[0]) < len(messages) - 1
+    assert "【输出格式】" in messages[-1]["content"]
+
+
 async def test_prompt_preview_text_agent_has_no_json_instruction(client):
     """文本模式的预览里不应出现输出格式指令。"""
     code = f"plain_preview_{next(_counter)}"

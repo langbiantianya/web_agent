@@ -6,15 +6,16 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import DbSession
 from app.api.admin_deps import AgentReadDep, AgentWriteDep
+from app.core.agent_context import build_agent_runtime_context
+from app.core.agent_response_format import (
+    build_response_format_messages,
+    normalize_response_format,
+)
 from app.core.crypto import encrypt
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.skill_names import SkillConfigError, known_skill_codes, normalize_skill_codes
 from app.core.tool_policy import normalize_tool_policy
 from app.core.tools import known_tool_names, normalize_tool_names
-from app.core.agent_response_format import (
-    build_response_format_messages,
-    normalize_response_format,
-)
 from app.repo.agent_repo import CLEAR, agent_repo
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.skill_repo import skill_repo
@@ -311,6 +312,9 @@ async def preview_agent_prompt(
         messages=[
             {"role": "system", "content": agent.system_prompt},
             *plan.messages,
+            # 运行时上下文（V4.13）同样走编排器那一份实现；时间取「此刻」，
+            # 即预览这一刻发出的内容。
+            *build_agent_runtime_context(agent),
             # JSON 输出指令与编排器发出的**逐字一致**（同一份实现）。
             *build_response_format_messages(
                 agent.response_format, agent.response_schema

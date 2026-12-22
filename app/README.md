@@ -108,6 +108,9 @@ flowchart TB
 - Skill 使用草稿、发布、归档和恢复状态；修订资源保存原始字节，二进制也可逐字节回滚。
 - 审批支持会签、同一审批人去重、截止时间和 `reject/approve` 超时策略，默认 fail-closed。
 - Agent 可配置工具级启用、并发和超时；禁用工具不会进入模型工具清单，伪造调用会被拦截。
+- 每个节点在组装 prompt 时注入运行时上下文（当前时间、知识截止提醒、有工具时的
+  使用准则）；上下文裁剪只裁历史、不裁 system 指令；工具轮次最后一轮用
+  `tool_choice="none"` 强制收尾（V4.13）。
 - MCP 同时支持 tools、resources、resource templates 和 prompts，并处理工具目录变更通知。
 - 远程 MCP 支持 OAuth client credentials、加密 token 缓存、自动刷新与撤销。
 - W3C `traceparent` 从 HTTP 入口贯通到工具、gRPC、dispatcher 和 sandbox。

@@ -107,7 +107,11 @@ async def _make_skill(code: str, body: str) -> str:
 
 
 async def _make_agent(
-    client: httpx.AsyncClient, code: str, llm: FakeLLM, skills: list[str] | None = None
+    client: httpx.AsyncClient,
+    code: str,
+    llm: FakeLLM,
+    skills: list[str] | None = None,
+    tools: list[str] | None = None,
 ):
     """建一个指向假 LLM 的 Agent。"""
     payload = {
@@ -120,6 +124,8 @@ async def _make_agent(
     }
     if skills is not None:
         payload["skills"] = skills
+    if tools is not None:
+        payload["tools"] = tools
     r = await client.post("/api/agents", json=payload)
     assert r.status_code == 201, r.text
     return r.json()
@@ -225,10 +231,10 @@ async def test_skill_body_is_injected_as_own_system_message(
     assert "算一下" in messages[-1]["content"]
 
 
-async def test_no_skill_means_no_extra_system_message(
+async def test_no_skill_means_no_skill_system_message(
     client: httpx.AsyncClient, llm_factory
 ):
-    """没绑技能时，messages 的形状与以前一模一样——不多一条 system。"""
+    """没绑技能时不注入技能正文——system 消息只剩提示词与运行时上下文（V4.13）。"""
     llm = await llm_factory(texts=["收到"])
     await _make_agent(client, "noskill_agent", llm)
     wf = await _make_workflow(client, ["noskill_agent"])
@@ -243,7 +249,50 @@ async def test_no_skill_means_no_extra_system_message(
 
     messages = llm.calls[0]["messages"]
     assert messages[0]["content"] == "你是 noskill_agent"
-    assert len([m for m in messages if m["role"] == "system"]) == 1
+    systems = [m["content"] for m in messages if m["role"] == "system"]
+    assert len(systems) == 2, systems
+    assert systems[0] == "你是 noskill_agent"
+    assert "【运行时上下文】" in systems[1]
+    assert "【工具使用】" not in systems[1]
+
+
+async def test_runtime_context_is_injected_into_messages(
+    client: httpx.AsyncClient, llm_factory
+):
+    """运行时上下文（V4.13）：当前时间与知识截止提醒真的发给了模型。
+
+    配了可用工具的 Agent 还会多一段「工具使用」准则；没配工具的 Agent
+    不该被告知「去用工具」——两条都在假模型实际收到的请求体里断言。
+    """
+    llm = await llm_factory(texts=["收到", "收到"])
+    await _make_agent(client, "ctx_plain", llm)
+    await _make_agent(client, "ctx_tool", llm, tools=["calc"])
+
+    for code in ("ctx_plain", "ctx_tool"):
+        wf = await _make_workflow(client, [code])
+        conv = await _new_conversation(client, wf["code"])
+        sent = await client.post(
+            f"/api/conversations/{conv['id']}/messages",
+            json={"content": "今天几号"},
+        )
+        assert sent.status_code == 202, sent.text
+        run_id = sent.json()["run_id"]
+        ticket = await _ticket(client, run_id)
+        events = await _read_sse(
+            client, f"/api/runs/{run_id}/stream?ticket={ticket}&last_seq=0"
+        )
+        assert events[-1][0] == "done", events
+
+    plain = [m["content"] for m in llm.calls[0]["messages"] if m["role"] == "system"]
+    runtime_plain = [c for c in plain if "【运行时上下文】" in c]
+    assert len(runtime_plain) == 1, plain
+    assert "当前时间：" in runtime_plain[0]
+    assert "【工具使用】" not in runtime_plain[0]
+
+    tooled = [m["content"] for m in llm.calls[1]["messages"] if m["role"] == "system"]
+    runtime_tooled = [c for c in tooled if "【运行时上下文】" in c]
+    assert len(runtime_tooled) == 1, tooled
+    assert "【工具使用】" in runtime_tooled[0]
 
 
 async def test_disabled_skill_is_not_injected(

@@ -422,6 +422,10 @@ async def test_tool_loop_limit_fails_without_retry(
 
     # 恰好两轮：既没超预算，也没有重试
     assert len(llm.calls) - base == 2, f"模型被调了 {len(llm.calls) - base} 次"
+    # 最后一轮在协议层把工具收走（tool_choice="none"，V4.13）；端点不认、仍返回
+    # 工具调用时才按「陷住」失败
+    assert "tool_choice" not in llm.calls[base]
+    assert llm.calls[base + 1].get("tool_choice") == "none"
 
     kinds = [e for e, _, _ in events]
     assert "error" in kinds, kinds
@@ -438,6 +442,37 @@ async def test_tool_loop_limit_fails_without_retry(
         steps = await run_repo.list_steps(db, run_id)
         assert steps[0].status == "error"
         assert "陷住" in (steps[0].error_msg or "")
+
+
+async def test_last_round_forces_final_answer_without_tools(
+    client: httpx.AsyncClient, llm_factory, monkeypatch
+):
+    """最后一轮用 tool_choice="none" 把工具收走：模型基于已有结果收尾（V4.13）。
+
+    预算 2：第 1 轮要工具并执行；第 2 轮是最后一轮——请求里必须带
+    tool_choice="none"，模型这轮不再要工具、直接给出答案，run 正常结束。
+    旧行为下模型若在最后一轮还想要工具，整个节点会因「陷住」失败。
+    """
+    monkeypatch.setattr(settings, "tool_max_rounds", 2)
+    llm = await llm_factory(
+        texts=["占位", "最终答案"],
+        tool_calls_plan=[
+            [{"id": "call_once", "name": "calc", "arguments": '{"expression": "6*7"}'}]
+        ],
+    )
+    base = len(llm.calls)
+
+    _, run_id, events = await _run_once(client, llm, "tool_final", tools=["calc"])
+
+    assert len(llm.calls) - base == 2
+    assert "tool_choice" not in llm.calls[base], "第一轮不该禁止工具"
+    assert llm.calls[base + 1].get("tool_choice") == "none"
+
+    kinds = [e for e, _, _ in events]
+    assert kinds[-1] == "done", kinds
+
+    run = await _wait_run_status(run_id, {"done", "error"})
+    assert run is not None and run.status == "done", run.error_msg
 
 
 async def test_now_tool_returns_current_time(

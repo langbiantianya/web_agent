@@ -60,6 +60,17 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
   不改变工具结果。管理员通过 `/api/tool-audits` 按租户查询，结果默认保留 30 天。
 - `trace.py` 校验并传播 W3C `traceparent`；每次工具调用创建 child span。
 
+## Agent 运行时上下文（V4.13）
+
+每个节点在组装 messages 时追加一条独立的 system 消息（`agent_context.py`）：
+当前时间（含星期与时区）、知识截止提醒，以及**真的有可用工具**时的工具使用准则。
+它排在技能正文之后、JSON 输出指令之前；`GET /api/agents/{code}/prompt-preview`
+走同一个构造函数，预览与运行时逐字一致。
+
+上下文超预算时 `_trim_to_budget()` 只裁历史、**不裁**开头任何一条 system 指令。
+工具轮次预算的最后一轮用 `tool_choice="none"` 把工具收走，让模型基于已有结果作答
+（端点不认该取值仍返回工具调用时，才以 `ToolLoopExceeded` 收口）。
+
 ## 事件与多实例
 
 每条事件由 `RunHub` 分配单调递增的 `seq`。`EventWriter` 按 20 条或 50ms 批量写入 `run_event`，避免每个 token 单独写数据库。
@@ -85,6 +96,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `orchestrator.py` | run 生命周期、节点调度、审批恢复 |
 | `run_graph.py` | LangGraph 图构建、节点执行和审批节点 |
 | `agent_runner.py` | OpenAI 兼容流式调用与工具闭环 |
+| `agent_context.py` | 运行时上下文：当前时间、知识截止提醒、工具使用准则（编排器与提示词预览共用） |
 | `tool_policy.py` | 工具启用、并发和超时策略 |
 | `llm_endpoints.py` | 数据库 LLM 接口优先级与兼容回退 |
 | `tools.py` | 内置工具注册表和动态工具分发 |
