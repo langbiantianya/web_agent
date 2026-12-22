@@ -71,8 +71,7 @@
 	<span class="pb-2 text-sm text-ink-muted">{summary}</span>
 	<span class="ml-auto flex items-center gap-2 pb-2 text-sm">
 		<a
-			class="rounded-card border border-line px-3 py-1.5"
-			class:pointer-events-none={page <= 1}
+			class={['rounded-card border border-line px-3 py-1.5', { 'pointer-events-none': page <= 1 }]}
 			aria-disabled={page <= 1}
 			href={pageLink(page - 1)}
 		>
@@ -80,8 +79,7 @@
 		</a>
 		<span class="text-ink-muted">{page} / {pages}</span>
 		<a
-			class="rounded-card border border-line px-3 py-1.5"
-			class:pointer-events-none={page >= pages}
+			class={['rounded-card border border-line px-3 py-1.5', { 'pointer-events-none': page >= pages }]}
 			aria-disabled={page >= pages}
 			href={pageLink(page + 1)}
 		>

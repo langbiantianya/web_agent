@@ -4,6 +4,16 @@
 构建产物是一份**纯静态站点**（SSG），由 `services/admin_web` 在 `/admin` 下
 同源分发——**没有独立的 Node 服务、没有第二个容器或端口**。
 
+## 工具链
+
+从 2026-12 起以 `npx sv@latest create`（sv 1.12.1）生成的最新模板为基准对齐（实际锁定版本见 `package-lock.json`）：
+`@sveltejs/kit` 3.6、`svelte` 5.63（runes）、`vite` 8.4、`@sveltejs/vite-plugin-svelte` 7.4、
+`@sveltejs/adapter-static` 4.0、`svelte-check` 4.8、`vitest` 5.1、`tailwindcss` / `@tailwindcss/vite` 4.3、
+`typescript` 6.0。`package.json` 用 `^` 范围声明；升级用 `npm update`，完了跑下面的「校验与测试」。
+
+- 模板仍在 TypeScript 6，**不要单独升到 TS 7**；
+- Svelte 5.63 起 `class:` 指令已废弃，统一写成 `class={[...基础类, { active: 条件 }]}`（见 `Field.svelte` / `Sidebar.svelte` / `Toolbar.svelte`）。
+
 ## 它负责什么
 
 只负责**渲染与交互**：页面布局、表单、列表、主题与语言。

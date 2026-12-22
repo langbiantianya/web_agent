@@ -380,9 +380,10 @@
 					</button>
 					{#if probeText}
 						<span
-							class="text-sm"
-							class:text-danger={probe.status === 'done' && !probe.ok}
-							class:text-ink-muted={probe.status === 'busy' || probe.ok}
+							class={[
+								'text-sm',
+								{ 'text-danger': probe.status === 'done' && !probe.ok, 'text-ink-muted': probe.status === 'busy' || probe.ok }
+							]}
 							role="status"
 							aria-live="polite">{probeText}</span
 						>
@@ -495,9 +496,10 @@
 					</button>
 					{#if probeText}
 						<span
-							class="text-sm"
-							class:text-danger={probe.status === 'done' && !probe.ok}
-							class:text-ink-muted={probe.status === 'busy' || probe.ok}
+							class={[
+								'text-sm',
+								{ 'text-danger': probe.status === 'done' && !probe.ok, 'text-ink-muted': probe.status === 'busy' || probe.ok }
+							]}
 							role="status"
 							aria-live="polite">{probeText}</span
 						>

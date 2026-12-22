@@ -76,16 +76,14 @@
 			</p>
 			<div class="flex gap-1">
 				<button
-					class="rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2"
-					class:bg-surface-2={locale === 'en'}
+					class={['rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2', { 'bg-surface-2': locale === 'en' }]}
 					type="button"
 					onclick={() => switchLocale('en')}
 				>
 					EN
 				</button>
 				<button
-					class="rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2"
-					class:bg-surface-2={locale === 'zh-CN'}
+					class={['rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2', { 'bg-surface-2': locale === 'zh-CN' }]}
 					type="button"
 					onclick={() => switchLocale('zh-CN')}
 				>
@@ -99,11 +97,10 @@
 
 		{#if flash}
 			<div
-				class="mt-5 rounded-card border px-3 py-2 text-sm"
-				class:border-danger={flash.kind === 'warn'}
-				class:text-danger={flash.kind === 'warn'}
-				class:border-line={flash.kind === 'info'}
-				class:text-ink-muted={flash.kind === 'info'}
+				class={[
+					'mt-5 rounded-card border px-3 py-2 text-sm',
+					{ 'border-danger': flash.kind === 'warn', 'text-danger': flash.kind === 'warn', 'border-line': flash.kind === 'info', 'text-ink-muted': flash.kind === 'info' }
+				]}
 				role="status"
 			>
 				{flash.text}

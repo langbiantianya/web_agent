@@ -38,8 +38,7 @@
 					{#each group.items as item (item.code)}
 						<li>
 							<a
-								class="block rounded-card px-3 py-2 text-sm hover:bg-surface-2"
-								class:bg-surface-2={page.url.pathname === item.routeKey}
+								class={['block rounded-card px-3 py-2 text-sm hover:bg-surface-2', { 'bg-surface-2': page.url.pathname === item.routeKey }]}
 								href={item.routeKey}
 							>
 								{titleFor(item.code, item.title)}

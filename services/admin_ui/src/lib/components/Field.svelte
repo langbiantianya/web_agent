@@ -37,8 +37,7 @@
 	<span class="font-medium">{label}{#if required}<span class="text-danger"> *</span>{/if}</span>
 	{#if textarea}
 		<textarea
-			class="rounded-card border border-line bg-surface px-3 py-2 font-mono text-sm"
-			class:border-danger={Boolean(error)}
+			class={['rounded-card border border-line bg-surface px-3 py-2 font-mono text-sm', { 'border-danger': Boolean(error) }]}
 			{name}
 			bind:value
 			{rows}
@@ -46,8 +45,7 @@
 		></textarea>
 	{:else}
 		<input
-			class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			class:border-danger={Boolean(error)}
+			class={['rounded-card border border-line bg-surface px-3 py-2 text-sm', { 'border-danger': Boolean(error) }]}
 			{name}
 			{type}
 			{required}
