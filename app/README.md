@@ -120,20 +120,34 @@ flowchart TB
 
 ## 快速开始
 
+推荐用 **conda** 建独立环境：解释器和包一起管，不会像 venv 那样被 PATH 上
+`python` 的版本切换拽着换解释器（Windows 常见的坑见下文）。
+
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+conda create -n web_agent python=3.14 -y
+conda activate web_agent
+pip install -r requirements.txt -r requirements.admin.txt
+# 只有在跑 Docker 沙箱 / 容器相关用例时才需要：pip install "docker>=7"
 copy .env.example .env
 python run.py
 ```
 
-全部镜像与本地开发环境**统一锁定 Python 3.14**（见 `Dockerfile`）。建 venv 时要用
-**带版本号的解释器路径**，不要用 PATH 上的 `python`：Windows 上 `python` 常是指向
-「当前版本」的软链
-（例如 scoop 的 `current`），它一旦被升级，已经建好的 venv 会被拽着换解释器，而
-site-packages 里仍是旧 ABI 的 `.pyd`，结果是 `DLL load failed` / `DLL 初始化例程失败`
-这类看不出根因的导入错误。
+用一个已经在活动的环境直接跑命令（不切 shell）：
+
+```bash
+conda run -n web_agent python -m pytest tests/ -q --timeout=180
+```
+
+全部镜像与本地开发环境**统一锁定 Python 3.14**（见 `Dockerfile`）。
+
+### 为什么不用 PATH 上的 `python` 建 venv
+
+Windows 上 `python` 常是指向「当前版本」的软链（例如 scoop 的 `current`），它一旦被
+升级，已经建好的 venv 会被拽着换解释器，而 site-packages 里仍是旧 ABI 的 `.pyd`，
+结果是 `DLL load failed` / `DLL 初始化例程失败` 这类看不出根因的导入错误；连
+`pip` 装出来的 `pywin32` 也会因为 `.pyd` 与 DLL 目录对不上而 `No module named 'pywintypes'`。
+
+要用 venv 的话，必须用**带版本号的解释器路径**，升级后重建：
 
 ```bash
 C:\...\python\3.14.7\python.exe -m venv .venv
