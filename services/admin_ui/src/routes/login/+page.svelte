@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { appPath, pythonPath } from '#lib/paths';
-	import { t, type Locale, type MessageKey } from '#lib/i18n';
+	import { invalidateAll } from '$app/navigation';
+	import { pythonPath } from '#lib/paths';
+	import { LOCALE_COOKIE, t, type Locale, type MessageKey } from '#lib/i18n';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -8,6 +9,12 @@
 	const locale = $derived(data.locale as Locale);
 	let showPassword = $state(false);
 	let showReset = $state(false);
+
+	/** 切换界面语言：写非 HttpOnly Cookie 后重跑布局/页面加载。 */
+	async function switchLocale(next: Locale) {
+		document.cookie = `${LOCALE_COOKIE}=${encodeURIComponent(next)}; path=/admin; samesite=lax`;
+		await invalidateAll();
+	}
 
 	const ERROR_KEYS: Record<string, MessageKey> = {
 		invalid_origin: 'login.error.invalidOrigin',
@@ -67,27 +74,24 @@
 			<p class="text-xs font-semibold uppercase tracking-[0.18em] text-ink-muted">
 				{t(locale, 'login.eyebrow')}
 			</p>
-			<form method="POST" action={appPath('/locale')} class="flex gap-1">
-				<input type="hidden" name="back" value={data.back} />
+			<div class="flex gap-1">
 				<button
 					class="rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2"
 					class:bg-surface-2={locale === 'en'}
-					type="submit"
-					name="locale"
-					value="en"
+					type="button"
+					onclick={() => switchLocale('en')}
 				>
 					EN
 				</button>
 				<button
 					class="rounded px-2 py-1 text-xs text-ink-muted hover:bg-surface-2"
 					class:bg-surface-2={locale === 'zh-CN'}
-					type="submit"
-					name="locale"
-					value="zh-CN"
+					type="button"
+					onclick={() => switchLocale('zh-CN')}
 				>
 					简中
 				</button>
-			</form>
+			</div>
 		</div>
 
 		<h1 class="text-3xl font-semibold tracking-tight">{t(locale, 'login.title')}</h1>

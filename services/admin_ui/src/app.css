@@ -114,3 +114,9 @@ body {
 		--admin-warning: #ffd166;
 	}
 }
+
+/* SvelteKit 在 body 里包一层壳；用 CSS 承担 display: contents（替代内联样式，配合严格 CSP）。 */
+.sveltekit-shell {
+	display: contents;
+}
+

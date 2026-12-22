@@ -9,7 +9,7 @@
 | --- | --- |
 | [tests/README.md](../../tests/README.md) | 测试层次、并行隔离、PostgreSQL / Redis / Docker 环境与全量测试入口 |
 | [scripts/e2e-agent-skill-mcp-workflow.md](../../scripts/e2e-agent-skill-mcp-workflow.md) | 端到端验收手册（26 条用例）：MiniMax × 智能体 × 技能 × MCP × studio × 工作流——与 `scripts/e2e_agent_skill_mcp_workflow.py` 放在一起 |
-| [services/admin_ui/README.md](../../services/admin_ui/README.md) | admin-ui 的 `npm test`（vitest：paths / origin / i18n / llm 预设 / 路由处理函数 / DOM 契约）与 `npm run check` |
+| [services/admin_ui/README.md](../../services/admin_ui/README.md) | admin-ui 的 `npm test`（vitest：paths / i18n / llm 预设 / DOM 契约）与 `npm run check`；静态分发与路由契约在 `tests/test_admin_static_ui.py` |
 | [services/client_ui/README.md](../../services/client_ui/README.md) | client-ui 的 `npm test`（origin 策略、网关钩子）与 `npm run check` |
 | [tests/js/](../../tests/js/) | 画布脚本的 `node --test` 用例（`workflow-editor*.test.mjs`） |
 

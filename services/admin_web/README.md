@@ -1,18 +1,19 @@
 # 独立 admin-web
 
-`services/admin_web/` 是独立的管理面 ASGI 服务（**管理面 JSON API + 认证动作**），
-入口为 `services.admin_web.app:app`，默认监听 `8001`。它与客户端 FastAPI 进程
+`services/admin_web/` 是独立的管理面 ASGI 服务：**管理面 JSON API、认证动作，
+以及 admin-ui（SvelteKit SSG）静态站点的同源分发**。入口为
+`services.admin_web.app:app`，默认监听 `8001`。它与客户端 FastAPI 进程
 不共享路由树、Cookie 或生命周期，只共享数据库、OAuth provider、用户身份和策略
-数据。**它不渲染任何前端页面**——登录页、业务页与工作流画布全部由
-`services/admin_ui`（SvelteKit）渲染。
+数据。**它不渲染任何前端页面**——登录页、业务页与工作流画布是
+`services/admin_ui` 在构建期预渲染的静态 HTML 壳（V4.12），Python 只做文件分发。
 
 ## 架构
 
 ```mermaid
 flowchart LR
     Browser["浏览器"]
-    AdminUI["admin-ui:3000<br/>SvelteKit 页面渲染"]
-    Admin["admin-web:8001<br/>JSON API + 认证动作"]
+    AdminUI["admin-ui<br/>SvelteKit SSG 静态壳 + _app 资源"]
+    Admin["admin-web:8001<br/>JSON API + 认证动作 + 静态分发"]
     ClientUI["client-ui:3000<br/>SvelteKit 验证台"]
     Client["web_agent:8000<br/>客户端 API"]
 
@@ -23,9 +24,9 @@ flowchart LR
     DB[("共享数据库")]
     Notify["SMTP / 阿里云 / 腾讯云"]
 
-    Browser --> AdminUI
+    Browser -->|"/admin/* 同源请求"| Admin
+    Admin -->|"分发 build/ 里的静态文件"| AdminUI
     Browser --> ClientUI
-    AdminUI -->|"服务端转发 Cookie + CSRF"| Admin
     ClientUI -->|"/api/* /auth/* 转发"| Client
     Browser --> OAuth --> Admin
     Browser --> Password --> Admin
@@ -36,8 +37,8 @@ flowchart LR
 ```
 
 管理面 API 直接调用共享仓储与领域校验（Workflow、Agent、Skill、MCP、LLM、
-Tool Audit），不通过浏览器转调客户端 `/api/*`。SvelteKit 只在服务端转发请求，
-浏览器不是权限边界。
+Tool Audit），不通过浏览器转调客户端 `/api/*`。SvelteKit 静态壳由浏览器直接调
+同源 `/admin/api/*`，鉴权、CSRF 与权限判定都在 Python 侧；浏览器不是权限边界。
 
 ## 代码结构
 
@@ -49,7 +50,8 @@ services/admin_web/
   workflow_api_support.py      工作流 API 的取值适配与响应形状
   workflow_save.py             工作流创建 / 更新的校验准备
   workflow_validation.py       图定义校验与可读错误
-  routes/                      管理面 JSON API + auth + auth_password，每个模块暴露 register(app)
+  routes/                      管理面 JSON API + auth + auth_password + admin_ui 静态分发，
+                               每个模块暴露 register(app)
 ```
 
 **Python 不再渲染任何前端页面**（V4.10 阶段 E 下线 Ludic 视图层，画布随后迁进
@@ -62,7 +64,11 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 - `routes/auth.py`——登录、登出、OAuth 回调与登录 provider 列表（会话与
   CSRF 都在 Python 侧）；
 - `routes/auth_password.py`——平台超级管理员的「忘记密码」发信；
-- `routes/api*.py`——管理面 JSON API。
+- `routes/api*.py`——管理面 JSON API；
+- `routes/admin_ui.py`——admin-ui 的 SSG 静态站点分发（V4.12，**必须最后注册**）：
+  `/admin/` → `index.html`、`/admin/agents` → `agents.html`、未知无扩展名路径 →
+  `200.html`、`_app/immutable/**` 长缓存、带扩展名找不到即 404、`/admin/api/**`
+  等后端前缀回 JSON 404、尾斜杠规范化与目录穿越拒绝。
 
 访问控制等共用的判定（`may_bind_permissions`、`available_tenants`、
 `mapping_counts` …）放在 `services/admin_web/access_api.py`，偏好白名单放在
@@ -111,7 +117,7 @@ Agent 编辑权。
 
 **路由注册顺序是行为的一部分。** Starlette 首个匹配 path 的路由胜出，所以
 顺序固化在 `routes/__init__.py` 的 `register_all` 里，并由
-`tests/snapshots/admin/routes.json`（71 条路由条目 / 45 个唯一路径）保序比对。
+`tests/snapshots/admin/routes.json`（70 条路由条目 / 48 个唯一路径）保序比对。
 往 `register_all` 里加域时，插在正确的位置比追加到末尾更重要。
 
 **回归保护有两层：**
@@ -166,6 +172,12 @@ docker run --rm --memory=768m --cpus=1 --pids-limit=256 \
   --env-file .env -p 127.0.0.1:8001:8001 webagent/admin-web:local
 ```
 
+镜像同时带入 admin-ui 的静态构建产物（`Dockerfile.admin` 的 node 构建段产出，
+拷到 `/app/admin_static`，`ADMIN_UI_DIST_DIR` 指向它）。本地直接跑 uvicorn 时不必
+设 `ADMIN_UI_DIST_DIR`——默认读仓库内的 `services/admin_ui/build`（先
+`cd services/admin_ui && npm run build`）；目录不存在时 `/admin/**` 一律 404，
+API 与单测不受影响。
+
 `Ludic 1.x` 要求 Python 3.14，因此 admin 镜像使用独立 Python 运行时；客户端镜像是
 另一个独立镜像（两者不共享基础层，也不是同一个构建）。两者都**统一锁定
 Python 3.14**：admin 镜像被 `alembic → Mako → PyYAML` 这条链卡住（PyYAML 没有
@@ -174,8 +186,9 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 
 ## 当前页面
 
-以下页面路径由 `services/admin_ui`（SvelteKit）渲染；`admin-web` 只提供
-`/admin/api/*` JSON 数据接口与认证动作（页面的行为描述保留在这里，便于对照）。
+以下页面路径是 `services/admin_ui`（SvelteKit SSG）在构建期预渲染的静态 HTML 壳，
+由 `admin-web` 的 `routes/admin_ui.py` 同源分发；页面数据由浏览器里的 SvelteKit
+调 `/admin/api/*` 拉取（页面的行为描述保留在这里，便于对照）。
 
 - `/admin/`：概览。
 - `/admin/access/pages`：按页面展示推荐权限、全局默认和租户覆盖；权限使用

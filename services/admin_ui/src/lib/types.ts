@@ -65,8 +65,9 @@ export interface AdminAgent {
 	llmEndpointCode: string;
 	tools: string[];
 	skills: string[];
-	responseFormat: 'text' | 'json';
-	responseSchema: Record<string, unknown> | null;
+	/** 输出格式与 JSON Schema 由后端严格校验；表单提交原始值，前端不复制校验规则。 */
+	responseFormat: string;
+	responseSchema: unknown;
 	enabled: boolean;
 	createdAt: string | null;
 	updatedAt: string | null;
@@ -106,8 +107,8 @@ export interface AgentInput {
 	llmEndpointCode: string;
 	tools: string[];
 	skills: string[];
-	responseFormat: 'text' | 'json';
-	responseSchema: Record<string, unknown> | null;
+	responseFormat: string;
+	responseSchema: unknown;
 	enabled: boolean;
 }
 
@@ -139,7 +140,8 @@ export interface LlmInput {
 	baseUrl: string;
 	model: string;
 	apiKey: string;
-	priority: number;
+	/** 表单原始值（字符串或数字）；数值范围由后端校验。 */
+	priority: number | string;
 	enabled: boolean;
 }
 
@@ -195,9 +197,9 @@ export interface SkillListPayload {
 export interface SkillInput {
 	code?: string;
 	description: string;
-	allowedTools: string[];
+	allowedTools: string | string[];
 	body: string;
-	status: 'published' | 'draft';
+	status: string;
 	enabled: boolean;
 }
 
@@ -232,7 +234,7 @@ export interface McpInput {
 	transport: 'stdio' | 'http';
 	url: string;
 	command: string;
-	timeoutSec: number;
+	timeoutSec: number | string;
 	enabled: boolean;
 }
 
@@ -260,7 +262,8 @@ export interface WorkflowSaveInput {
 	name: string;
 	description: string;
 	enabled: boolean;
-	definition: Record<string, unknown>;
+	/** 图定义对象，或原始 JSON 文本（由后端解析并校验）。 */
+	definition: Record<string, unknown> | string;
 	locale?: string;
 }
 

@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
 from ludic.web import Request
+from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
@@ -119,7 +120,14 @@ async def principal_of(db, request: Request) -> AdminPrincipal | None:
 
 
 async def preference_of(db, principal: AdminPrincipal) -> AdminUiPreference:
-    """读取或创建管理员主题偏好。"""
+    """读取或创建管理员主题偏好。
+
+    **并发首访**：SSG 之后浏览器会同时发出布局的 ``GET /admin/api/session`` 与
+    页面的 ``GET /admin/api/dashboard``——两个请求各自读到「还没有偏好行」，
+    都去插一条，后到的那条会撞上 ``(principal_kind, principal_id)`` 唯一键
+    （表现为登录后的第一个页面 500）。所以把那次 ``IntegrityError`` 当成
+    「另一个请求刚插好了」：回滚后重新读出来即可。
+    """
     kind = "platform_super_admin" if principal.is_platform_super_admin else "oauth_admin"
     pref = await db.get(AdminUiPreference, (kind, principal.principal_id))
     if pref is None:
@@ -131,8 +139,15 @@ async def preference_of(db, principal: AdminPrincipal) -> AdminUiPreference:
             density="comfortable",
         )
         db.add(pref)
-        await db.commit()
-        await db.refresh(pref)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            pref = await db.get(AdminUiPreference, (kind, principal.principal_id))
+            if pref is None:
+                raise
+        else:
+            await db.refresh(pref)
     return pref
 
 

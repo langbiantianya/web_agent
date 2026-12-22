@@ -1,34 +1,110 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Panel from '../../lib/components/Panel.svelte';
 	import ProviderForm from './ProviderForm.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import {
+		createOAuthProvider,
+		deleteOAuthProvider,
+		toggleOAuthProvider,
+		updateOAuthProvider
+	} from '#lib/api';
+	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
-	const editing = $derived(
-		payload.items.find((item) => item.code === data.editing) ?? null
-	);
+	const editing = $derived(payload.items.find((item) => item.code === data.editing) ?? null);
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
+
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
+	/**
+	 * 表单 → OAuth 供应商载荷（camelCase）。
+	 *
+	 * 只做取值与「只写密钥」的表单语义：scopes 文本、数值范围、必填与 URL
+	 * 合法性全部由后端解析/校验。
+	 */
+	function readInput(fd: FormData): Record<string, unknown> {
+		return {
+			displayName: fieldText(fd, 'displayName').trim(),
+			issuer: fieldText(fd, 'issuer').trim(),
+			clientId: fieldText(fd, 'clientId').trim(),
+			clientSecret: fieldText(fd, 'clientSecret'),
+			discoveryUrl: fieldText(fd, 'discoveryUrl').trim(),
+			authorizationEndpoint: fieldText(fd, 'authorizationEndpoint').trim(),
+			tokenEndpoint: fieldText(fd, 'tokenEndpoint').trim(),
+			jwksUri: fieldText(fd, 'jwksUri').trim(),
+			tokenAuthMethod: fieldText(fd, 'tokenAuthMethod'),
+			scopes: fieldText(fd, 'scopes'),
+			usernameClaim: fieldText(fd, 'usernameClaim').trim(),
+			roleClaim: fieldText(fd, 'roleClaim').trim(),
+			roleSyncMaxAgeSeconds: fieldText(fd, 'roleSyncMaxAgeSeconds'),
+			clientLoginEnabled: fieldOn(fd, 'clientLoginEnabled'),
+			adminLoginEnabled: fieldOn(fd, 'adminLoginEnabled'),
+			roleClaimRequired: fieldOn(fd, 'roleClaimRequired'),
+			autoCreate: fieldOn(fd, 'autoCreate'),
+			enabled: fieldOn(fd, 'enabled')
+		};
+	}
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		busy = true;
+		formState = null;
+		try {
+			if (action === 'create') {
+				await createOAuthProvider({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+			} else if (action === 'update') {
+				const input = readInput(fd);
+				// 密钥只写：留空 = 保持原值（省略字段），勾选清除 = 传空串。
+				if (input.clientSecret === '' && !fieldOn(fd, 'clearSecret')) {
+					delete input.clientSecret;
+				}
+				await updateOAuthProvider(fieldText(fd, 'code'), input);
+			} else if (action === 'toggle') {
+				await toggleOAuthProvider(fieldText(fd, 'code'), fd.get('enabled') === 'on');
+			} else if (action === 'delete') {
+				await deleteOAuthProvider(fieldText(fd, 'code'));
+			}
+			await goto(appPath('/oauth-providers'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'oauth.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'oauth.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'oauth.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -73,7 +149,7 @@
 								</td>
 								<td class="py-2 pr-4">
 									<div class="flex items-center gap-2">
-										<form method="POST" action="?/toggle" use:enhance>
+										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
 											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
@@ -88,7 +164,7 @@
 										>
 											{t(locale, 'common.edit')}
 										</a>
-										<form method="POST" action="?/delete" use:enhance>
+										<form method="POST" action="?/delete">
 											<input type="hidden" name="code" value={item.code} />
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
@@ -109,7 +185,7 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update" use:enhance>
+			<form class="flex flex-col gap-3" method="POST" action="?/update">
 				<input type="hidden" name="code" value={editing.code} />
 				<ProviderForm {locale} mode="edit" values={editing} errors={fieldErrors} />
 				<div class="flex gap-2">
@@ -130,7 +206,7 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create" use:enhance>
+			<form class="flex flex-col gap-3" method="POST" action="?/create">
 				<ProviderForm {locale} mode="create" errors={fieldErrors} />
 				<div class="flex gap-2">
 					<button

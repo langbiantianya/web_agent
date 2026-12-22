@@ -11,6 +11,10 @@ Ludic 视图层下线后（V4.10 阶段 E），这里只剩**管理面 JSON API*
 忘记密码（``auth_password``）。业务页面的读写全部走 ``/admin/api/*``，
 **Python 不再渲染任何前端页面**——所有页面（含登录页与画布）均由
 SvelteKit 渲染。
+
+V4.12 起 admin-ui 是纯静态站点（SSG）：``admin_ui`` 模块在 ``/admin`` 下
+同源分发构建产物（预渲染 HTML 壳、``_app`` 资源与 ``200.html`` 回退页），
+**必须排在最后注册**——它的通配路由兜住所有没命中具体端点的 ``/admin/**``。
 """
 
 from __future__ import annotations
@@ -22,7 +26,8 @@ def register_all(app: Any) -> None:
     """按既定顺序注册各域路由。
 
     顺序必须与重构前**逐条一致**——``tests/snapshots/admin/routes.json``
-    会把顺序一起比对，改动顺序会让那条测试变红。
+    会把顺序一起比对，改动顺序会让那条测试变红。``admin_ui`` 必须留在
+    最后：它的 ``/admin/{path:path}`` 通配路由会兜住后面所有没匹配的路径。
     """
     from services.admin_web.routes import (
         api,
@@ -43,6 +48,7 @@ def register_all(app: Any) -> None:
         api_preferences,
         api_skills,
         api_undo,
+        admin_ui,
         api_workflows,
         auth,
         auth_password,
@@ -68,5 +74,6 @@ def register_all(app: Any) -> None:
         api_preferences,
         api_audit,
         api_undo,
+        admin_ui,
     ):
         module.register(app)

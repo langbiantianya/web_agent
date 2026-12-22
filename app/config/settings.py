@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     admin_session_idle_minutes: int = 30
     admin_session_absolute_hours: int = 12
     admin_ui_default_theme: str = "fluent"
+    # 管理端前端（SvelteKit SSG）静态构建产物目录，由 admin-web 在 /admin 下
+    # 同源托管（见 services/admin_web/routes/admin_ui.py）。留空 = 仓库内的
+    # services/admin_ui/build（本地开发）；容器里拷到 /app/admin_static 后
+    # 用 ADMIN_UI_DIST_DIR 指过去。
+    admin_ui_dist_dir: str = ""
     super_admin_rotation_days: int = 30
     super_admin_rotation_grace_hours: int = 24
     super_admin_reset_cooldown_seconds: int = 600

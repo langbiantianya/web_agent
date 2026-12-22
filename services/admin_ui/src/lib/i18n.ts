@@ -18,6 +18,9 @@ export type Locale = (typeof LOCALES)[number];
 /** 默认语言。 */
 export const DEFAULT_LOCALE: Locale = 'en';
 
+/** 界面语言 Cookie 名（非 HttpOnly，客户端可读写）。 */
+export const LOCALE_COOKIE = 'admin_locale';
+
 /** 词典键。 */
 export type MessageKey =
 	| 'app.title'

@@ -111,17 +111,22 @@ _CSP_BASE = (
 async def security_headers(request: Request, call_next):
     """给纯 JSON / 重定向的管理端响应加防嵌入与安全响应头。
 
-    Python 只提供管理面 API、会话 Cookie 与 OAuth 重定向，不再返回任何
-    SvelteKit 页面；因此所有响应都不应被嵌入。
+    Python 只提供管理面 API、会话 Cookie、OAuth 重定向与 admin-ui 的 SSG
+    静态文件，不再渲染任何页面；因此所有响应都不应被嵌入。
     """
     response: Response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault(
-        "Content-Security-Policy",
-        _CSP_BASE + "frame-ancestors 'none'",
-    )
+    if response.headers.get("content-type", "").startswith("text/html"):
+        # admin-ui 的静态 HTML 壳自带 SvelteKit 的 CSP <meta>（用 hash 放行
+        # 那段内联启动脚本）。响应头里再叠一份 script-src 'self' 会把启动脚本
+        # 拦掉，所以这里只补 meta 里写不了的 frame-ancestors；完整策略以页面
+        # 里的 meta 为准。
+        policy = "frame-ancestors 'none'"
+    else:
+        policy = _CSP_BASE + "frame-ancestors 'none'"
+    response.headers.setdefault("Content-Security-Policy", policy)
     return response
 
 

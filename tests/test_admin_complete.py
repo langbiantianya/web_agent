@@ -1,8 +1,9 @@
 """Admin 全模块验收矩阵。
 
 这里不复述单个表单的字段测试，而是覆盖跨页面、跨模块、容易被局部用例漏掉
-的契约：**Python 侧不再提供页面**（所有页面由 SvelteKit 渲染）、**所有
-``/admin/api/*`` 写入口统一 fail-closed**，以及画布校验的诊断遵循所选语言。
+的契约：**Python 不渲染任何页面**（业务页面是 admin-ui 的 SSG 静态壳，
+由 admin-web 同源分发）、**所有 ``/admin/api/*`` 写入口统一 fail-closed**，
+以及画布校验的诊断遵循所选语言。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import uuid
 import httpx
 import pytest
 
+from app.config.settings import settings
 from app.repo.agent_repo import agent_repo
 from app.repo.workflow_repo import workflow_repo
 from services.admin_web.registry import PAGE_SPECS
@@ -60,17 +62,37 @@ async def test_workflow_validation_has_english_diagnostics():
 
 
 @pytest.mark.asyncio
-async def test_every_admin_page_route_is_not_served_by_python():
-    """注册表里的每个业务页面都不再由 Python 提供（一律 404）。
+async def test_every_admin_page_route_serves_only_the_static_shell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    """注册表里的每个业务页面都只回静态 HTML 壳，Python 不往里填任何数据。
 
-    页面由 SvelteKit 渲染；Python 侧如果哪天空心化失败、又把页面挂回来，
-    这条会立刻变红。同时确认响应里不会回显敏感列。
+    ``admin_ui_dist_dir`` 指向一份临时构建产物：页面地址回的必须与文件原文
+    逐字节一致（SvelteKit 的预渲染壳），响应里不该出现数据库里的敏感列
+    ——否则说明 Python 又在渲染页面、往壳里填了数据。
     """
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "200.html").write_text(
+        '<!doctype html><div data-shell="fallback"></div>', encoding="utf-8"
+    )
+    for spec in PAGE_SPECS:
+        relative = spec.route.removeprefix("/admin/").strip("/")
+        name = "index.html" if relative == "" else f"{relative}.html"
+        target = dist / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            f'<!doctype html><div data-shell="{spec.code}"></div>', encoding="utf-8"
+        )
+    monkeypatch.setattr(settings, "admin_ui_dist_dir", str(dist))
+
     client, _ = await _logged_in_client()
     try:
         for spec in PAGE_SPECS:
             response = await client.get(spec.route)
-            assert response.status_code == 404, (spec.code, spec.route, response.status_code)
+            assert response.status_code == 200, (spec.code, spec.route, response.status_code)
+            assert response.headers["content-type"].startswith("text/html")
+            assert f'data-shell="{spec.code}"' in response.text
             assert "api_key_cipher" not in response.text
             assert "password_hash" not in response.text
             assert "$argon2" not in response.text

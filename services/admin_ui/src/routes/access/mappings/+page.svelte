@@ -1,19 +1,23 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Field from '../../../lib/components/Field.svelte';
 	import Panel from '../../../lib/components/Panel.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { createMapping, deleteMapping, updateMapping } from '#lib/api';
+	import { actionName, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
-
 	let providerId = $state('');
 	let roleCode = $state('');
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
 	$effect(() => {
 		if (!providerId && payload.providers.length > 0) {
@@ -23,21 +27,61 @@
 			roleCode = payload.roleCodes[0];
 		}
 	});
+
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		busy = true;
+		formState = null;
+		try {
+			if (action === 'create') {
+				await createMapping({
+					providerId: Number(fieldText(fd, 'providerId')),
+					claimName: fieldText(fd, 'claimName').trim(),
+					externalValue: fieldText(fd, 'externalValue').trim(),
+					roleCode: fieldText(fd, 'roleCode').trim()
+				});
+			} else if (action === 'update') {
+				await updateMapping(Number(fieldText(fd, 'mappingId')), {
+					roleCode: fieldText(fd, 'roleCode').trim(),
+					enabled: fd.get('enabled') === 'on'
+				});
+			} else if (action === 'delete') {
+				await deleteMapping(Number(fieldText(fd, 'mappingId')));
+			}
+			await goto(appPath('/access/mappings'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'access.mappings.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'access.mappings.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'access.mappings.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -74,7 +118,7 @@
 								</td>
 								<td class="py-2 pr-4">
 									<div class="flex flex-wrap items-center gap-2">
-										<form method="POST" action="?/update" use:enhance>
+										<form method="POST" action="?/update">
 											<input type="hidden" name="mappingId" value={item.id} />
 											<input type="hidden" name="roleCode" value={item.roleCode} />
 											<input
@@ -88,7 +132,7 @@
 													: t(locale, 'common.enabled')}
 											</button>
 										</form>
-										<form method="POST" action="?/delete" use:enhance>
+										<form method="POST" action="?/delete">
 											<input type="hidden" name="mappingId" value={item.id} />
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
@@ -108,7 +152,7 @@
 	</Panel>
 
 	<Panel title={t(locale, 'common.create')}>
-		<form class="flex flex-col gap-3" method="POST" action="?/create" use:enhance>
+		<form class="flex flex-col gap-3" method="POST" action="?/create">
 			<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'access.mappings.field.provider')}</span>

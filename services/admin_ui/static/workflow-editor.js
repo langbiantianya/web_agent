@@ -1703,6 +1703,12 @@
     render();
   }
 
+  /** 当前会话的 CSRF 令牌（由画布页从 /admin/api/session 拿到后挂在 data-csrf 上）。 */
+  function csrfToken() {
+    const host = document.querySelector(".workflow-editor-page");
+    return host ? host.getAttribute("data-csrf") || "" : "";
+  }
+
   /* ------------------------------------------------------------------
      实时校验
      ------------------------------------------------------------------ */
@@ -1764,7 +1770,7 @@
       : tr("无法完成校验", "Validation could not be completed");
   }
 
-  /** 调校验端点，把结果显示到错误条。 */
+  /** 调 admin-web 校验 API，把结果显示到错误条。 */
   async function runValidation() {
     const bar = document.getElementById("workflow-editor-errorbar");
     const list = document.getElementById("workflow-editor-errors");
@@ -1779,9 +1785,12 @@
       return;
     }
     try {
-      const response = await globalThis.fetch("/admin/workflows/validate", {
+      const headers = { "Content-Type": "application/json" };
+      const csrf = csrfToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      const response = await globalThis.fetch("/admin/api/workflows/validate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         credentials: "same-origin",
         body: JSON.stringify({
           definition,
@@ -1795,11 +1804,13 @@
         payload = null;
       }
       if (!response.ok) {
-        // 400 / 403: the body contains a stable machine code.
+        // 400 / 401 / 403: the body contains a stable machine code.
         const first =
           payload && payload.errors && payload.errors[0]
             ? payload.errors[0].message
-            : "";
+            : payload && payload.code
+              ? payload.code
+              : "";
         state.issues = [];
         showIssues([machineText(first)]);
         render();
@@ -1990,14 +2001,10 @@
 
      保存表单原本是一次普通的表单 POST：服务端校验不过就 303 跳回列表页，
      画布上还没保存的改动**全部丢失**，管理员只看到一句通用的「提交的值无效」。
-     这里把提交拦下来改成 fetch（带 ``Accept: application/json``）：
+     这里把提交拦下来改成 fetch（直连 admin-web 的 `PUT /admin/api/workflows/{code}`，带 CSRF 头）：
 
      - 校验不过：留在画布上，把服务端返回的逐条错误显示到错误条里；
      - 校验通过：跳回 ``next`` 指向的工作流页并带 ``notice=updated``。
-
-     端点见 SvelteKit 的 ``routes/workflows/[code]/save/+server.ts``：对
-     JSON 调用回 JSON，对**没有 JS** 的普通表单提交回 303 跳回 ``next``
-     （``notice=updated`` / ``notice=invalid``），不把 JSON 摊给浏览器。
      ------------------------------------------------------------------ */
 
   function bindSaveForm() {
@@ -2013,22 +2020,48 @@
     const button = form.querySelector('button[type="submit"]');
     if (button) button.disabled = true;
     try {
-      const body = new FormData(form);
-      // 服务端按 locale 回中文或英文的**可读**文案。
-      body.set("locale", activeLocale());
-      const response = await globalThis.fetch(form.getAttribute("action"), {
-        method: "POST",
-        body,
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-      });
+      const code = form.getAttribute("data-code") || "";
+      const nameInput = form.querySelector('input[name="name"]');
+      const descInput = form.querySelector('input[name="description"]');
+      const enabledSelect = form.querySelector('select[name="enabled"]');
+      const definitionInput = document.getElementById("workflow-editor-definition");
+      const rawDefinition = (definitionInput && definitionInput.value) || "{}";
+      let definition = "{}";
+      try {
+        definition = JSON.parse(rawDefinition);
+      } catch (err) {
+        // 解析不了就把原文交给后端，由后端回结构化的定义错误。
+        definition = rawDefinition;
+      }
+      const payloadBody = {
+        name: nameInput ? nameInput.value : "",
+        description: descInput ? descInput.value : "",
+        enabled: enabledSelect ? enabledSelect.value === "1" : true,
+        definition,
+        locale: activeLocale(),
+      };
+      const headers = {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+      const csrf = csrfToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      const response = await globalThis.fetch(
+        `/admin/api/workflows/${encodeURIComponent(code)}`,
+        {
+          method: "PUT",
+          headers,
+          credentials: "same-origin",
+          body: JSON.stringify(payloadBody),
+        },
+      );
       let payload = null;
       try {
         payload = await response.json();
       } catch (err) {
         payload = null;
       }
-      if (!response.ok || !payload || payload.ok !== true) {
+      if (!response.ok || !payload || payload.ok === false) {
         const errors =
           payload && Array.isArray(payload.errors) ? payload.errors : [];
         const messages = errors
@@ -2039,13 +2072,16 @@
             return /^[a-z0-9_]+$/.test(text) ? machineText(text) : text;
           })
           .filter((text) => text !== "");
+        if (messages.length === 0 && payload && payload.message) {
+          const text = String(payload.message);
+          messages.push(/^[a-z0-9_]+$/.test(text) ? machineText(text) : text);
+        }
         showIssues(messages.length ? messages : [tr("保存失败", "Save failed")]);
         state.issues = errors;
         render();
         return;
       }
-      // 保存成功：回到 ``next`` 指向的落点，并带上「已保存」的提示——
-      // 与服务端 303 的行为一致（服务端也是 redirect 到 next?notice=updated）。
+      // 保存成功：回到 next 指向的落点，并带上「已保存」的提示。
       const next = form.querySelector('input[name="next"]');
       const target = (next && next.value) || "/admin/workflows";
       const separator = target.includes("?") ? "&" : "?";

@@ -6,13 +6,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 
-from app.models.admin_control import SuperAdminAccount, SuperAdminSession
+from app.models.admin_control import (
+    AdminUiPreference,
+    SuperAdminAccount,
+    SuperAdminSession,
+)
+from services.admin_web.common import preference_of
 from services.admin_web.accounts import (
     create_super_admin_session,
     ensure_owner_super_admin,
@@ -138,6 +146,81 @@ async def test_preferences_read_and_save() -> None:
         )
         assert invalid.status_code == 400, invalid.text
         assert invalid.json()["code"] == "invalid_input"
+
+
+async def test_preferences_first_visit_concurrent_requests() -> None:
+    """SSG 首屏并发（session + dashboard）：并发首访不能 500。
+
+    登录后浏览器同时发出 ``GET /admin/api/session`` 与 ``GET /admin/api/dashboard``，
+    两边都可能读到「还没有偏好行」并各自插入；后到的那条会撞唯一键。
+    ``preference_of`` 必须把这次冲突当成「另一个请求刚插好了」而不是 500。
+    """
+    async with _client(owner=False) as client:
+        session = await client.get("/admin/api/session")
+        assert session.status_code == 200, session.text
+        principal_id = session.json()["principal"]["principalId"]
+        async with AdminSessionLocal() as db:
+            await db.execute(
+                sa.delete(AdminUiPreference).where(
+                    AdminUiPreference.principal_id == principal_id
+                )
+            )
+            await db.commit()
+
+        first, second = await asyncio.gather(
+            client.get("/admin/api/session"),
+            client.get("/admin/api/dashboard"),
+        )
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
+
+
+class _RaceOnInsertDb:
+    """模拟「两个并发请求都读到还没有偏好行」：本请求 commit 时撞唯一键。"""
+
+    def __init__(self, existing: AdminUiPreference) -> None:
+        self.existing = existing
+        self.get_calls = 0
+        self.added: AdminUiPreference | None = None
+        self.rolled_back = False
+        self.refreshed = False
+
+    async def get(self, model: object, key: object) -> AdminUiPreference | None:
+        self.get_calls += 1
+        return None if self.get_calls == 1 else self.existing
+
+    def add(self, obj: AdminUiPreference) -> None:
+        self.added = obj
+
+    async def commit(self) -> None:
+        raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed"))
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+    async def refresh(self, obj: AdminUiPreference) -> None:
+        self.refreshed = True
+
+
+async def test_preference_of_recovers_from_concurrent_insert() -> None:
+    """偏好行被并发请求抢先插入时：回滚并重读对方那行，而不是抛 500。"""
+    principal = SimpleNamespace(is_platform_super_admin=True, principal_id=7)
+    other = AdminUiPreference(
+        principal_kind="platform_super_admin",
+        principal_id=7,
+        theme="material",
+        color_mode="dark",
+        density="compact",
+    )
+    db = _RaceOnInsertDb(other)
+
+    pref = await preference_of(db, principal)
+
+    assert pref is other
+    assert db.rolled_back is True
+    assert db.refreshed is False
+    assert db.get_calls == 2
+    assert db.added is not None and db.added.principal_id == 7
 
 
 async def test_audit_list_is_scoped() -> None:

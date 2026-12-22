@@ -1,43 +1,11 @@
-# 独立管理后台（admin-ui + admin-web）。默认仅绑定本机回环，由反向代理把
-# /admin/* 转发过来。
+# 独立管理后台（admin-web 一个容器：管理面 JSON API + admin-ui 的 SSG 静态站点）。
+# 默认仅绑定本机回环，由反向代理把 /admin/* 转发过来。
 #
-# **对外端口归 admin-ui**：它是后台前端（SvelteKit），接管 `/admin/*` 的
-# 全部页面（登录页、业务页、错误页与工作流画布）。**Python 不再渲染任何页面**，
-# 只有认证动作与 OAuth 回调由服务端转发给 admin-web。
-# admin-web 只在 compose 网络内可达，排查时用 `127.0.0.1:8011` 直连。
+# **对外端口归 admin-web**：admin-ui 已改为纯静态站点（SvelteKit SSG），构建
+# 产物打进 admin-web 镜像，由 `services/admin_web/routes/admin_ui.py` 在
+# `/admin` 下同源分发——页面、API、登录/登出与 OAuth 回调同源同端口，没有
+# 独立的 Node 进程，也没有跨容器的转发与 Origin 再造。
 services:
-  admin-ui:
-    build:
-      context: ..
-      dockerfile: services/admin_ui/Dockerfile
-    image: webagent/admin-ui:0.1.0
-    container_name: webagent-admin-ui
-    restart: unless-stopped
-    mem_limit: 512m
-    cpus: 1.0
-    pids_limit: 256
-    ports:
-      - "127.0.0.1:8001:3000"
-    environment:
-      ADMIN_API_BASE_URL: "http://admin-web:8001"
-      # SvelteKit 用它推导自己的 origin。**必须设**：adapter-node 在没有
-      # PROTOCOL_HEADER 时默认按 https 推导，而我们这里是 http 直连——
-      # 推导出来的 origin 与浏览器发来的对不上，SvelteKit 自带的 CSRF 校验
-      # 会把所有表单 POST 拒掉（"Cross-site POST form submissions are
-      # forbidden"），登录直接失败。
-      ORIGIN: ${ADMIN_PUBLIC_BASE_URL:-http://127.0.0.1:8001}
-      PORT: "3000"
-      HOST: "0.0.0.0"
-    depends_on:
-      - admin-web
-    read_only: true
-    tmpfs:
-      - /tmp:size=32m
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-
   admin-web:
     build:
       context: ..
@@ -52,8 +20,7 @@ services:
     cpus: 1.0
     pids_limit: 256
     ports:
-      # 对外端口交给 admin-ui（见上）；这里只留一个回环口供排查与回退。
-      - "127.0.0.1:8011:8001"
+      - "127.0.0.1:8001:8001"
     env_file:
       - ../.env
     environment:

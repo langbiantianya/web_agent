@@ -1,13 +1,16 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Field from '../../../lib/components/Field.svelte';
 	import Panel from '../../../lib/components/Panel.svelte';
 	import PermissionPicker from '../../../lib/components/PermissionPicker.svelte';
 	import Toolbar from '../../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { createRole, deleteRole, updateRole, updateRoleInheritance } from '#lib/api';
+	import { actionName, fieldList, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
@@ -42,6 +45,8 @@
 	let parents = $state<string[]>([]);
 	let createPermissions = $state<string[]>([]);
 	let createDomain = $state('');
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
 
 	$effect(() => {
 		permissions = editing ? [...editing.permissions] : [];
@@ -52,22 +57,62 @@
 		if (!createDomain && domainOptions.length > 0) createDomain = domainOptions[0];
 	});
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		busy = true;
+		formState = null;
+		try {
+			const roleCode = fieldText(fd, 'roleCode').trim();
+			const domain = fieldText(fd, 'domain').trim();
+			if (action === 'create') {
+				await createRole({
+					code: fieldText(fd, 'code').trim(),
+					domain,
+					permissions: fieldList(fd, 'permissions')
+				});
+			} else if (action === 'update') {
+				await updateRole(roleCode, { domain, permissions: fieldList(fd, 'permissions') });
+			} else if (action === 'inheritance') {
+				await updateRoleInheritance(roleCode, { domain, parents: fieldList(fd, 'parents') });
+			} else if (action === 'delete') {
+				await deleteRole(roleCode, domain);
+			}
+			await goto(appPath('/access/roles'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'access.roles.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'access.roles.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'access.roles.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -145,7 +190,7 @@
 											{t(locale, 'common.edit')}
 										</a>
 										{#if item.canDelete}
-											<form method="POST" action="?/delete" use:enhance>
+											<form method="POST" action="?/delete">
 												<input type="hidden" name="roleCode" value={item.code} />
 												<input type="hidden" name="domain" value={item.domain} />
 												<button
@@ -169,7 +214,7 @@
 	{#if editing}
 		<Panel title={`${t(locale, 'access.roles.edit')} · ${editing.code}`}>
 			<div class="flex flex-col gap-4">
-				<form class="flex flex-col gap-3" method="POST" action="?/update" use:enhance>
+				<form class="flex flex-col gap-3" method="POST" action="?/update">
 					<input type="hidden" name="roleCode" value={editing.code} />
 					<input type="hidden" name="domain" value={editing.domain} />
 					<h3 class="text-sm font-medium">{t(locale, 'access.roles.field.permissions')}</h3>
@@ -184,7 +229,7 @@
 					</div>
 				</form>
 
-				<form class="flex flex-col gap-3" method="POST" action="?/inheritance" use:enhance>
+				<form class="flex flex-col gap-3" method="POST" action="?/inheritance">
 					<input type="hidden" name="roleCode" value={editing.code} />
 					<input type="hidden" name="domain" value={editing.domain} />
 					<h3 class="text-sm font-medium">{t(locale, 'access.roles.inheritance')}</h3>
@@ -214,7 +259,7 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'access.roles.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create" use:enhance>
+			<form class="flex flex-col gap-3" method="POST" action="?/create">
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
 						label={t(locale, 'access.roles.field.code')}

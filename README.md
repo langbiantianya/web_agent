@@ -1,8 +1,9 @@
 # 多 Agent 协作 Web 服务
 
 基于 Python、FastAPI 和 LangGraph 的多 Agent 协作服务。Agent 与 Workflow 以数据库配置
-驱动，多个节点按 DAG 并行或串行执行，通过 SSE 输出实时事件并支持断线续传；管理后台
-与客户端验证台是两套独立的 SvelteKit 前端，**Python 不再渲染任何前端页面**。
+驱动，多个节点按 DAG 并行或串行执行，通过 SSE 输出实时事件并支持断线续传；客户端
+验证台是独立的 SvelteKit 前端，管理后台是 SvelteKit 预渲染的静态站点（SSG，
+由 admin-web 同源托管），**Python 不再渲染任何前端页面**。
 
 > **文档入口：[docs/README.md](docs/README.md)**。模块说明放在对应代码目录的 README 里；
 > 本页只保留简介、最小启动与系统边界图。
@@ -20,8 +21,8 @@ flowchart LR
     end
 
     subgraph Admin["独立管理面"]
-        AdminUI["admin-ui<br/>SvelteKit 页面"]
-        AdminWeb["admin-web<br/>JSON API · 认证 · Casbin"]
+        AdminUI["admin-ui<br/>SvelteKit SSG 静态站点"]
+        AdminWeb["admin-web<br/>JSON API · 认证 · Casbin · 静态分发"]
     end
 
     DB[("数据库")]
@@ -36,8 +37,8 @@ flowchart LR
 
     Client --> ClientUI
     ClientUI -->|"/api/* /auth/* 服务端转发"| API
-    Client -->|"/admin/*"| AdminUI
-    AdminUI -->|"服务端转发"| AdminWeb
+    Client -->|"/admin/*（同源）"| AdminWeb
+    AdminWeb -->|"分发 build/ 静态文件"| AdminUI
     AdminWeb --> DB
     API --> Runtime
     Runtime --> DB
@@ -58,7 +59,8 @@ python run.py
 ```
 
 `python run.py` 只起 Python 客户端 API——**它不返回任何前端页面**（`GET /` 是 404）。
-页面由两个 SvelteKit 服务渲染，用完整栈启动：
+客户端页面由 `client-ui`（SvelteKit）渲染，管理页面是 admin-ui 的 SSG 静态站点
+（由 admin-web 同源分发）。用完整栈启动：
 
 ```bash
 docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build
@@ -67,7 +69,7 @@ docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build
 启动后访问：
 
 - 客户端验证台（client-ui，SvelteKit）：<http://127.0.0.1:8000/>
-- 后台管理（admin-ui，SvelteKit）：<http://127.0.0.1:8001/admin/>
+- 后台管理（admin-web 托管 admin-ui 的 SSG 静态站点）：<http://127.0.0.1:8001/admin/>
 - OpenAPI（Python 客户端 API）：<http://127.0.0.1:8000/docs>
 
 独立后台首次启动会自动创建 `superAdmin`，随机密码只在首次创建时的启动日志中输出；

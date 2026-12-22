@@ -18,9 +18,9 @@
 | 核心运行时 | [app/core/README.md](../app/core/README.md) | Workflow、LangGraph、审批、工具、Redis 和敏感内容过滤 |
 | 客户端验证台 | [services/client_ui/README.md](../services/client_ui/README.md) | SvelteKit 页面渲染；`/api/*`、`/auth/*` 与 SSE 的服务端转发、Origin 策略 |
 | 独立服务拓扑 | [services/README.md](../services/README.md) | studio、dispatcher、sandbox 的拓扑与信任边界 |
-| admin-web | [services/admin_web/README.md](../services/admin_web/README.md) | 管理面 JSON API、认证动作、Casbin 与平台超级管理员（**不渲染页面**） |
+| admin-web | [services/admin_web/README.md](../services/admin_web/README.md) | 管理面 JSON API、认证动作、Casbin 与平台超级管理员，以及 admin-ui 静态站点的同源分发（**不渲染页面**） |
 | admin-web 路由 | [services/admin_web/routes/README.md](../services/admin_web/routes/README.md) | `routes/` 下每个模块负责哪些端点 |
-| admin-ui | [services/admin_ui/README.md](../services/admin_ui/README.md) | 管理后台前端（SvelteKit）：全部页面（登录、业务页、工作流画布）的渲染与交互 |
+| admin-ui | [services/admin_ui/README.md](../services/admin_ui/README.md) | 管理后台前端（SvelteKit **SSG**）：全部页面（登录、业务页、工作流画布）预渲染成静态壳，由 admin-web 同源分发 |
 | studio | [services/studio/README.md](../services/studio/README.md) | 脚本执行、档位、资源限制和运维入口 |
 | studio 设计 | [services/studio/design/README.md](../services/studio/design/README.md) | gRPC 契约、进程隔离、沙箱和部署设计 |
 | dispatcher | [services/dispatcher/README.md](../services/dispatcher/README.md) | isolated 档控制面、HTTP 接口和环境变量 |
@@ -34,9 +34,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [设计总目录](design/README.md) | 当前状态、文档地图、版本演进（V1–V4.11）、已移除/已替换方案、按任务定位 |
+| [设计总目录](design/README.md) | 当前状态、文档地图、版本演进（V1–V4.12）、已移除/已替换方案、按任务定位 |
 | [设计 TODO](design/TODO.md) | **唯一**的未完成事项清单（只留未完成项） |
-| [主服务设计索引](../app/design/README.md) | V1–V4.11 的阅读顺序与章节映射 |
+| [主服务设计索引](../app/design/README.md) | V1–V4.12 的阅读顺序与章节映射 |
 | [服务设计索引](../services/studio/design/README.md) | studio 服务侧设计 |
 
 ## 测试
@@ -86,6 +86,7 @@
 | 编辑工作流画布或排查流程校验 | [V4.8 Workflow 可视化编排器](../app/design/v4.8-workflow-visual-editor.md) |
 | 配置 Agent 的 JSON 输出或结构要求 | [V4.9 Agent JSON 响应值配置](../app/design/v4.9-agent-json-response.md) |
 | 迁移后台前端到 SvelteKit 或改管理面 API 契约 | [V4.10 后台前端迁移到 SvelteKit](../app/design/v4.10-sveltekit-admin-ui.md) |
+| 改 admin-ui 的 SSG 构建/静态分发规则（admin-web 同源托管静态文件） | [V4.12 admin-ui 改为 SSG](../app/design/v4.12-admin-ui-ssg.md) |
 | 排查客户端账号与管理账号的权限边界 | [V4.11 权限域分离](../app/design/v4.11-account-separation.md) |
 | 接入 Skill 脚本或 MCP | [app/core/README.md](../app/core/README.md#审批与工具) |
 | 部署脚本执行服务 | [deploy/README.md](../deploy/README.md) |

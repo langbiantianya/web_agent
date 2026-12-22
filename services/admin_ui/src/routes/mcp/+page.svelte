@@ -1,41 +1,104 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import {
+		createMcpServer,
+		deleteMcpServer,
+		refreshMcpCatalog,
+		toggleMcpServer,
+		undoDelete,
+		updateMcpServer
+	} from '#lib/api';
+	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
+	import type { McpInput } from '#lib/types';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
-	const editing = $derived(
-		payload.items.find((item) => item.code === data.editing) ?? null
-	);
+	const editing = $derived(payload.items.find((item) => item.code === data.editing) ?? null);
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'mcp.sort.default') },
 		{ value: 'name', label: t(locale, 'mcp.sort.name') },
 		{ value: 'code', label: t(locale, 'mcp.sort.code') },
 		{ value: 'created', label: t(locale, 'mcp.sort.created') }
 	]);
+
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
+	/** 表单 → MCP 写入载荷；传输方式、地址/命令与超时由后端校验。 */
+	function readInput(fd: FormData): McpInput {
+		return {
+			name: fieldText(fd, 'name'),
+			transport: fieldText(fd, 'transport') === 'stdio' ? 'stdio' : 'http',
+			url: fieldText(fd, 'url'),
+			command: fieldText(fd, 'command'),
+			timeoutSec: fieldText(fd, 'timeoutSec'),
+			enabled: fieldOn(fd, 'enabled')
+		};
+	}
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		busy = true;
+		formState = null;
+		try {
+			if (action === 'create') {
+				await createMcpServer({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+			} else if (action === 'update') {
+				await updateMcpServer(fieldText(fd, 'code').trim(), readInput(fd));
+			} else if (action === 'toggle') {
+				await toggleMcpServer(fieldText(fd, 'code'), fd.get('enabled') === 'on');
+			} else if (action === 'refresh') {
+				await refreshMcpCatalog(fieldText(fd, 'code'));
+			} else if (action === 'delete') {
+				const undoId = await deleteMcpServer(fieldText(fd, 'code'));
+				await goto(appPath('/mcp') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				return;
+			} else if (action === 'undo') {
+				await undoDelete(Number(fd.get('undoId') ?? '0'));
+			}
+			await goto(appPath('/mcp'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'mcp.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'mcp.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'mcp.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -44,7 +107,7 @@
 			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
 			method="POST"
 			action="?/undo"
-			use:enhance
+
 		>
 			<input type="hidden" name="undoId" value={data.undoId} />
 			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
@@ -99,7 +162,7 @@
 								</td>
 								<td class="py-2 pr-4">
 									<div class="flex flex-wrap items-center gap-2">
-										<form method="POST" action="?/toggle" use:enhance>
+										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
 											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
@@ -108,7 +171,7 @@
 													: t(locale, 'common.disabled')}
 											</button>
 										</form>
-										<form method="POST" action="?/refresh" use:enhance>
+										<form method="POST" action="?/refresh">
 											<input type="hidden" name="code" value={item.code} />
 											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
 												{t(locale, 'common.refresh')}
@@ -120,7 +183,7 @@
 										>
 											{t(locale, 'common.edit')}
 										</a>
-										<form method="POST" action="?/delete" use:enhance>
+										<form method="POST" action="?/delete">
 											<input type="hidden" name="code" value={item.code} />
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
@@ -141,7 +204,7 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update" use:enhance>
+			<form class="flex flex-col gap-3" method="POST" action="?/update">
 				<input type="hidden" name="code" value={editing.code} />
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
 					<Field
@@ -203,7 +266,7 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create" use:enhance>
+			<form class="flex flex-col gap-3" method="POST" action="?/create">
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
 					<Field
 						label={t(locale, 'mcp.field.code')}

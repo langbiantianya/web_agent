@@ -1,11 +1,14 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Panel from '../../../lib/components/Panel.svelte';
 	import PermissionPicker from '../../../lib/components/PermissionPicker.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { saveAccessPage } from '#lib/api';
+	import { actionName, fieldList, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
@@ -18,6 +21,8 @@
 	let scope = $state('');
 	/** 当前选中的权限集合。 */
 	let permissions = $state<string[]>([]);
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
 
 	const isSuperAdmin = $derived(Boolean(session?.principal.isPlatformSuperAdmin));
 
@@ -52,28 +57,59 @@
 		permissions = code ? bindingsOf(code, initial) : [];
 	});
 
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
 	/** 切换生效范围时，换成那个范围上的绑定。 */
 	function onScopeChange(value: string): void {
 		scope = value;
 		permissions = editing ? bindingsOf(editing.code, value) : [];
 	}
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		const tenantId = fieldText(fd, 'tenantId');
+		busy = true;
+		formState = null;
+		try {
+			await saveAccessPage(fieldText(fd, 'pageCode'), {
+				tenantId: tenantId === '' ? null : tenantId,
+				permissions: action === 'reset' ? [] : fieldList(fd, 'permissions'),
+				...(action === 'reset' ? { operation: 'reset' } : {})
+			});
+			await goto(appPath('/access/pages'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'access.pages.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'access.pages.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'access.pages.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -137,7 +173,7 @@
 
 	{#if editing}
 		<Panel title={editing.title}>
-			<form class="flex flex-col gap-4" method="POST" action="?/save" use:enhance>
+			<form class="flex flex-col gap-4" method="POST" action="?/save">
 				<input type="hidden" name="pageCode" value={editing.code} />
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'access.pages.column.scope')}</span>

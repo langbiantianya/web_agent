@@ -6,9 +6,10 @@
 
 | 项 | 当前版本 | 状态 |
 | --- | --- | --- |
-| web_agent 主服务 | V4.11 | 基础实现完成 |
+| web_agent 主服务 | V4.12 | 基础实现完成 |
 | 客户端账号与管理账号分离 | V4.11 | 管理面路由迁到 admin-web；客户端账号在数据库层读不到管理域表 |
 | 后台前端迁移（SvelteKit） | V4.10 | **已完成**（阶段 A–E + 收尾）：登录页、业务页、错误页与工作流画布全部由 SvelteKit 渲染，**Python 不再渲染任何前端页面**；客户端验证台也迁到 `services/client_ui`；鉴权与授权仍只在 Python 侧 |
+| admin-ui 改为 SSG，由 admin-web 同源托管 | V4.12 | **已完成**：admin-ui 构建为纯静态站点（预渲染 HTML 壳 + `200.html` 回退），由 admin-web 的 `routes/admin_ui.py` 在 `/admin` 下同源分发；浏览器直接调 `/admin/api/*`，校验全部归后端；admin-ui 不再是独立容器/端口 |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、JSON Schema、提示词层约束与服务端解析校验已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
@@ -31,7 +32,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [主服务设计索引](../../app/design/README.md) | V1–V4.11 的阅读顺序与章节映射 |
+| [主服务设计索引](../../app/design/README.md) | V1–V4.12 的阅读顺序与章节映射 |
 | [V1：单实例基础版](../../app/design/v1-foundation.md) | 目标、架构、持久化、SSE、线性 Agent 流水线 |
 | [V2：多实例与 LangGraph](../../app/design/v2-multi-instance.md) | Redis Stream/Pub/Sub、租约、LangGraph 替换自研控制流 |
 | [V3：编排、审批、工具与安全](../../app/design/v3-orchestration.md) | DAG、条件边、人工审批、工具闭环、PostgreSQL、敏感内容过滤 |
@@ -47,6 +48,7 @@
 | [V4.9：Agent JSON 响应值配置](../../app/design/v4.9-agent-json-response.md) | 输出格式（text/json）、JSON Schema、提示词层硬约束与服务端解析校验 |
 | [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md) | SvelteKit 3 + Svelte 5 runes + Tailwind 4、管理面 JSON API、鉴权转发契约、i18n 词典、A–E 迁移阶段与收尾（**Python 不再渲染任何页面**，客户端验证台也迁到 `services/client_ui`） |
 | [V4.11：客户端账号与管理账号的权限域分离](../../app/design/v4.11-account-separation.md) | 路由分域、管理面路由迁到 admin-web、数据库权限域分离与默认权限收回 |
+| [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md) | SvelteKit `adapter-static` 预渲染、`200.html` 回退、`routes/admin_ui.py` 静态分发规则、浏览器直连 `/admin/api/*`、校验全部归后端、单容器部署 |
 
 ### studio 服务
 
@@ -96,6 +98,7 @@
 | V4.9 | Agent 输出格式（text/json）、可选 JSON Schema、提示词层硬约束与服务端解析校验 | 「配了 JSON 就一定拿得到 JSON」由服务端保证；不引入 `response_format` 请求参数以兼容非 OpenAI 端点 | 已实现 |
 | V4.10 | 后台前端迁移到 SvelteKit 3 + Svelte 5 runes + Tailwind 4，Python 侧新增管理面 JSON API；客户端验证台迁到 `services/client_ui` | 手写 DOM JS 与 283 个 CSS 变量换成型别化的组件与语义令牌；鉴权、CSRF、Casbin 判定与审计仍只在 Python 侧，浏览器不直连管理端；收尾后 **Python 不再渲染任何页面**（无 `views/`、无 `/admin/static`） | 已完成（A–E + 收尾） |
 | V4.11 | 客户端账号与管理账号的权限域分离：管理面路由迁到 admin-web、客户端库账号收回管理域表权限 | 客户端进程不再挂载管理面路由；两个数据库账号各管一域；存量无主会话收紧为必填并配迁移工具 | 已完成 |
+| V4.12 | admin-ui 改为纯静态站点（SvelteKit SSG），静态产物随 admin-web 镜像同源分发；浏览器直连 `/admin/api/*`，原前端复制的校验全部归后端 | admin-ui 不再是独立 Node 容器/网关；不再需要 `ORIGIN` / `ADMIN_API_BASE_URL` / `ADMIN_ALLOWED_ORIGINS`；页面地址回的是构建产物原文（无扩展名回退 `200.html`） | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -136,6 +139,7 @@
 | 用户名密码管理员登录 | 明确不做；OAuth 是唯一人员登录协议 | 不维护另一套密码、重置、锁定和高危本地账户体系 |
 | 完整 OpenTelemetry SDK | 明确不做；只保留 W3C `traceparent` 传播（`app/core/trace.py`） | 排障只需要贯穿 HTTP、工具、studio、dispatcher 的链路 id，不做指标、采样与导出 |
 | Ludic SSR 页面、`views/`、`/admin/static` 与手写 DOM 脚本 `admin-ui.js` | 已删除（V4.10 收尾）：页面由 `services/admin_ui`（SvelteKit）渲染，客户端验证台迁到 `services/client_ui`；Python 只保留 JSON API、认证动作与 SSE | 渲染层换成组件化前端；鉴权、CSRF、Casbin 与审计仍只在 Python 侧，见 [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md) |
+| admin-ui 独立 Node 服务（`adapter-node` 网关，`ORIGIN` / `ADMIN_API_BASE_URL` / `ADMIN_ALLOWED_ORIGINS`） | 已删除（V4.12）：admin-ui 改为 SSG 静态站点，由 admin-web 在 `/admin` 下同源托管，浏览器直连 `/admin/api/*` | 少一个容器/端口与一层网关；前端不再复制校验，见 [V4.12](../../app/design/v4.12-admin-ui-ssg.md) |
 
 ## 阅读路径
 
@@ -160,7 +164,8 @@
 | 独立 admin-web、OAuth 管理员、账号密码超级管理员、Casbin 与 Ludic SSR | [V4.7](../../app/design/v4.7-oauth-admin.md) |
 | 工作流可视化编排画布、实时校验与布局 | [V4.8](../../app/design/v4.8-workflow-visual-editor.md) |
 | 配置 Agent 的 JSON 输出、结构要求或排查输出解析失败 | [V4.9](../../app/design/v4.9-agent-json-response.md) |
-| 迁移后台前端、管理面 JSON API、鉴权转发契约或后台主题与 i18n | [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md) |
+| 迁移后台前端、管理面 JSON API 或后台主题与 i18n | [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md) |
+| admin-ui 的 SSG 构建、静态分发规则与「校验归后端」 | [V4.12](../../app/design/v4.12-admin-ui-ssg.md) |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |
 

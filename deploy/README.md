@@ -45,25 +45,29 @@ studio 自身也会在 isolated 启动预算内重试，覆盖慢启动竞态。
 docker compose -f deploy/docker-compose.admin.yml up -d --build
 ```
 
-后台由**两个**容器组成：
+后台只有**一个**容器：
 
 | 容器 | 职责 | 对外 |
 | --- | --- | --- |
-| `admin-ui` | SvelteKit 前端，接管 `/admin/*` 的**全部页面**（登录页、业务页、错误页与工作流画布）；只有认证动作与 OAuth 回调由服务端转发给 `admin-web` | `127.0.0.1:8001`（compose 网络内 `3000`） |
-| `admin-web` | Python 管理端：鉴权、Casbin 判定、审计、管理面 JSON API 与认证动作（**不渲染任何页面**） | 只在 compose 网络内可达，另留 `127.0.0.1:8011` 回环口供排查 |
+| `admin-web` | Python 管理端：鉴权、Casbin 判定、审计、管理面 JSON API、认证动作，以及 admin-ui（SvelteKit **SSG**）静态站点的同源分发（**不渲染任何页面**） | `127.0.0.1:8001` |
 
-**对外端口归 `admin-ui`**：浏览器地址与反代规则都不用改。反向代理把
-`/admin/*` 指向 `8001` 即可——`admin-ui` 只在服务端转发 Python 独占的认证
-路径（`/login/super-admin`、`/login/oauth`、`/auth`、
-`/super-admin/forgot-password`），其余路径全部由 SvelteKit 渲染或走它自己的
-服务端路由。
+**对外端口归 `admin-web`**：浏览器地址与反代规则都不用改。反向代理把
+`/admin/*` 指向 `8001` 即可——`/admin/`、`/admin/agents`… 是 `services/admin_ui`
+在**构建期**预渲染的静态 HTML 壳，`/admin/api/*` 与认证动作
+（`/admin/login/super-admin`、`/admin/login/oauth`、`/admin/auth`、
+`/admin/super-admin/forgot-password`、`/admin/logout`）由同一个进程提供：
+同源同端口，**没有中间网关**（`admin-ui` 不再是独立容器，见
+[V4.12](../app/design/v4.12-admin-ui-ssg.md)）。
+
+静态产物打在 `admin-web` 镜像里（`Dockerfile.admin` 的 node 构建段 → `/app/admin_static`，
+`ADMIN_UI_DIST_DIR` 指向它）。从源码目录直接跑 admin-web 时不设该变量，默认读
+仓库内的 `services/admin_ui/build`；目录不存在时 `/admin/**` 一律 404，API 不受影响。
 
 **回退**：**Python 不再渲染任何前端页面**（V4.10 阶段 E 下线 Ludic 视图层，
-画布随后迁进 SvelteKit），所以「把反代指回 `admin-web`」不再是可用的回退
-路径。回退方式改为**按 tag 重建镜像**（`v4.10-pre-stage-e` 是阶段 E 之前的
-基线）。鉴权与授权始终在 Python 侧，回退不需要迁任何数据。
+画布随后迁进 SvelteKit）。回退方式是按 tag 重建镜像（`v4.10-pre-stage-e` 是
+阶段 E 之前的基线）。鉴权与授权始终在 Python 侧，回退不需要迁任何数据。
 
-容器默认限制为 768 MiB（admin-web）/ 512 MiB（admin-ui）、1 CPU、256 PIDs。
+容器默认限制为 768 MiB、1 CPU、256 PIDs。
 上线前需要：
 
 - 运行迁移后首次启动 admin-web；服务会自动创建固定 owner，并在仅该次启动日志中
@@ -112,29 +116,28 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 **建议**：生产本来就该分库（两个 database、两个账号）。同库只是过渡形态，
 上面的处理保证它在过渡期不出事。
 
-## Origin 转发：两种模式方向相反
+## 同源校验：白名单或 Host
 
-后台前端（`admin-ui`）把浏览器请求转发给 `admin-web` 时，要带上 `Origin`
-头——而**带哪个**取决于管理端当前的同源校验模式：
+管理面写请求（`/admin/api/*` 的 POST/PUT/DELETE）由 `admin-web` 的 `origin_ok`
+校验 `Origin` 头。SSG 之后浏览器与 API **同源**（没有中间网关），只有两种模式：
 
-| 模式 | 触发条件 | `admin-web` 怎么判 | 网关该怎么转发 |
-| --- | --- | --- | --- |
-| 白名单 | 配了 `AUTH_ALLOWED_ORIGINS` | 只认白名单里的地址 | **原样转发**浏览器的 Origin |
-| Host | 没配 | 拿 Origin 与自己看到的 `scheme://Host` 比 | **改写成** `admin-web` 自己的 origin |
+| 模式 | 触发条件 | `admin-web` 怎么判 |
+| --- | --- | --- |
+| 白名单 | 配了 `AUTH_ALLOWED_ORIGINS` | 只认白名单里的地址 |
+| Host | 没配 | 拿 Origin 与自己看到的 `scheme://Host` 比 |
 
-方向搞反的后果一样：**所有写请求被拒，登录直接失败**。而且本地开发默认
-没配白名单（Host 模式），所以这个缺陷**只在生产拓扑下才会暴露**。
+- 同源直连部署**不需要**配置 `AUTH_ALLOWED_ORIGINS`（空 = Host 模式），也**不要**
+  往里塞内部地址（如 `http://admin-web:8001`）；
+- 浏览器之外的脚本或外部页面要跨源写管理面时，把来源写进 `AUTH_ALLOWED_ORIGINS`；
+- 部署排查时可以 `GET /admin/api/origin-policy` 看当前生效的模式
+  （`{"mode": "allowlist" | "host", "origins": [...]}`，无需登录、不含用户数据）。
+  V4.10 时 admin-ui 网关读它来决定转发哪个 Origin；V4.12 网关没了，只剩排查用途。
 
-网关通过 `GET /admin/api/origin-policy` 得知当前模式（响应
-`{"mode": "allowlist" | "host", "origins": [...]}`，不含用户数据，不需要
-登录），缓存 5 分钟。所以部署时**不需要**往 `AUTH_ALLOWED_ORIGINS` 里塞内部
-地址——那是把两种模式的语义搅在一起。
-
-客户端验证台（`client-ui`）走**同一套机制**：它的策略端点是
-`GET /api/auth/origin-policy`（由客户端服务的 `app/api/routes/auth.py` 提供），
-所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-ui` 容器。两者
-各自还有一个浏览器侧白名单（`ADMIN_ALLOWED_ORIGINS` / `CLIENT_ALLOWED_ORIGINS`）
-用于额外放行跨源写请求，留空即「只允许同源」。
+客户端验证台（`client-ui`）仍是独立的 SvelteKit 网关，读自己的策略端点
+`GET /api/auth/origin-policy`（客户端服务 `app/api/routes/auth.py`）决定转发哪个
+Origin，所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-ui` 容器；
+它另有浏览器侧白名单 `CLIENT_ALLOWED_ORIGINS` 用于额外放行跨源写请求。
+管理端不再有 `ADMIN_ALLOWED_ORIGINS` / `ORIGIN` / `ADMIN_API_BASE_URL` 这类网关配置。
 
 ## 生产拓扑：PostgreSQL 单一数据源 + 双账号
 

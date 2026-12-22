@@ -7,8 +7,8 @@
 ```mermaid
 flowchart LR
     WA["web_agent<br/>客户端 API · 持有业务凭据"]
-    AW["admin-web<br/>管理面 JSON API + 认证动作"]
-    AUI["admin-ui<br/>SvelteKit 管理端页面"]
+    AW["admin-web<br/>管理面 JSON API · 认证动作 · 静态分发"]
+    AUI["admin-ui<br/>SvelteKit 管理端 SSG 静态站点"]
     CUI["client-ui<br/>SvelteKit 客户端验证台"]
     ST["studio<br/>零凭据 · 禁出网"]
     DP["studio-dispatcher<br/>只持有容器运行时凭据"]
@@ -18,22 +18,23 @@ flowchart LR
     WA -->|"gRPC"| ST
     WA --> DB
     AW --> DB
-    AUI -->|"服务端转发<br/>Cookie + CSRF"| AW
+    AW -->|"分发 build/ 静态文件"| AUI
     CUI -->|"/api/* /auth/* 转发"| WA
     ST -->|"内部 HTTP"| DP
     DP -->|"固定模板调度"| SB
 ```
 
-**Python 不再渲染任何前端页面**：管理端页面（含登录页与工作流画布）由
-`admin-ui` 渲染，客户端验证台由 `client-ui` 渲染。两个 Python 进程只提供
-API、认证动作与 SSE 流。
+**Python 不再渲染任何前端页面**：管理端页面（含登录页与工作流画布）是
+`admin-ui` 在构建期预渲染的 SSG 静态壳，由 `admin-web` 在 `/admin` 下同源分发；
+客户端验证台由 `client-ui` 渲染。两个 Python 进程只提供 API、认证动作、静态
+文件与 SSE 流。
 
 ## 模块
 
 | 模块 | 入口 | 职责 |
 | --- | --- | --- |
-| [admin-web](admin_web/README.md) | `services.admin_web` | OAuth/Casbin 管理、平台超级管理员、页面/组件权限和管理面 JSON API（不渲染页面） |
-| [admin-ui](admin_ui/README.md) | `services/admin_ui` | 管理后台前端（SvelteKit）：全部页面（登录、业务页、工作流画布）的渲染与交互；鉴权与授权仍只在 admin-web 侧 |
+| [admin-web](admin_web/README.md) | `services.admin_web` | OAuth/Casbin 管理、平台超级管理员、页面/组件权限、管理面 JSON API，以及 admin-ui 静态站点的同源分发（不渲染页面） |
+| [admin-ui](admin_ui/README.md) | `services/admin_ui` | 管理后台前端（SvelteKit **SSG**）：全部页面（登录、业务页、工作流画布）预渲染成静态壳，由 admin-web 分发；校验与授权都在 admin-web 侧 |
 | [client-ui](client_ui/README.md) | `services/client_ui` | 客户端功能验证台（SvelteKit）：页面渲染；`/api/*`、`/auth/*` 与 SSE 流在服务端转发给 web_agent |
 | [studio](studio/README.md) | `services.studio` | 接收已校验脚本，管理进程组、超时、输出和并发 |
 | [dispatcher](dispatcher/README.md) | `services.dispatcher` | 提供内部 HTTP 接口并调度一次性沙箱 |

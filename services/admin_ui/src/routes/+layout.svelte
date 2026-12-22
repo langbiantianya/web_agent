@@ -37,7 +37,7 @@
 			groupFor={(group, fallback) => groupTitle(locale, group, fallback)}
 		/>
 		<div class="flex min-w-0 flex-1 flex-col">
-			<Topbar principal={session?.principal} {locale} />
+			<Topbar principal={session?.principal} {locale} csrfToken={session?.csrfToken ?? ''} />
 			<main class="flex-1 p-6">
 				{@render children()}
 			</main>

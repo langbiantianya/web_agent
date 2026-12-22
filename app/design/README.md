@@ -1,6 +1,6 @@
 # web_agent 主服务设计索引
 
-主设计按版本拆分。当前已实现系统由 V1–V4.11 累积组成；V4.6 的用户 OIDC
+主设计按版本拆分。当前已实现系统由 V1–V4.12 累积组成；V4.6 的用户 OIDC
 登录、服务端会话与历史归属已落地并通过真 PostgreSQL 验证。V4.7 已实现
 独立 admin-web 服务、OAuth 管理员、账号密码超级管理员、Casbin RBAC 与业务
 管理页，并退役旧管理员 API Key 栈（其 Ludic 渲染层已在 V4.10 收尾时迁出）。
@@ -9,7 +9,9 @@ V4.8 已把 workflow 配置从手写 JSON 替换为拖拽画布编排器。V4.9 
 确实返回了 JSON。V4.10 已完成后台前端到 SvelteKit 的迁移（A–E + 收尾）：
 登录页、业务页、错误页与工作流画布全部由 `services/admin_ui` 渲染，
 **Python 不再渲染任何前端页面**；客户端验证台也迁到 `services/client_ui`。
-V4.11 把客户端账号与管理账号的权限域分开。仍未完成的事项（真实 IdP 联调等）
+V4.11 把客户端账号与管理账号的权限域分开。V4.12 把 admin-ui 改为纯静态站点
+（SvelteKit SSG）：静态产物打进 admin-web 镜像、在 `/admin` 下同源分发，浏览器
+直接调 `/admin/api/*`，校验全部回到 Python。仍未完成的事项（真实 IdP 联调等）
 以 [TODO](../../docs/design/TODO.md) 为准。
 版本页不重复粘贴早期章节，因此排障或修改基础协议时要回到对应版本。
 
@@ -30,6 +32,7 @@ V4.11 把客户端账号与管理账号的权限域分开。仍未完成的事�
 | V4.9 | [Agent JSON 响应值配置](v4.9-agent-json-response.md) | 输出格式（text/json）、JSON Schema、提示词层约束与服务端解析校验 |
 | V4.10 | [后台前端迁移到 SvelteKit](v4.10-sveltekit-admin-ui.md) | SvelteKit 3 + Svelte 5 runes + Tailwind 4、Python 侧管理面 JSON API、鉴权转发契约、i18n 词典、A–E 迁移阶段 |
 | V4.11 | [客户端账号与管理账号的权限域分离](v4.11-account-separation.md) | 路由分域（客户端/管理面）、管理面路由迁到 admin-web、按表的权限域分离与默认权限收回 |
+| V4.12 | [admin-ui 改为 SSG，由 admin-web 同源托管](v4.12-admin-ui-ssg.md) | `adapter-static` 预渲染、`200.html` 回退、`routes/admin_ui.py` 静态分发、浏览器直连 `/admin/api/*`、校验归后端 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -50,4 +53,5 @@ V4.11 把客户端账号与管理账号的权限域分开。仍未完成的事�
 - 设计或实现 Agent 的 JSON 输出契约、JSON Schema 与输出解析：读 V4.9。
 - 设计或实现后台前端的 SvelteKit 迁移、管理面 JSON API 与鉴权转发契约：读 V4.10。
 - 排查客户端账号与管理账号的权限边界、管理面路由挂载位置：读 V4.11。
+- 修改 admin-ui 的 SSG 构建、静态分发规则或「校验在前端还是后端」：读 V4.12。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

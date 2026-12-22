@@ -498,5 +498,21 @@
     ],
     "name": "api_undo",
     "path": "/admin/api/undo/{entry_id}"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "name": "admin_ui_root",
+    "path": "/admin"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "name": "admin_ui_static",
+    "path": "/admin/{path:path}"
   }
 ]

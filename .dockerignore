@@ -14,3 +14,6 @@ __pycache__
 .pytest-tmp*
 node_modules
 .svelte-kit
+services/admin_ui/node_modules
+services/admin_ui/.svelte-kit
+services/admin_ui/build

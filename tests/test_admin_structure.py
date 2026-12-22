@@ -1,8 +1,9 @@
-"""管理端包结构契约（Python 侧只做 API，不再渲染任何页面）。
+"""管理端包结构契约（Python 侧只做 API 与静态分发，不渲染任何页面）。
 
 V4.10 阶段 E 下线 Ludic 视图层，画布 island 随后也迁进 SvelteKit；
 **Python 不再渲染任何前端页面**——登录页、业务页、工作流画布全部由
-SvelteKit 渲染。这个测试把下面几条钉住：
+SvelteKit 预渲染成静态壳（SSG），由 ``routes/admin_ui.py`` 同源分发。
+这个测试把下面几条钉住：
 
 - 没有视图层：``services/admin_web/views`` 与 ``services/admin_web/static``
   都不存在（既不渲染页面，也不分发页面静态资源）；
@@ -47,6 +48,7 @@ ROUTE_MODULES = (
     "api_preferences",
     "api_audit",
     "api_undo",
+    "admin_ui",
 )
 
 # 单文件行数上限。设计文档的目标是「任何单文件不超过 350 行」。

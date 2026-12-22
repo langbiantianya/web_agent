@@ -1,17 +1,20 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Panel from '../../../lib/components/Panel.svelte';
 	import PermissionPicker from '../../../lib/components/PermissionPicker.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { saveAccessComponent } from '#lib/api';
+	import { actionName, fieldList, fieldText, formFailure, type FormState } from '#lib/load';
+	import { appPath } from '#lib/paths';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
 	const session = $derived(data.session);
 
-	/** 被编辑的组件：``页面/组件``。 */
+	/** 被编辑的组件：`页面/组件`。 */
 	const editingKey = $derived(data.editing);
 	const editing = $derived(
 		payload.items.find(
@@ -21,6 +24,8 @@
 
 	let scope = $state('');
 	let permissions = $state<string[]>([]);
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
 
 	const isSuperAdmin = $derived(Boolean(session?.principal.isPlatformSuperAdmin));
 
@@ -57,12 +62,17 @@
 		permissions = key ? bindingsOf(key, initial) : [];
 	});
 
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
+
 	function onScopeChange(value: string): void {
 		scope = value;
 		permissions = editingKey ? bindingsOf(editingKey, value) : [];
 	}
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
 	/** 按页面分组，方便定位。 */
 	const byPage = $derived.by(() => {
@@ -74,21 +84,47 @@
 		}
 		return [...map.entries()];
 	});
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		const tenantId = fieldText(fd, 'tenantId');
+		busy = true;
+		formState = null;
+		try {
+			await saveAccessComponent(fieldText(fd, 'pageCode'), fieldText(fd, 'componentCode'), {
+				tenantId: tenantId === '' ? null : tenantId,
+				permissions: action === 'reset' ? [] : fieldList(fd, 'permissions'),
+				...(action === 'reset' ? { operation: 'reset' } : {})
+			});
+			await goto(appPath('/access/components'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <svelte:head>
 	<title>{t(locale, 'access.components.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'access.components.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'access.components.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -153,7 +189,7 @@
 
 	{#if editing}
 		<Panel title={`${editing.pageTitle} · ${editing.label}`}>
-			<form class="flex flex-col gap-4" method="POST" action="?/save" use:enhance>
+			<form class="flex flex-col gap-4" method="POST" action="?/save">
 				<input type="hidden" name="pageCode" value={editing.pageCode} />
 				<input type="hidden" name="componentCode" value={editing.componentCode} />
 				<label class="flex flex-col gap-1 text-sm">

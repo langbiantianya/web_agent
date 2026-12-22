@@ -1,10 +1,29 @@
-# Ludic 1.x 要求 Python >= 3.14；admin-web 与其他容器保持独立运行时。
+# admin-web 镜像：管理面 JSON API + admin-ui（SvelteKit SSG）静态站点。
+#
+# 两段构建：
+# - admin-ui-build（node:24-alpine）：装依赖并跑 `npm run build`，产出一份
+#   **纯静态**站点（预渲染 HTML 壳 + 带哈希的 `_app/` 资源 + `200.html` 回退页）；
+# - runtime（python:3.14-slim-bookworm）：运行 admin-web，把静态产物拷到
+#   `/app/admin_static`，由 `services/admin_web/routes/admin_ui.py` 在 `/admin`
+#   下同源分发。admin-ui 不再是独立的 Node 服务——运行期没有 Node，也没有
+#   第二个容器与第二个端口。
 #
 # 运行时与全部其他镜像**统一锁定 Python 3.14**（不是暂缓——见
 # docs/design/TODO.md 的「Python 3.15 升级」）：这条链上 Ludic / FastAPI /
 # SQLAlchemy / cryptography / argon2-cffi 都有 cp315 轮子，但
 # alembic → Mako → PyYAML 这一支没有——PyYAML 最新版最高只到 cp314，
 # 3.15 上只能源码编译，而 slim 镜像里没有 C 编译器。
+FROM node:24-alpine AS admin-ui-build
+
+WORKDIR /ui
+
+# 先只拷依赖清单：改业务代码不会让 npm 缓存失效，重建快很多。
+COPY services/admin_ui/package.json services/admin_ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY services/admin_ui/ ./
+RUN npm run build
+
 FROM python:3.14-slim-bookworm
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
@@ -13,7 +32,8 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=UTC \
-    ADMIN_WEB_PORT=8001
+    ADMIN_WEB_PORT=8001 \
+    ADMIN_UI_DIST_DIR=/app/admin_static
 
 WORKDIR /app
 
@@ -26,6 +46,8 @@ RUN groupadd --system --gid 10001 webagent \
 COPY app/ ./app/
 COPY services/admin_web/ ./services/admin_web/
 COPY services/__init__.py ./services/__init__.py
+# admin-ui 的 SSG 构建产物：由 services/admin_web/routes/admin_ui.py 分发。
+COPY --from=admin-ui-build /ui/build ./admin_static
 # 迁移在入口里跑（`scripts/admin_entrypoint.py`），所以 alembic 与 scripts 包
 # 都必须进镜像——少了任何一个，容器会在启动时才发现。
 COPY scripts/__init__.py scripts/admin_healthcheck.py scripts/bootstrap_superadmin.py \

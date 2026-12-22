@@ -7,9 +7,11 @@
 
 优先级：`P0` 阻断生产采用，`P1` 重要缺口，`P2` 体验与扩展。
 
-截至 V4.11 设计，OAuth/OIDC 主链路、独立 admin-web 业务页、workflow 可视化编排器
+截至 V4.12 设计，OAuth/OIDC 主链路、独立 admin-web 业务页、workflow 可视化编排器
 与 Agent JSON 输出契约已经落地，旧管理员 API Key 管理栈已退役；后台前端迁移到
 SvelteKit（A–E + 收尾）与客户端验证台迁移**均已完成**，Python 不再渲染任何页面；
+V4.12 又把 admin-ui 改成 SSG 静态站点（由 admin-web 同源托管、浏览器直连
+`/admin/api/*`、校验全部归后端）；
 存量会话归属已收紧为必填并配好留痕与迁移工具；客户端账号与管理账号的**权限域
 分离**已落地。尚未完成的 **P1** 只剩一项：真实 IdP 联调（限频、过期 attempt 清理、
 provider 故障监控与健康面板的基础能力已落地）；其余均为 P2，涵盖成本账本、
@@ -19,7 +21,8 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
 
 迁移本身（A–E 阶段、收尾与客户端验证台迁移）已经全部完成，过程记录归档在
 [sveltekit-admin-ui-migration.md](../archive/completed/sveltekit-admin-ui-migration.md)，
-设计见 [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md)。这一块只剩下面两条待办：
+设计见 [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md)；V4.12 的 SSG 改造见
+[V4.12](../../app/design/v4.12-admin-ui-ssg.md)。这一块只剩下面两条待办：
 
 - [ ] **P2：页面级 Playwright 覆盖补全**
   阶段 B/C 的每页一条用例目前是**手工浏览器实测**，还没有固化成 Playwright

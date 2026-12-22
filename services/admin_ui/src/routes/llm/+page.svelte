@@ -1,23 +1,33 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { probeErrorText, t, type Locale } from '#lib/i18n';
 	import { LLM_PRESETS, applyLlmPreset } from '#lib/llm-presets';
+	import {
+		AdminApiError,
+		createLlmEndpoint,
+		deleteLlmEndpoint,
+		probeLlmEndpoint,
+		toggleLlmEndpoint,
+		undoDelete,
+		updateLlmEndpoint
+	} from '#lib/api';
+	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
-	import type { LlmProbeInput } from '#lib/types';
+	import type { LlmInput, LlmProbeInput } from '#lib/types';
 	import type { PageProps } from './$types';
 
-	let { data, form }: PageProps = $props();
+	let { data }: PageProps = $props();
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
-	const editing = $derived(
-		payload.items.find((item) => item.code === data.editing) ?? null
-	);
+	const editing = $derived(payload.items.find((item) => item.code === data.editing) ?? null);
 
-	const fieldErrors = $derived((form?.fieldErrors ?? {}) as Record<string, string>);
+	let formState = $state<FormState | null>(null);
+	let busy = $state(false);
+	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'llm.sort.default') },
 		{ value: 'name', label: t(locale, 'llm.sort.name') },
@@ -25,6 +35,11 @@
 		{ value: 'priority', label: t(locale, 'llm.sort.priority') },
 		{ value: 'created', label: t(locale, 'llm.sort.created') }
 	]);
+
+	$effect(() => {
+		void data.payload;
+		formState = null;
+	});
 
 	/* ---------------------------------------------------------------- 预设 */
 	// 创建表单里预设会填的三格（其余字段由 FormData 直接读 DOM）。
@@ -45,6 +60,18 @@
 		createCode = next.code;
 		createName = next.name;
 		createBaseUrl = next.baseUrl;
+	}
+
+	/** 表单 → LLM 写入载荷；数值/地址等约束由后端校验。 */
+	function readInput(fd: FormData): LlmInput {
+		return {
+			name: fieldText(fd, 'name'),
+			baseUrl: fieldText(fd, 'baseUrl'),
+			model: fieldText(fd, 'model'),
+			apiKey: fieldText(fd, 'apiKey'),
+			priority: fieldText(fd, 'priority'),
+			enabled: fieldOn(fd, 'enabled')
+		};
 	}
 
 	/* ---------------------------------------------------------------- 探测 */
@@ -86,51 +113,91 @@
 			: t(locale, 'llm.probe.failed', { reason });
 	});
 
-	/** 从表单读当前输入的探测目标（编辑态 apiKey 留空 = 沿用库里已存密钥）。 */
-	function readProbeTarget(form: HTMLFormElement | undefined): LlmProbeInput | null {
+	/**
+	 * 从表单读当前输入的探测目标（编辑态 apiKey 留空 = 沿用库里已存密钥）。
+	 *
+	 * 只有编辑既有端点时才带 ``code``：后端拿它去库里补齐地址/模型/密钥，
+	 * 找不到就 404。新建表单的 code 还没入库，传过去会被当成「查已有端点」。
+	 */
+	function readProbeTarget(form: HTMLFormElement | undefined, existing: boolean): LlmProbeInput | null {
 		if (!form) return null;
-		const data = new FormData(form);
+		const fd = new FormData(form);
 		return {
 			mode: 'models',
-			code: String(data.get('code') ?? '') || undefined,
-			baseUrl: String(data.get('baseUrl') ?? ''),
-			apiKey: String(data.get('apiKey') ?? ''),
-			model: String(data.get('model') ?? '')
+			code: existing ? String(fd.get('code') ?? '').trim() || undefined : undefined,
+			baseUrl: String(fd.get('baseUrl') ?? ''),
+			apiKey: String(fd.get('apiKey') ?? ''),
+			model: String(fd.get('model') ?? '')
 		};
 	}
 
-	/** 调 /admin/llm/probe（浏览器只调 SvelteKit 端点，CSRF 令牌留在服务端）。 */
-	async function runProbe(mode: 'models' | 'test', form: HTMLFormElement | undefined) {
-		const target = readProbeTarget(form);
+	/** 直调 Python 探测 API（带会话 CSRF）；失败分类由后端返回，页面负责本地化。 */
+	async function runProbe(
+		mode: 'models' | 'test',
+		form: HTMLFormElement | undefined,
+		existing: boolean
+	) {
+		const target = readProbeTarget(form, existing);
 		if (!target) return;
 		probe = { ...probe, status: 'busy', mode, ok: false, errorCode: '', message: '' };
 		try {
-			const response = await fetch(appPath('/llm/probe'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				credentials: 'same-origin',
-				body: JSON.stringify({ ...target, mode })
-			});
-			const payload = (await response.json().catch(() => null)) as
-				| (Partial<ProbeState> & { ok?: boolean; models?: string[] })
-				| null;
-			if (!payload) {
-				probe = { ...probe, status: 'done', ok: false, errorCode: 'unknown', message: '' };
-				return;
-			}
+			const result = await probeLlmEndpoint({ ...target, mode });
 			probe = {
 				status: 'done',
 				mode,
-				ok: payload.ok === true,
-				models: Array.isArray(payload.models) ? payload.models : [],
-				model: String(payload.model ?? ''),
-				latencyMs: Number(payload.latencyMs ?? 0),
-				limited: payload.limited === true,
-				errorCode: String(payload.errorCode ?? ''),
-				message: String(payload.message ?? '')
+				ok: result.ok === true,
+				models: Array.isArray(result.models) ? result.models : [],
+				model: String(result.model ?? ''),
+				latencyMs: Number(result.latencyMs ?? 0),
+				limited: result.limited === true,
+				errorCode: String(result.errorCode ?? ''),
+				message: String(result.message ?? '')
 			};
-		} catch {
-			probe = { ...probe, status: 'done', ok: false, errorCode: 'network', message: '' };
+		} catch (cause) {
+			probe = {
+				status: 'done',
+				mode,
+				ok: false,
+				models: [],
+				model: '',
+				latencyMs: 0,
+				limited: false,
+				errorCode: cause instanceof AdminApiError ? cause.code : 'network',
+				message: cause instanceof AdminApiError ? cause.message : ''
+			};
+		}
+	}
+
+	async function onSubmit(event: SubmitEvent) {
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
+		event.preventDefault();
+		if (busy) return;
+		const action = actionName(event, form);
+		const fd = new FormData(form);
+		busy = true;
+		formState = null;
+		try {
+			if (action === 'create') {
+				await createLlmEndpoint({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+			} else if (action === 'update') {
+				await updateLlmEndpoint(fieldText(fd, 'code').trim(), readInput(fd));
+			} else if (action === 'toggle') {
+				await toggleLlmEndpoint(fieldText(fd, 'code'), fd.get('enabled') === 'on');
+			} else if (action === 'delete') {
+				const undoId = await deleteLlmEndpoint(fieldText(fd, 'code'));
+				await goto(appPath('/llm') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				return;
+			} else if (action === 'undo') {
+				await undoDelete(Number(fd.get('undoId') ?? '0'));
+			}
+			await goto(appPath('/llm'), { invalidateAll: true });
+		} catch (cause) {
+			formState = await formFailure(cause);
+		} finally {
+			busy = false;
 		}
 	}
 </script>
@@ -139,15 +206,15 @@
 	<title>{t(locale, 'llm.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4">
+<section class="flex flex-col gap-4" onsubmit={onSubmit}>
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'llm.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'llm.description')}</p>
 	</header>
 
-	{#if form?.message}
+	{#if formState?.message}
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
-			{form.message}
+			{formState.message}
 		</p>
 	{/if}
 
@@ -156,7 +223,7 @@
 			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
 			method="POST"
 			action="?/undo"
-			use:enhance
+
 		>
 			<input type="hidden" name="undoId" value={data.undoId} />
 			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
@@ -209,7 +276,7 @@
 								<td class="py-2 pr-4">{item.priority}</td>
 								<td class="py-2 pr-4">
 									<div class="flex items-center gap-2">
-										<form method="POST" action="?/toggle" use:enhance>
+										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
 											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
@@ -224,7 +291,7 @@
 										>
 											{t(locale, 'common.edit')}
 										</a>
-										<form method="POST" action="?/delete" use:enhance>
+										<form method="POST" action="?/delete">
 											<input type="hidden" name="code" value={item.code} />
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
@@ -249,7 +316,7 @@
 				class="flex flex-col gap-3"
 				method="POST"
 				action="?/update"
-				use:enhance
+
 				bind:this={editForm}
 			>
 				<input type="hidden" name="code" value={editing.code} />
@@ -299,7 +366,7 @@
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
 						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('models', editForm)}
+						onclick={() => runProbe('models', editForm, true)}
 					>
 						{t(locale, 'llm.probe.models')}
 					</button>
@@ -307,7 +374,7 @@
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
 						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('test', editForm)}
+						onclick={() => runProbe('test', editForm, true)}
 					>
 						{t(locale, 'llm.probe.test')}
 					</button>
@@ -340,7 +407,7 @@
 				class="flex flex-col gap-3"
 				method="POST"
 				action="?/create"
-				use:enhance
+
 				bind:this={createForm}
 			>
 				<label class="flex flex-col gap-1 text-sm">
@@ -414,7 +481,7 @@
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
 						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('models', createForm)}
+						onclick={() => runProbe('models', createForm, false)}
 					>
 						{t(locale, 'llm.probe.models')}
 					</button>
@@ -422,7 +489,7 @@
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
 						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('test', createForm)}
+						onclick={() => runProbe('test', createForm, false)}
 					>
 						{t(locale, 'llm.probe.test')}
 					</button>

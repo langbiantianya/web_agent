@@ -26,7 +26,8 @@
 		})
 	);
 
-	const saveAction = $derived(appPath(`/workflows/${encodeURIComponent(workflow.code)}/save`));
+	/** 画布保存/校验直连 admin-web；CSRF 令牌来自根布局的会话摘要。 */
+	const csrfToken = $derived(data.session?.csrfToken ?? '');
 
 	interface EditorWindow extends Window {
 		WorkflowEditor?: { mount: () => void; destroy?: () => void };
@@ -34,7 +35,7 @@
 		__WORKFLOW_EDITOR_DISABLE_AUTO_INIT__?: boolean;
 	}
 
-	/** 顺序加载两份画布脚本；脚本本身不访问 Python 页面，只调用 SvelteKit 端点。 */
+	/** 顺序加载两份画布脚本；脚本直接调用 admin-web 的 JSON API（带会话 CSRF）。 */
 	function loadScript(src: string, marker: string): Promise<void> {
 		return new Promise((resolve, reject) => {
 			const existing = document.querySelector<HTMLScriptElement>(
@@ -96,7 +97,7 @@
 	<title>{workflow.name} · {t(locale, 'workflows.canvas.title')}</title>
 </svelte:head>
 
-<section class="workflow-editor-page flex flex-col gap-3">
+<section class="workflow-editor-page flex flex-col gap-3" data-csrf={csrfToken}>
 	<header class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex flex-wrap items-baseline gap-3">
 			<a class="text-sm text-ink-muted hover:underline" href={appPath('/workflows')}>
@@ -192,7 +193,7 @@
 	>{editorState}</textarea>
 
 	{#if data.canWrite}
-		<form class="workflow-editor-save-form" action={saveAction} method="post">
+		<form class="workflow-editor-save-form" data-code={workflow.code}>
 			<label>
 				<span>{t(locale, 'common.name')}</span>
 				<input name="name" value={workflow.name} required />
