@@ -151,6 +151,43 @@ async def _calc(args: dict) -> str:
     return str(value)
 
 
+async def _skill_read(args: dict) -> str:
+    """按需读取技能正文（V4.15 渐进披露）。
+
+    模型先看到 ``【可用技能】`` 目录，再调用本工具读取指定技能的完整 SKILL.md
+    正文。白名单仍然从 :mod:`app.core.skill_context` 取，与资源读取、脚本执行
+    是同一份授权口径。
+
+    Args:
+        args: 需含 ``skill``（技能 code）。
+
+    Returns:
+        技能正文；超长时截断到 ``tool_result_max_chars``。
+
+    Raises:
+        ToolCallError: 参数缺失、技能未授权/停用或不存在。
+    """
+    from app.config.db import SessionLocal
+    from app.core.skill_context import current_skill_codes
+    from app.core.skill_reader import read_skill_body
+
+    code = args.get("skill")
+    if not isinstance(code, str) or not code.strip():
+        raise ToolCallError("缺少 skill 参数（技能 code）")
+
+    async with SessionLocal() as db:
+        ok, text = await read_skill_body(
+            db,
+            code.strip(),
+            allowed_codes=current_skill_codes(),
+            max_chars=settings.tool_result_max_chars,
+        )
+    if not ok:
+        raise ToolCallError(text)
+    _screen_tool_output(text, "skill_read")
+    return text
+
+
 async def _skill_resource(args: dict) -> str:
     """读取技能包里的资源文件。
 
@@ -315,6 +352,26 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
             "additionalProperties": False,
         },
         handler=_calc,
+    ),
+    "skill_read": ToolSpec(
+        name="skill_read",
+        description=(
+            "读取已绑定技能的完整说明（SKILL.md 正文）。"
+            "当【可用技能】目录里有与当前任务相关的技能时，先调用它读取正文再执行。"
+            "只能读取本 Agent 已绑定的技能。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "skill": {
+                    "type": "string",
+                    "description": "技能 code（不是显示名），例如 financial-report",
+                }
+            },
+            "required": ["skill"],
+            "additionalProperties": False,
+        },
+        handler=_skill_read,
     ),
     "skill_resource": ToolSpec(
         name="skill_resource",
@@ -532,7 +589,7 @@ def known_tool_names(raw: Any, known_mcp: set[str] | None = None) -> list[str] |
 
 # 带「技能 code」参数的内置工具。它们的 ``skill`` 参数描述要按**当前上下文**
 # 动态生成——原因见 :func:`_skill_param_description`。
-_SKILL_PARAM_TOOLS = ("skill_exec", "skill_resource")
+_SKILL_PARAM_TOOLS = ("skill_read", "skill_exec", "skill_resource")
 
 
 def _skill_param_description(codes: set[str] | None) -> str:

@@ -374,3 +374,52 @@ async def test_agent_binds_orchestration_workflow() -> None:
             assert row.workflow_code is None
     finally:
         await _cleanup(client, endpoint_code)
+
+
+async def test_agent_runtime_settings_round_trip() -> None:
+    """模型参数、轮次预算与技能模式（V4.15）可通过管理面 API 配置。"""
+    client, endpoint_code = await _client()
+    code = f"runtime-{uuid.uuid4().hex[:8]}"
+    try:
+        created = await client.post(
+            "/admin/api/agents",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "name": "Runtime",
+                "systemPrompt": "hi",
+                "llmEndpointCode": endpoint_code,
+                "temperature": 0.35,
+                "maxTokens": 4096,
+                "maxToolRounds": 7,
+                "skillMode": "progressive",
+                "enabled": True,
+            },
+        )
+        assert created.status_code == 201, created.text
+        item = created.json()["item"]
+        assert item["temperature"] == 0.35
+        assert item["maxTokens"] == 4096
+        assert item["maxToolRounds"] == 7
+        assert item["skillMode"] == "progressive"
+
+        updated = await client.put(
+            f"/admin/api/agents/{code}",
+            headers=_headers(client),
+            json={"maxToolRounds": None, "skillMode": "eager"},
+        )
+        assert updated.status_code == 200, updated.text
+        updated_item = updated.json()["item"]
+        assert updated_item["maxToolRounds"] is None
+        assert updated_item["skillMode"] == "eager"
+
+        invalid = await client.put(
+            f"/admin/api/agents/{code}",
+            headers=_headers(client),
+            json={"temperature": 9, "maxToolRounds": 0, "skillMode": "turbo"},
+        )
+        assert invalid.status_code == 400, invalid.text
+        errors = invalid.json()["fieldErrors"]
+        assert "temperature" in errors and "max_tool_rounds" in errors and "skill_mode" in errors
+    finally:
+        await _cleanup(client, endpoint_code)

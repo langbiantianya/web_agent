@@ -59,3 +59,36 @@ async def read_skill_resource(
     if len(text) > max_chars:
         text = text[:max_chars] + f"…（内容过长，已截断到 {max_chars} 字符）"
     return True, text
+
+
+async def read_skill_body(
+    db: AsyncSession,
+    code: str,
+    allowed_codes: set[str] | None,
+    max_chars: int,
+) -> tuple[bool, str]:
+    """按需读取一个已绑定技能的 SKILL.md 正文（V4.15 渐进披露）。
+
+    与 :func:`read_skill_resource` 同样的授权顺序：先看白名单再看存在性，
+    不向模型泄露未绑定技能是否存在。停用的技能同样拒绝——绑定不等于生效。
+
+    Args:
+        db: 数据库会话。
+        code: 技能 code。
+        allowed_codes: 该 Agent 当前允许的技能 code 集合；``None`` 表示不限制。
+        max_chars: 返回正文的字符上限。
+
+    Returns:
+        ``(ok, text)``。``ok`` 为 False 时 ``text`` 是给模型看的错误说明。
+    """
+    from app.repo.skill_repo import skill_repo
+
+    if allowed_codes is not None and code not in allowed_codes:
+        return False, f"技能「{code}」不在本 Agent 的授权列表里，不能读取。"
+    skill = await skill_repo.get_by_code(db, code)
+    if skill is None or not bool(skill.enabled):
+        return False, f"技能「{code}」不存在或已停用。"
+    body = skill.body or ""
+    if len(body) > max_chars:
+        body = body[:max_chars] + f"…（正文过长，已截断到 {max_chars} 字符）"
+    return True, body

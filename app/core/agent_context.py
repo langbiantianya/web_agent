@@ -26,8 +26,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from app.core.tool_policy import enabled_tool_names
-from app.core.tools import known_tool_names
+from app.core.agent_runtime import effective_tool_names
 
 _WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
@@ -105,10 +104,7 @@ def build_agent_runtime_context(agent: Any, now: datetime | None = None) -> list
     与 ``AgentRunner`` 展开 ``tools`` 参数时的口径相同：配了工具但被 ``tool_policy`` 全禁用的
     Agent，模型看不到任何工具 schema，这里也不该告诉它「去用工具」。
     """
-    names = enabled_tool_names(
-        known_tool_names(getattr(agent, "tools", None)),
-        getattr(agent, "tool_policy", None),
-    )
+    names = effective_tool_names(agent)
     return build_runtime_context_messages(now, has_tools=bool(names))
 
 

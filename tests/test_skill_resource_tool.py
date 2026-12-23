@@ -166,3 +166,34 @@ async def test_execute_tool_missing_arguments_are_reported(db):
     ok, text = await execute_tool("skill_resource", {"skill": "x"})
     assert ok is False
     assert "path" in text
+
+
+# ------------------------------------------------------- skill_read（V4.15）
+
+
+async def test_skill_read_returns_bound_body(db):
+    """按需读取已绑定技能的正文。"""
+    from app.core.skill_reader import read_skill_body
+
+    sk = await _make_skill(db)
+    ok, text = await read_skill_body(db, sk.code, {sk.code}, 4000)
+    assert ok is True
+    assert text == "b"
+
+
+async def test_skill_read_rejects_unbound_before_lookup(db):
+    """未绑定的技能连存在性都不透露。"""
+    from app.core.skill_reader import read_skill_body
+
+    sk = await _make_skill(db)
+    ok_existing, text_existing = await read_skill_body(db, sk.code, {"other"}, 4000)
+    ok_missing, text_missing = await read_skill_body(db, "nope-x", {"other"}, 4000)
+    assert ok_existing is False and ok_missing is False
+    assert text_existing.replace(sk.code, "X") == text_missing.replace("nope-x", "X")
+
+
+async def test_skill_read_tool_is_registered():
+    """skill_read 是内置工具，schema 可展开。"""
+    from app.core.tools import get_tool
+
+    assert get_tool("skill_read") is not None

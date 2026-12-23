@@ -119,6 +119,14 @@ export type MessageKey =
 	| 'agents.field.description'
 	| 'agents.field.systemPrompt'
 	| 'agents.field.model'
+	| 'agents.field.temperature'
+	| 'agents.field.maxTokens'
+	| 'agents.field.maxToolRounds'
+	| 'agents.field.skillMode'
+	| 'agents.maxToolRounds.hint'
+	| 'agents.skillMode.progressive'
+	| 'agents.skillMode.eager'
+	| 'agents.skillMode.hint'
 	| 'agents.field.endpoint'
 	| 'agents.field.tools'
 	| 'agents.field.skills'
@@ -562,6 +570,14 @@ const EN: Record<MessageKey, string> = {
 	'agents.field.description': 'Description',
 	'agents.field.systemPrompt': 'System prompt',
 	'agents.field.model': 'Model',
+	'agents.field.temperature': 'Temperature',
+	'agents.field.maxTokens': 'Max tokens',
+	'agents.field.maxToolRounds': 'Max tool rounds',
+	'agents.field.skillMode': 'Skill loading',
+	'agents.maxToolRounds.hint': 'Number of model calls per node; leave empty to use the global default.',
+	'agents.skillMode.progressive': 'Progressive (catalog, load on demand)',
+	'agents.skillMode.eager': 'Eager (full text injected)',
+	'agents.skillMode.hint': 'Progressive injects skill names and descriptions first; the model calls skill_read when needed.',
 	'agents.field.endpoint': 'LLM connection',
 	'agents.field.tools': 'Tools',
 	'agents.field.skills': 'Skills',
@@ -909,6 +925,14 @@ const ZH_CN: Record<MessageKey, string> = {
 	'agents.field.description': '描述',
 	'agents.field.systemPrompt': '系统提示词',
 	'agents.field.model': '模型',
+	'agents.field.temperature': '温度',
+	'agents.field.maxTokens': '最大输出 token',
+	'agents.field.maxToolRounds': '工具轮次上限',
+	'agents.field.skillMode': '技能加载方式',
+	'agents.maxToolRounds.hint': '单个节点最多调用模型的次数；留空则沿用全局默认。',
+	'agents.skillMode.progressive': '渐进披露（先目录，按需读正文）',
+	'agents.skillMode.eager': '整篇注入（兼容旧行为）',
+	'agents.skillMode.hint': '渐进披露只先给技能名称与描述，模型需要时调用 skill_read 读取正文。',
 	'agents.field.endpoint': 'LLM 连接',
 	'agents.field.tools': '工具',
 	'agents.field.skills': '技能',

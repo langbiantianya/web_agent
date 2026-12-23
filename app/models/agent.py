@@ -30,6 +30,16 @@ class Agent(Base):
     api_key_cipher: Mapped[str] = mapped_column(sa.String(512), nullable=False)
     temperature: Mapped[float] = mapped_column(sa.DECIMAL(3, 2), default=0.70)
     max_tokens: Mapped[int] = mapped_column(sa.Integer, default=2048)
+    # 单次节点执行的模型调用轮次上限（V4.15）。为空表示沿用全局
+    # ``settings.tool_max_rounds``；工作流节点级覆盖可以再临时改这一项。
+    max_tool_rounds: Mapped[int | None] = mapped_column(
+        sa.Integer, nullable=True, default=None
+    )
+    # 技能注入模式（V4.15）：``eager`` 整篇正文注入（历史默认），
+    # ``progressive`` 只注入目录、由 ``skill_read`` 按需读取正文。
+    skill_mode: Mapped[str] = mapped_column(
+        sa.String(16), nullable=False, default="eager"
+    )
     tools: Mapped[list | None] = mapped_column(JSON_COL, default=None)
     # 工具级策略：{tool_name: {"enabled": bool, "max_concurrency": int,
     # "timeout_sec": float}}。不在策略表里的工具沿用全局默认。

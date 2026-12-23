@@ -45,6 +45,8 @@ CREATE TABLE conversation (
     user_id VARCHAR(64),
     title VARCHAR(255),
     status VARCHAR(16) NOT NULL,
+    context_summary TEXT,
+    context_summary_upto_id BIGINT,
     owner_assigned_at DATETIME,
     owner_assigned_by VARCHAR(64),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,

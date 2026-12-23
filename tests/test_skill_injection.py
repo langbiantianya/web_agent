@@ -112,6 +112,7 @@ async def _make_agent(
     llm: FakeLLM,
     skills: list[str] | None = None,
     tools: list[str] | None = None,
+    skill_mode: str | None = None,
 ):
     """建一个指向假 LLM 的 Agent。"""
     payload = {
@@ -126,14 +127,28 @@ async def _make_agent(
         payload["skills"] = skills
     if tools is not None:
         payload["tools"] = tools
+    if skill_mode is not None:
+        payload["skill_mode"] = skill_mode
     r = await client.post("/api/agents", json=payload)
     assert r.status_code == 201, r.text
     return r.json()
 
 
-async def _make_workflow(client: httpx.AsyncClient, codes: list[str]):
-    """按给定顺序串一条线性流水线。"""
-    nodes = [{"id": c, "agentCode": c, "outputKey": f"{c}_out"} for c in codes]
+async def _make_workflow(
+    client: httpx.AsyncClient,
+    codes: list[str],
+    overrides: dict[str, dict] | None = None,
+):
+    """按给定顺序串一条线性流水线；``overrides`` 给指定节点挂 agentOverrides。"""
+    nodes = [
+        {
+            "id": c,
+            "agentCode": c,
+            "outputKey": f"{c}_out",
+            **({"agentOverrides": overrides[c]} if overrides and c in overrides else {}),
+        }
+        for c in codes
+    ]
     edges = [{"from": a, "to": b} for a, b in zip(codes, codes[1:])]
     r = await client.post(
         "/api/workflows",
@@ -363,3 +378,184 @@ async def test_skipped_skill_emits_event(
     assert "第二个技能。" not in json.dumps(messages, ensure_ascii=False)
 
 
+
+
+async def test_progressive_skill_catalog_reaches_model_without_body(
+    client: httpx.AsyncClient, llm_factory
+):
+    """V4.15：渐进披露只发技能目录，并自动暴露 skill_read 工具。"""
+    llm = await llm_factory(texts=["收到"])
+    await _make_skill("prog_catalog", "PROGRESSIVE-BODY-SHOULD-NOT-APPEAR")
+    await _make_agent(
+        client,
+        "prog_agent",
+        llm,
+        skills=["prog_catalog"],
+        skill_mode="progressive",
+    )
+    wf = await _make_workflow(client, ["prog_agent"])
+    conv = await _new_conversation(client, wf["code"])
+    sent = await client.post(
+        f"/api/conversations/{conv['id']}/messages", json={"content": "你好"}
+    )
+    assert sent.status_code == 202, sent.text
+    run_id = sent.json()["run_id"]
+    ticket = await _ticket(client, run_id)
+    await _read_sse(
+        client, f"/api/runs/{run_id}/stream?ticket={ticket}&last_seq=0"
+    )
+
+    request = llm.calls[0]
+    blob = json.dumps(request["messages"], ensure_ascii=False)
+    assert "【可用技能】" in blob
+    assert "prog_catalog" in blob
+    assert "PROGRESSIVE-BODY-SHOULD-NOT-APPEAR" not in blob
+    tool_names = [t["function"]["name"] for t in request.get("tools") or []]
+    assert "skill_read" in tool_names
+
+
+async def test_progressive_skill_read_tool_injects_body(
+    client: httpx.AsyncClient, llm_factory
+):
+    """模型调用 skill_read 后，技能正文作为 tool 结果回灌。"""
+    llm = await llm_factory(
+        texts=["", "读完了"],
+        tool_calls_plan=[
+            [
+                {
+                    "id": "call_skill",
+                    "name": "skill_read",
+                    "arguments": json.dumps({"skill": "prog_read"}),
+                }
+            ]
+        ],
+    )
+    await _make_skill("prog_read", "SKILL-READ-BODY")
+    await _make_agent(
+        client,
+        "prog_read_agent",
+        llm,
+        skills=["prog_read"],
+        skill_mode="progressive",
+    )
+    wf = await _make_workflow(client, ["prog_read_agent"])
+    conv = await _new_conversation(client, wf["code"])
+    sent = await client.post(
+        f"/api/conversations/{conv['id']}/messages", json={"content": "用技能"}
+    )
+    assert sent.status_code == 202, sent.text
+    run_id = sent.json()["run_id"]
+    ticket = await _ticket(client, run_id)
+    events = await _read_sse(
+        client, f"/api/runs/{run_id}/stream?ticket={ticket}&last_seq=0"
+    )
+    assert events[-1][0] == "done", events
+    assert len(llm.calls) >= 2
+    tool_messages = [
+        m for m in llm.calls[1]["messages"] if m.get("role") == "tool"
+    ]
+    assert any("SKILL-READ-BODY" in (m.get("content") or "") for m in tool_messages)
+
+
+async def test_workflow_node_agent_overrides_reach_llm_request(
+    client: httpx.AsyncClient, llm_factory
+):
+    """V4.15：节点级覆盖在运行时真的改变了提示词与模型参数。"""
+    llm = await llm_factory(texts=["收到"])
+    await _make_agent(client, "override_agent", llm)
+    wf = await _make_workflow(
+        client,
+        ["override_agent"],
+        overrides={
+            "override_agent": {
+                "systemPrompt": "本步骤只输出结论",
+                "temperature": 0.15,
+                "maxTokens": 1234,
+                "maxToolRounds": 1,
+            }
+        },
+    )
+    conv = await _new_conversation(client, wf["code"])
+    sent = await client.post(
+        f"/api/conversations/{conv['id']}/messages", json={"content": "开始"}
+    )
+    assert sent.status_code == 202, sent.text
+    run_id = sent.json()["run_id"]
+    ticket = await _ticket(client, run_id)
+    events = await _read_sse(
+        client, f"/api/runs/{run_id}/stream?ticket={ticket}&last_seq=0"
+    )
+    assert events[-1][0] == "done", events
+
+    request = llm.calls[0]
+    assert request["messages"][0]["content"] == "你是 override_agent\n\n本步骤只输出结论"
+    assert request["temperature"] == 0.15
+    assert request["max_tokens"] == 1234
+
+
+def test_split_for_compaction_keeps_recent_messages() -> None:
+    """摘要只覆盖旧消息，最近原文必须保留。"""
+    from types import SimpleNamespace
+
+    from app.core.context_compaction import split_for_compaction
+
+    messages = [
+        SimpleNamespace(id=i, token_count=10, content=f"m{i}") for i in range(6)
+    ]
+    old, kept = split_for_compaction(
+        messages, keep_tokens=25, max_keep_messages=3
+    )
+    assert [m.id for m in old] == [0, 1, 2, 3]
+    assert [m.id for m in kept] == [4, 5]
+
+
+async def test_long_conversation_is_compacted_into_summary(
+    client: httpx.AsyncClient, llm_factory, monkeypatch
+):
+    """长会话写入滚动摘要，后续 run 把摘要作为 system 上下文发给模型。"""
+    from app.config.db import SessionLocal
+    from app.config.settings import settings
+    from app.repo.conversation_repo import conversation_repo
+
+    llm = await llm_factory(texts=["第一轮回复", "第二轮回复", "旧对话摘要", "第三轮回复"])
+    await _make_agent(client, "compact_agent", llm)
+    wf = await _make_workflow(client, ["compact_agent"])
+    conv = await _new_conversation(client, wf["code"])
+
+    async def _send_and_wait(text: str) -> None:
+        for _ in range(50):
+            sent = await client.post(
+                f"/api/conversations/{conv['id']}/messages", json={"content": text}
+            )
+            if sent.status_code == 202:
+                break
+            # done 事件先于 run 状态回写，紧接着发下一条会短暂 409。
+            assert sent.status_code == 409, sent.text
+            await asyncio.sleep(0.1)
+        assert sent.status_code == 202, sent.text
+        run_id = sent.json()["run_id"]
+        ticket = await _ticket(client, run_id)
+        events = await _read_sse(
+            client, f"/api/runs/{run_id}/stream?ticket={ticket}&last_seq=0"
+        )
+        assert events[-1][0] == "done", events
+
+    await _send_and_wait("第一条")
+    await _send_and_wait("第二条")
+    monkeypatch.setattr(settings, "context_compact_trigger_tokens", 5)
+    monkeypatch.setattr(settings, "context_compact_keep_tokens", 10)
+    await _send_and_wait("第三条")
+
+    assert len(llm.calls) >= 4
+    final_messages = llm.calls[-1]["messages"]
+    assert any(
+        m.get("role") == "system"
+        and "【历史对话摘要】" in (m.get("content") or "")
+        and "旧对话摘要" in (m.get("content") or "")
+        for m in final_messages
+    )
+    async with SessionLocal() as db:
+        row = await conversation_repo.get_by_id(db, conv["id"])
+        assert row is not None
+        assert row.context_summary == "旧对话摘要"
+        assert (row.context_summary_upto_id or 0) > 0

@@ -6,6 +6,7 @@
 		name: string;
 		value?: string;
 		type?: string;
+		step?: string | number;
 		required?: boolean;
 		placeholder?: string;
 		hint?: string;
@@ -22,6 +23,7 @@
 		name,
 		value = $bindable(''),
 		type = 'text',
+		step,
 		required = false,
 		placeholder,
 		hint,
@@ -48,6 +50,7 @@
 			class={['rounded-card border border-line bg-surface px-3 py-2 text-sm', { 'border-danger': Boolean(error) }]}
 			{name}
 			{type}
+			{step}
 			{required}
 			{placeholder}
 			{list}

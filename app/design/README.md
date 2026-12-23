@@ -1,6 +1,6 @@
 # web_agent 主服务设计索引
 
-主设计按版本拆分。当前已实现系统由 V1–V4.14 累积组成；V4.6 的用户 OIDC
+主设计按版本拆分。当前已实现系统由 V1–V4.15 累积组成；V4.6 的用户 OIDC
 登录、服务端会话与历史归属已落地并通过真 PostgreSQL 验证。V4.7 已实现
 独立 admin-web 服务、OAuth 管理员、账号密码超级管理员、Casbin RBAC 与业务
 管理页，并退役旧管理员 API Key 栈（其 Ludic 渲染层已在 V4.10 收尾时迁出）。
@@ -16,7 +16,8 @@ V4.11 把客户端账号与管理账号的权限域分开。V4.12 把 admin-ui �
 工具轮次最后一轮用 `tool_choice="none"` 强制收尾。V4.14 把智能体从「一条提示词」
 变成「指令 + 能力 + 编排」（`agent.workflow_code` 绑定编排工作流，会话可以按
 `agent_code` 进入），并把页面权限配置从逐页矩阵换成「导航分组 → 页面 → 权限」
-三层权限树。仍未完成的事项（真实 IdP 联调等）
+三层权限树。V4.15 又把 Agent 做成可组合运行时配置：工作流节点级覆盖、技能
+渐进披露（`skill_read`）与会话滚动摘要；仍未完成的事项（真实 IdP 联调等）
 以 [TODO](../../docs/design/TODO.md) 为准。
 版本页不重复粘贴早期章节，因此排障或修改基础协议时要回到对应版本。
 
@@ -40,6 +41,7 @@ V4.11 把客户端账号与管理账号的权限域分开。V4.12 把 admin-ui �
 | V4.12 | [admin-ui 改为 SSG，由 admin-web 同源托管](v4.12-admin-ui-ssg.md) | `adapter-static` 预渲染、`200.html` 回退、`routes/admin_ui.py` 静态分发、浏览器直连 `/admin/api/*`、校验归后端 |
 | V4.13 | [Agent 运行时上下文与工具闭环收尾](v4.13-agent-runtime-context.md) | 节点执行时注入当前时间 / 知识截止提醒 / 工具使用准则、system 指令不被裁剪、最后一轮 `tool_choice="none"` 强制收尾 |
 | V4.14 | [智能体工作流化与页面权限树](v4.14-agent-workflow-and-permission-tree.md) | `agent.workflow_code` 绑定编排、`agent_code` 会话入口、被绑定的工作流不可删/停用；页面权限改为「导航分组 → 页面 → 权限」三层树与整树保存 |
+| V4.15 | [Agent 运行时组合、渐进技能与长会话记忆](v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算补齐暴露 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -63,4 +65,5 @@ V4.11 把客户端账号与管理账号的权限域分开。V4.12 把 admin-ui �
 - 修改 admin-ui 的 SSG 构建、静态分发规则或「校验在前端还是后端」：读 V4.12。
 - 修改 Agent 的提示词装配、上下文裁剪或工具轮次预算：读 V4.13。
 - 修改智能体的编排绑定、`agent_code` 会话入口，或后台页面权限树：读 V4.14。
+- 修改节点级 Agent 覆盖、技能渐进披露（`skill_read`）与会话滚动摘要：读 V4.15。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

@@ -1,19 +1,21 @@
-"""技能正文进提示词的拼装与预算（设计文档 §22.6）。
+"""技能正文进提示词的拼装与预算（设计文档 §22.6 / V4.15）。
 
-## 注入形态
+## 两种注入形态
 
-Agent Skills 的标准做法是三级渐进披露：发现（name+description）→ 激活（正文）→
-执行（按需读文件）。本项目是**配置驱动**的——``agent.skills`` 里点名的技能才会
-出现，模型没有「挑技能」这一步，于是「发现」那一级不存在，「绑定即注入」。
+- ``eager``（历史默认）：把绑定技能的正文整段作为独立 system 消息注入。适合
+  技能很少、正文很短的场景，行为与 V4 完全一致；
+- ``progressive``（Agent Skills 的渐进披露）：只注入一份技能目录
+  （code + 名称 + 描述），模型需要时再调用内置工具 ``skill_read`` 读取正文。
+  这样上下文预算不再被十几篇 SKILL.md 吃光，也避免把当前任务用不到的指令
+  塞给模型。
 
 ## 两条硬规则
 
-1. **独立成条**：技能正文作为一条**独立的** system 消息，不拼进 Agent 的
+1. **独立成条**：技能正文/目录作为**独立的** system 消息，不拼进 Agent 的
    ``system_prompt`` 字段。拼进去的话，后台页面上「提示词」那一栏显示的内容就
    和实际发给模型的不一致——运营改提示词时看到的不是模型真正收到的东西。
-2. **宁少勿半**：超预算时**整个技能不注入**，不做半个技能的截断。半个 SKILL.md
-   里的指令可能自相矛盾（前一半说用 A 方法，被砍掉的后一半说用 B 方法），比不给
-   更糟。
+2. **宁少勿半**：超预算时**整个技能条目不注入**，不做半个条目的截断。半个
+   SKILL.md 或半个目录项都可能让模型误判，比不给更糟。
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ class SkillPrompt:
     name: str
     version: int
     body: str
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -40,24 +43,38 @@ class SkillPromptPlan:
     messages: list[dict]
     # 被跳过的技能与原因：(code, reason)。
     skipped: list[tuple[str, str]]
-    # **实际注入了**的技能 code。工具侧的技能白名单要用它——被预算挡掉的技能，
-    # 模型压根没收到它的指令，自然也不该读到它的资源。
+    # **实际注入（整篇正文或目录项）**的技能 code。工具侧的技能白名单要用它——
+    # 被预算挡掉的技能，模型压根没收到它的任何信息，自然也不该读到它的资源。
     codes: list[str] = field(default_factory=list)
 
 
 def build_skill_messages(
-    skills: list[SkillPrompt], budget: int, max_count: int
+    skills: list[SkillPrompt],
+    budget: int,
+    max_count: int,
+    *,
+    mode: str = "eager",
 ) -> SkillPromptPlan:
-    """按声明顺序把技能正文拼成 system 消息。
+    """按声明顺序把技能拼成 system 消息。
 
     Args:
         skills: 待注入的技能，顺序即优先级（运营靠顺序表达优先级）。
-        budget: 正文总字符预算。
+        budget: 注入内容总字符预算。
         max_count: 最多注入几个技能。
+        mode: ``eager`` 注入正文；``progressive`` 只注入可发现目录。
 
     Returns:
         :class:`SkillPromptPlan`。``skipped`` 里说明每个被跳过的技能为什么被跳过。
     """
+    if mode != "progressive":
+        return _build_eager(skills, budget, max_count)
+    return _build_progressive(skills, budget, max_count)
+
+
+def _build_eager(
+    skills: list[SkillPrompt], budget: int, max_count: int
+) -> SkillPromptPlan:
+    """历史行为：整篇正文逐条注入。"""
     messages: list[dict] = []
     skipped: list[tuple[str, str]] = []
     codes: list[str] = []
@@ -73,6 +90,41 @@ def build_skill_messages(
         used += cost
         messages.append({"role": "system", "content": skill.body})
         codes.append(skill.code)
+    return SkillPromptPlan(messages=messages, skipped=skipped, codes=codes)
+
+
+def _build_progressive(
+    skills: list[SkillPrompt], budget: int, max_count: int
+) -> SkillPromptPlan:
+    """现代 Agent Skills 做法：只注入目录，正文按需读取。"""
+    lines = [
+        "【可用技能】",
+        (
+            "以下技能已绑定，但正文尚未加载。需要时先调用 skill_read 工具读取"
+            "完整说明，再按说明执行；技能正文提到 references/ 资源时用 "
+            "skill_resource 按需读取。"
+        ),
+    ]
+    skipped: list[tuple[str, str]] = []
+    codes: list[str] = []
+    used = 0
+    # 目录头本身也计入预算，避免「目录头 + 一条超大描述」突破上限。
+    header_cost = sum(len(line) for line in lines)
+    for index, skill in enumerate(skills):
+        if index >= max_count:
+            skipped.append((skill.code, f"超过注入技能数上限（{max_count}）"))
+            continue
+        description = (skill.description or "").strip().replace("\n", " ")
+        suffix = f"：{description}" if description else ""
+        entry = f"- {skill.code}（{skill.name}）{suffix}"
+        entry_cost = len(entry)
+        if used + header_cost + entry_cost > budget:
+            skipped.append((skill.code, f"超过提示词预算（{budget} 字符）"))
+            continue
+        used += entry_cost
+        lines.append(entry)
+        codes.append(skill.code)
+    messages = [{"role": "system", "content": "\n".join(lines)}] if codes else []
     return SkillPromptPlan(messages=messages, skipped=skipped, codes=codes)
 
 

@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from app.core.workflow_def import WorkflowDefinition, collect_graph_issues
 from app.repo.agent_repo import agent_repo
+from services.admin_web.agent_override_validation import override_errors
 
 logger = logging.getLogger(__name__)
 
@@ -118,9 +119,21 @@ def _pydantic_field_path(loc: tuple, nodes: list) -> str | None:
     if container == "nodes":
         node = nodes[index] if index < len(nodes) else None
         node_id = node.get("id") if isinstance(node, dict) else None
+        # V4.15：节点级覆盖是嵌套对象（nodes[0].agentOverrides.temperature），
+        # 保留 index 之后的完整路径，前端才能定位到具体覆盖字段。
+        tail: list[str] = []
+        for part in loc[2:]:
+            if isinstance(part, int):
+                if tail:
+                    tail[-1] = f"{tail[-1]}[{part}]"
+                else:
+                    tail.append(f"[{part}]")
+            else:
+                tail.append(str(part))
+        suffix = ".".join(tail) if tail else last
         if isinstance(node_id, str) and node_id:
-            return f"{node_id}.{last}"
-        return f"nodes[{index}].{last}"
+            return f"{node_id}.{suffix}"
+        return f"nodes[{index}].{suffix}"
     return f"{container}[{index}].{last}"
 
 
@@ -341,6 +354,9 @@ async def _agent_binding_errors(
             entry["node"] = node_id
             entry["nodes"] = [node_id]
         errors.append(entry)
+    errors.extend(
+        await override_errors(db, definition, tenant_id, locale=locale)
+    )
     return errors
 
 

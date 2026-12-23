@@ -195,6 +195,7 @@
     node.type = target;
     if (target === "approval") {
       node.agentCode = "";
+      delete node.agentOverrides;
     } else {
       node.prompt = "";
       node.requiredApprovals = 1;

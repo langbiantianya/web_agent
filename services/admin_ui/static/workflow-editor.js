@@ -1423,6 +1423,51 @@
           ),
         ),
       );
+      const overrideError = document.createElement("span");
+      overrideError.className = "workflow-inspector-hint";
+      overrideError.style.color = "var(--danger, #b91c1c)";
+      const overrideArea = textArea(
+        node.agentOverrides ? JSON.stringify(node.agentOverrides, null, 2) : "",
+        6,
+        (value) => {
+          if (!state.canWrite) {
+            return;
+          }
+          const text = value.trim();
+          if (!text) {
+            overrideError.textContent = "";
+            updateNodeField(nodeId, "agentOverrides", null);
+            return;
+          }
+          try {
+            const parsed = JSON.parse(text);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("must be object");
+            }
+            overrideError.textContent = "";
+            updateNodeField(nodeId, "agentOverrides", parsed);
+          } catch (_err) {
+            overrideError.textContent = tr(
+              "必须是 JSON 对象（留空表示继承 Agent 配置）",
+              "Must be a JSON object (empty inherits the agent)",
+            );
+          }
+        },
+      );
+      const overrideField = field(
+        "agentOverrides",
+        tr("节点级 Agent 覆盖（JSON）", "Node-level agent overrides (JSON)"),
+        overrideArea,
+      );
+      const overrideHint = document.createElement("span");
+      overrideHint.className = "workflow-inspector-hint";
+      overrideHint.textContent = tr(
+        "仅填写要覆盖的字段：systemPrompt / systemPromptMode / model / temperature / maxTokens / tools / skills / skillMode / maxToolRounds / responseFormat / responseSchema。",
+        "Only include fields to override: systemPrompt / systemPromptMode / model / temperature / maxTokens / tools / skills / skillMode / maxToolRounds / responseFormat / responseSchema.",
+      );
+      overrideField.appendChild(overrideHint);
+      overrideField.appendChild(overrideError);
+      host.appendChild(overrideField);
     }
     host.appendChild(
       actionButton(

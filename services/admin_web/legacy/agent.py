@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 from app.api.deps import DbSession
 from app.api.admin_deps import AgentReadDep, AgentWriteDep
 from app.core.agent_context import build_agent_runtime_context
+from app.core.skill_context import reset_current_skill_codes, set_current_skill_codes
 from app.core.agent_response_format import (
     build_response_format_messages,
     normalize_response_format,
@@ -92,6 +93,8 @@ def _to_out(
         base_url=agent.base_url,
         temperature=float(agent.temperature or 0.7),
         max_tokens=agent.max_tokens or 2048,
+        max_tool_rounds=agent.max_tool_rounds,
+        skill_mode=agent.skill_mode or "eager",
         tools=known_tool_names(agent.tools, known_mcp),
         tool_policy=agent.tool_policy,
         skills=known_skill_codes(agent.skills, known_skills),
@@ -152,6 +155,8 @@ async def create_agent(
         api_key_cipher=encrypt(payload.api_key),
         temperature=payload.temperature,
         max_tokens=payload.max_tokens,
+        max_tool_rounds=payload.max_tool_rounds,
+        skill_mode=payload.skill_mode,
         tools=tools,
         tool_policy=normalize_tool_policy(
             payload.tool_policy, known_tools=set(tools or [])
@@ -305,6 +310,13 @@ async def preview_agent_prompt(
     from app.core.orchestrator import get_orchestrator
 
     plan = await get_orchestrator()._build_skill_plan(agent)
+    # progressive 模式下 skill_read 会自动进工具表；预览运行时上下文时也必须
+    # 带上同一份技能白名单，否则「预览说没工具、运行时其实有」就不一致了。
+    skill_token = set_current_skill_codes(set(plan.codes))
+    try:
+        runtime_context = build_agent_runtime_context(agent)
+    finally:
+        reset_current_skill_codes(skill_token)
     skills = await skill_repo.list_by_codes(
         db,
         known_skill_codes(agent.skills) or [],
@@ -330,7 +342,7 @@ async def preview_agent_prompt(
             *plan.messages,
             # 运行时上下文（V4.13）同样走编排器那一份实现；时间取「此刻」，
             # 即预览这一刻发出的内容。
-            *build_agent_runtime_context(agent),
+            *runtime_context,
             # JSON 输出指令与编排器发出的**逐字一致**（同一份实现）。
             *build_response_format_messages(
                 agent.response_format, agent.response_schema

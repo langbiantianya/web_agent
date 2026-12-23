@@ -87,10 +87,20 @@ def register(app: Any) -> None:
                 llm_endpoint_code=payload.llm_endpoint_code,
                 base_url=payload.base_url,
                 api_key_cipher=encrypt(payload.api_key),
+                temperature=payload.temperature,
+                max_tokens=payload.max_tokens,
+                tool_policy=(
+                    {k: v.model_dump() for k, v in payload.tool_policy.items()}
+                    if payload.tool_policy
+                    else None
+                ),
                 tools=payload.tools,
                 skills=payload.skills,
                 response_format=payload.response_format,
                 response_schema=payload.response_schema,
+                extra_params=payload.extra_params,
+                max_tool_rounds=payload.max_tool_rounds,
+                skill_mode=payload.skill_mode,
                 workflow_code=payload.workflow_code,
                 enabled=1 if payload.enabled else 0,
             )
@@ -133,6 +143,9 @@ def register(app: Any) -> None:
             if "workflow_code" in fields and fields["workflow_code"] is None:
                 # 显式传 null / 空串 = 「解绑编排」，同样要真的写 NULL。
                 fields["workflow_code"] = CLEAR
+            if "max_tool_rounds" in fields and fields["max_tool_rounds"] is None:
+                # 显式传 null = 清除 Agent 级轮次上限，回落到全局默认。
+                fields["max_tool_rounds"] = CLEAR
             if "enabled" in fields:
                 fields["enabled"] = 1 if fields["enabled"] else 0
             row = await agent_repo.update(db, code, fields, tenant_id=tenant_id)

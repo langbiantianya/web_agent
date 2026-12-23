@@ -71,6 +71,25 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 工具轮次预算的最后一轮用 `tool_choice="none"` 把工具收走，让模型基于已有结果作答
 （端点不认该取值仍返回工具调用时，才以 `ToolLoopExceeded` 收口）。
 
+## Agent 运行时组合、渐进技能与会话记忆（V4.15）
+
+- `workflow_def.py` 的 `WorkflowNode.agentOverrides` 允许在节点上覆盖提示词、
+  模型、温度、max tokens、工具、技能、技能模式与工具轮次；
+- `agent_runtime.py` 用「浅拷贝 + 合并」应用覆盖，避免同一次 run 的多个节点
+  互相串配置；它也是 `AgentRunner`、运行时上下文与提示词预览计算实际工具表的
+  唯一口径；
+- `skill_context.py` 支持 `eager`（整篇注入）与 `progressive`（只注入目录）；
+  progressive 下模型通过内置 `skill_read` 按需读正文，白名单仍走
+  `current_skill_codes` contextvar；
+- `context_compaction.py` 在历史超阈值时用工作流首个 Agent 的 LLM 连接生成
+  滚动摘要，写回 `conversation.context_summary` / `context_summary_upto_id`，
+  后续只装「摘要 + 水位后的原文」；摘要调用不向用户事件流发事件，失败则退回
+  原文裁剪；
+- 未配置工具的 Agent 在执行侧得到空白名单（而不是「不限制」），避免提示词注入
+  诱使模型调用未授权工具。
+
+设计细节：[V4.15](../design/v4.15-agent-runtime-composition.md)。
+
 ## 事件与多实例
 
 每条事件由 `RunHub` 分配单调递增的 `seq`。`EventWriter` 按 20 条或 50ms 批量写入 `run_event`，避免每个 token 单独写数据库。
@@ -97,6 +116,9 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `run_graph.py` | LangGraph 图构建、节点执行和审批节点 |
 | `agent_runner.py` | OpenAI 兼容流式调用与工具闭环 |
 | `agent_context.py` | 运行时上下文：当前时间、知识截止提醒、工具使用准则（编排器与提示词预览共用） |
+| `agent_runtime.py` | Agent 有效工具表/轮次预算、工作流节点级 `agentOverrides` 合并 |
+| `context_compaction.py` | 长会话滚动摘要：触发阈值、保留窗口、摘要调用与水位持久化 |
+| `json_shape.py` | 请求 Schema 与工作流覆盖共用的 JSON 深度/规模守卫 |
 | `tool_policy.py` | 工具启用、并发和超时策略 |
 | `llm_endpoints.py` | 数据库 LLM 接口优先级与兼容回退 |
 | `tools.py` | 内置工具注册表和动态工具分发 |

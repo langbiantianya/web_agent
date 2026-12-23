@@ -20,6 +20,7 @@ from typing import Any, Callable, Sequence
 from openai import APIError, AsyncOpenAI, NOT_GIVEN
 
 from app.config.settings import settings
+from app.core.agent_runtime import agent_max_tool_rounds, effective_tool_names
 from app.core.crypto import decrypt
 from app.core.errors import RunCancelled, SensitiveContentError, ToolLoopExceeded
 from app.core.llm_endpoints import LlmEndpointSpec, legacy_agent_endpoint
@@ -35,7 +36,7 @@ from app.core.tool_audit import (
     failure_type_for_exception,
     record_tool_audit,
 )
-from app.core.tool_policy import enabled_tool_names, policy_for
+from app.core.tool_policy import policy_for
 from app.core.tools import build_openai_tools, execute_tool, known_tool_names
 from app.core.trace import child_traceparent
 from app.models.agent import Agent
@@ -208,6 +209,7 @@ class AgentRunner:
         is_cancelled: Callable[[], bool] | None = None,
         user_texts: list[str] | None = None,
         endpoints: Sequence[LlmEndpointSpec] | None = None,
+        emit_events: bool = True,
     ) -> None:
         """绑定一次「节点 × run」的执行上下文。
 
@@ -228,6 +230,9 @@ class AgentRunner:
         self.hub = hub
         self.is_cancelled = is_cancelled or (lambda: False)
         self.user_texts = user_texts
+        # 内部辅助调用（如会话摘要压缩）只借流式协议拿文本，不向用户的
+        # 事件流里塞 system 角色看不见的 token / tool 事件。
+        self.emit_events = emit_events
         # 显式空元组表示「存在配置但当前没有可用连接」，不能退回旧内嵌地址；
         # 只有调用方完全没提供 endpoints（None）时才走升级前兼容路径。
         self.endpoints = (
@@ -472,7 +477,7 @@ class AgentRunner:
         total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         all_tool_calls: list[dict] = []
         rounds = 0
-        max_rounds = max(1, settings.tool_max_rounds)
+        max_rounds = agent_max_tool_rounds(self.agent)
 
         for round_no in range(1, max_rounds + 1):
             # 最后一轮：协议层收走工具（``tool_choice="none"``），让模型直接给最终答案。
@@ -605,20 +610,14 @@ class AgentRunner:
                 data={"score": verdict.score, "excerpt": verdict.excerpt},
             )
 
-    def _allowed_tools(self) -> list[str] | None:
-        """该 Agent 被授权的工具名白名单。
+    def _allowed_tools(self) -> list[str]:
+        """该 Agent 被授权的工具名白名单（空列表 = 一个都不允许）。
 
-        ``None`` 表示「不限制」——那是**没配 tools** 的 Agent：模型看不到任何
-        工具 schema，正常情况下不会请求工具；真请求了（提示词注入）也让它按
-        「未知工具」失败即可。
-
-        配了 tools 的 Agent 则严格按白名单执行：模型只能看到被展开进
-        ``tools`` 参数的那些工具，但「模型报出来的工具名」与「服务端执行的
-        工具名」还要在这里对齐一次。
+        没配 tools 的 Agent 模型看不到任何工具 schema；但提示词注入仍可能让它
+        报出一个已知工具名。这里返回空列表（而不是 ``None`` 的「不限制」），
+        把「模型看到什么」与「服务端允许执行什么」对齐。
         """
-        return enabled_tool_names(
-            known_tool_names(self.agent.tools), self.agent.tool_policy
-        )
+        return effective_tool_names(self.agent) or []
 
     async def _execute_one_tool_call(
         self, tc: dict
@@ -859,9 +858,7 @@ class AgentRunner:
             "stream": True,
         }
         tools = await build_openai_tools(
-            enabled_tool_names(
-                known_tool_names(self.agent.tools), self.agent.tool_policy
-            ),
+            effective_tool_names(self.agent),
             tenant_id=getattr(self.agent, "tenant_id", "default"),
         )
         if tools:
@@ -882,7 +879,7 @@ class AgentRunner:
             kwargs[k] = v
         return kwargs
 
-    async def _emit(self, event_type: EventType, payload: Any) -> RunEventDTO:
+    async def _emit(self, event_type: EventType, payload: Any) -> RunEventDTO | None:
         """发一个节点事件，自动补上 ``node`` 字段。
 
         字符串 payload 包成 ``{"content": ...}``（token / reasoning），其余按
@@ -893,6 +890,8 @@ class AgentRunner:
         「分配 seq → 追加落库队列 → 广播订阅者」，所以这里**不能**绕过 hub
         自己发事件，否则 seq 与广播顺序就会脱节，前端会看到乱序。
         """
+        if not self.emit_events:
+            return None
         body = {"node": self.node_id}
         if isinstance(payload, str):
             body["content"] = payload

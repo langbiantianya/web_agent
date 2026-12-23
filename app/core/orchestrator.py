@@ -39,7 +39,9 @@ from app.core.agent_response_format import (
     is_json_response,
     parse_json_response,
 )
+from app.core.agent_runtime import agent_skill_mode, apply_agent_overrides
 from app.core.agent_runner import AgentResult, AgentRunner, _client_factory
+from app.core.context_compaction import build_summary_agent, compact_if_needed
 from app.core.checkpoint import (
     checkpoint_config,
     delete_thread,
@@ -227,10 +229,9 @@ class Orchestrator:
             await self.hub.claim(run_id)
             await run_repo_mark_running(run_id)
 
-            async with SessionLocal() as db:
-                context = await message_repo.load_context(
-                    db, plan["conversation_id"], exclude_pending=False
-                )
+            context = await self._load_conversation_context(
+                plan, definition, agents, run_id
+            )
             # 去掉本轮那条用户消息：它已经通过 inputTemplate 的 {{user_input}}
             # 进渲染模板了，再留在历史里模型会看到两遍。
             #
@@ -579,6 +580,9 @@ class Orchestrator:
         """指数退避重试（设计文档 §3.3：失败重试 2 次）。"""
         attempts = settings.node_max_retries + 1
         last_exc: Exception | None = None
+        # 工作流节点级覆盖（V4.15）：只作用于本次节点执行，合并结果是一份拷贝，
+        # 不会改到 ``_load_plan`` 里多个节点共享的 Agent 对象。
+        agent = apply_agent_overrides(agent, getattr(node, "agentOverrides", None))
 
         # 技能正文与技能白名单在**重试循环之前**取一次：重试是为了让同一个节点
         # 再试一次，不是让它看到不同的技能版本。
@@ -726,7 +730,13 @@ class Orchestrator:
         async with SessionLocal() as db:
             rows = await skill_repo.list_by_codes(db, codes)
         prompts = [
-            SkillPrompt(code=s.code, name=s.name, version=s.version, body=s.body)
+            SkillPrompt(
+                code=s.code,
+                name=s.name,
+                version=s.version,
+                body=s.body,
+                description=s.description or "",
+            )
             for s in rows
             if s.enabled
         ]
@@ -734,12 +744,61 @@ class Orchestrator:
             prompts,
             budget=settings.skill_prompt_budget,
             max_count=settings.skill_max_count,
+            mode=agent_skill_mode(agent),
         )
         for code, reason in plan.skipped:
             logger.warning("技能 %s 未注入：%s", code, reason)
         return plan
 
     # ------------------------------------------------------------- 辅助
+
+    async def _load_conversation_context(
+        self, plan: dict, definition: Any, agents: dict, run_id: int
+    ) -> list[dict]:
+        """装配会话历史：先按阈值压缩旧消息，再装入摘要 + 最近原文。"""
+        summary = str(plan.get("context_summary") or "")
+        upto = int(plan.get("context_summary_upto_id") or 0)
+        summary_agent = None
+        for node in definition.nodes:
+            if node.is_approval:
+                continue
+            base = agents.get(node.agentCode)
+            if base is not None:
+                summary_agent = build_summary_agent(base)
+                break
+
+        async with SessionLocal() as db:
+            if settings.context_compact_enabled and summary_agent is not None:
+                try:
+                    summary, upto = await compact_if_needed(
+                        db,
+                        conversation_id=plan["conversation_id"],
+                        summary=summary,
+                        upto_id=upto,
+                        summary_agent=summary_agent,
+                        hub=self.hub,
+                        run_id=run_id,
+                        is_cancelled=lambda: self.hub.is_cancelled(run_id),
+                    )
+                except RunCancelled:
+                    raise
+                except Exception:  # noqa: BLE001
+                    logger.warning("run %s 会话压缩失败，继续按原文裁剪", run_id, exc_info=True)
+            context = await message_repo.load_context(
+                db,
+                plan["conversation_id"],
+                exclude_pending=False,
+                after_id=upto,
+            )
+        if summary:
+            context.insert(
+                0,
+                {
+                    "role": MessageRole.SYSTEM.value,
+                    "content": f"【历史对话摘要】\n{summary}",
+                },
+            )
+        return context
 
     async def _load_plan(self, run_id: int) -> dict | None:
         """一次性把 run 需要的全部配置读出来，避免长事务占着连接。"""
@@ -777,6 +836,8 @@ class Orchestrator:
             return {
                 "run_id": run_id,
                 "conversation_id": run.conversation_id,
+                "context_summary": conv.context_summary or "",
+                "context_summary_upto_id": int(conv.context_summary_upto_id or 0),
                 "workflow_id": run.workflow_id,
                 "start_seq": run.last_seq or 0,
                 "definition": definition,

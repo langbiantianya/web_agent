@@ -62,6 +62,10 @@ export interface AdminAgent {
 	description: string;
 	systemPrompt: string;
 	model: string;
+	temperature: number;
+	maxTokens: number;
+	maxToolRounds: number | null;
+	skillMode: string;
 	llmEndpointCode: string;
 	tools: string[];
 	skills: string[];
@@ -107,6 +111,11 @@ export interface AgentInput {
 	description: string;
 	systemPrompt: string;
 	model: string;
+	/** 以下可选字段提交原始表单值，范围与枚举由后端校验。 */
+	temperature?: number | string;
+	maxTokens?: number | string;
+	maxToolRounds?: number | string | null;
+	skillMode?: string;
 	llmEndpointCode: string;
 	tools: string[];
 	skills: string[];

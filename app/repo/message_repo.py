@@ -74,6 +74,7 @@ class MessageRepo:
         max_tokens: int | None = None,
         max_messages: int | None = None,
         exclude_pending: bool = True,
+        after_id: int = 0,
     ) -> list[dict]:
         """按 token 预算从**近到远**回溯，装配 LLM messages。
 
@@ -104,6 +105,9 @@ class MessageRepo:
             .order_by(Message.id.desc())
             .limit(max_messages)
         )
+        if after_id:
+            # 已被滚动摘要覆盖的历史不再按原文装入上下文。
+            stmt = stmt.where(Message.id > after_id)
         if exclude_pending:
             stmt = stmt.where(Message.status != "streaming")
 
@@ -121,6 +125,22 @@ class MessageRepo:
         result.reverse()
         return result
 
+
+    async def list_after(
+        self, db: AsyncSession, conversation_id: int, after_id: int, limit: int = 1000
+    ) -> list[Message]:
+        """列出摘要水位之后、尚未进入摘要的消息（按时间正序，跳过 streaming）。"""
+        stmt = (
+            sa.select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.id > (after_id or 0),
+                Message.status != "streaming",
+            )
+            .order_by(Message.id.asc())
+            .limit(limit)
+        )
+        return list(await db.scalars(stmt))
 
 message_repo = MessageRepo()
 

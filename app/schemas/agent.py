@@ -39,6 +39,9 @@ class AgentBase(BaseModel):
     )
     temperature: float = Field(default=0.70, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=1, le=1_000_000)
+    # V4.15：Agent 级运行时预算与技能注入模式。
+    max_tool_rounds: int | None = Field(default=None, ge=1, le=20)
+    skill_mode: Literal["eager", "progressive"] = "eager"
     # 工具名列表（V3.2）。**不是** OpenAI 的 function schema——填的是注册表里
     # 的工具名，schema 与执行器都由服务端从同一张表取。
     tools: list[str] | None = None
@@ -94,6 +97,8 @@ class AgentUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    max_tool_rounds: int | None = Field(default=None, ge=1, le=20)
+    skill_mode: Literal["eager", "progressive"] | None = None
     tools: list[str] | None = None
     tool_policy: dict[str, ToolPolicyIn] | None = None
     skills: list[str] | None = None
@@ -129,6 +134,8 @@ class AgentOut(ORMBase):
     base_url: str
     temperature: float
     max_tokens: int
+    max_tool_rounds: int | None = None
+    skill_mode: str = "eager"
     tools: list[str] | None = None
     tool_policy: dict[str, dict] | None = None
     skills: list[str] | None = None

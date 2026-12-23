@@ -24,11 +24,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core import expr
+from app.core.json_shape import check_json_shape
 
 _VAR_RE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
@@ -43,6 +44,39 @@ class NodeType(StrEnum):
 
     AGENT = "agent"
     APPROVAL = "approval"
+
+
+class AgentOverrides(BaseModel):
+    """工作流节点对 Agent 的临时覆盖（V4.15）。
+
+    现代工作流里的同一个 Agent 往往要在不同步骤承担不同角色。与其复制多个
+    Agent，节点可以在这里覆盖少量运行时字段；未填写的字段一律继承 Agent 自身
+    的配置。``tools: []`` / ``skills: []`` 表示「这一步一个都不用」，与「未填 =
+    继承」严格区分。
+
+    ``systemPrompt`` 默认追加在基础提示词之后（``append``），保留 Agent 的
+    基础角色；需要彻底换角色时显式写 ``systemPromptMode: "replace"``。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    systemPrompt: str | None = Field(default=None, max_length=32_000)
+    systemPromptMode: Literal["append", "replace"] | None = None
+    model: str | None = Field(default=None, max_length=128)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    maxTokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    tools: list[str] | None = Field(default=None, max_length=200)
+    skills: list[str] | None = Field(default=None, max_length=100)
+    skillMode: Literal["eager", "progressive"] | None = None
+    maxToolRounds: int | None = Field(default=None, ge=1, le=20)
+    responseFormat: Literal["text", "json"] | None = None
+    responseSchema: dict | None = None
+
+    @field_validator("responseSchema")
+    @classmethod
+    def _check_response_schema(cls, v: dict | None) -> dict | None:
+        """与 Agent 配置相同的 JSON 深度/规模守卫。"""
+        return check_json_shape(v)
 
 
 class WorkflowNode(BaseModel):
@@ -68,6 +102,8 @@ class WorkflowNode(BaseModel):
     # 0 表示不超时。超时动作默认驳回归属于 fail-closed。
     approvalTimeoutSec: int = Field(default=0, ge=0, le=30 * 24 * 3600)
     approvalTimeoutAction: str = Field(default="reject", max_length=16)
+    # 仅 agent 节点可用；审批节点不调模型，带覆盖位是配置错误。
+    agentOverrides: AgentOverrides | None = None
 
     @model_validator(mode="after")
     def _validate_node_shape(self) -> WorkflowNode:
@@ -102,6 +138,10 @@ class WorkflowNode(BaseModel):
         if self.agentCode:
             raise ValueError(
                 f"节点 {self.id} 是 approval 类型，不能同时指定 agentCode"
+            )
+        if self.agentOverrides is not None:
+            raise ValueError(
+                f"节点 {self.id} 是 approval 类型，不能配置 agentOverrides"
             )
         if self.approvalTimeoutAction not in {"reject", "approve"}:
             raise ValueError(

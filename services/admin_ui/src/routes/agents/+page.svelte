@@ -37,7 +37,7 @@
 
 	/** 把表单读成 Agent 写入形状；业务校验全部由后端完成（含 responseSchema 解析）。 */
 	function readInput(fd: FormData): AgentInput {
-		return {
+		const input: AgentInput = {
 			name: fieldText(fd, 'name'),
 			description: fieldText(fd, 'description'),
 			systemPrompt: fieldText(fd, 'systemPrompt'),
@@ -50,6 +50,18 @@
 			workflowCode: fieldText(fd, 'workflowCode'),
 			enabled: fieldOn(fd, 'enabled')
 		};
+		// 数值以**原始字符串**交给后端校验：前端不复制范围规则，也不把非法输入
+		// 静默变成 0。留空则不提交，更新时保持原值；maxToolRounds 留空表示清除
+		// Agent 级覆盖、回落到全局默认。
+		const temperature = fieldText(fd, 'temperature').trim();
+		if (temperature) input.temperature = temperature;
+		const maxTokens = fieldText(fd, 'maxTokens').trim();
+		if (maxTokens) input.maxTokens = maxTokens;
+		const maxToolRounds = fieldText(fd, 'maxToolRounds').trim();
+		input.maxToolRounds = maxToolRounds || null;
+		const skillMode = fieldText(fd, 'skillMode').trim();
+		if (skillMode) input.skillMode = skillMode;
+		return input;
 	}
 
 	async function onSubmit(event: SubmitEvent) {
@@ -275,6 +287,51 @@
 					{/if}
 				</label>
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+					<Field
+						label={t(locale, 'agents.field.temperature')}
+						name="temperature"
+						type="number"
+						step="any"
+						value={String(editing.temperature)}
+						error={fieldErrors.temperature}
+					/>
+					<Field
+						label={t(locale, 'agents.field.maxTokens')}
+						name="maxTokens"
+						type="number"
+						value={String(editing.maxTokens)}
+						error={fieldErrors.max_tokens}
+					/>
+				</div>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+					<Field
+						label={t(locale, 'agents.field.maxToolRounds')}
+						name="maxToolRounds"
+						type="number"
+						value={editing.maxToolRounds === null ? '' : String(editing.maxToolRounds)}
+						hint={t(locale, 'agents.maxToolRounds.hint')}
+						error={fieldErrors.max_tool_rounds}
+					/>
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="font-medium">{t(locale, 'agents.field.skillMode')}</span>
+						<select
+							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+							name="skillMode"
+						>
+							<option value="progressive" selected={editing.skillMode === 'progressive'}>
+								{t(locale, 'agents.skillMode.progressive')}
+							</option>
+							<option value="eager" selected={editing.skillMode === 'eager'}>
+								{t(locale, 'agents.skillMode.eager')}
+							</option>
+						</select>
+						<span class="text-xs text-ink-muted">{t(locale, 'agents.skillMode.hint')}</span>
+						{#if fieldErrors.skill_mode}
+							<span class="text-xs text-danger">{fieldErrors.skill_mode}</span>
+						{/if}
+					</label>
+				</div>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<label class="flex flex-col gap-1 text-sm">
 						<span class="font-medium">{t(locale, 'agents.field.skills')}</span>
 						<select
@@ -420,6 +477,46 @@
 						<span class="text-xs text-danger">{fieldErrors.llm_endpoint_code}</span>
 					{/if}
 				</label>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+					<Field
+						label={t(locale, 'agents.field.temperature')}
+						name="temperature"
+						type="number"
+						step="any"
+						value="0.7"
+						error={fieldErrors.temperature}
+					/>
+					<Field
+						label={t(locale, 'agents.field.maxTokens')}
+						name="maxTokens"
+						type="number"
+						value="2048"
+						error={fieldErrors.max_tokens}
+					/>
+				</div>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+					<Field
+						label={t(locale, 'agents.field.maxToolRounds')}
+						name="maxToolRounds"
+						type="number"
+						hint={t(locale, 'agents.maxToolRounds.hint')}
+						error={fieldErrors.max_tool_rounds}
+					/>
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="font-medium">{t(locale, 'agents.field.skillMode')}</span>
+						<select
+							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+							name="skillMode"
+						>
+							<option value="progressive" selected>{t(locale, 'agents.skillMode.progressive')}</option>
+							<option value="eager">{t(locale, 'agents.skillMode.eager')}</option>
+						</select>
+						<span class="text-xs text-ink-muted">{t(locale, 'agents.skillMode.hint')}</span>
+						{#if fieldErrors.skill_mode}
+							<span class="text-xs text-danger">{fieldErrors.skill_mode}</span>
+						{/if}
+					</label>
+				</div>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" name="enabled" checked />
 					<span>{t(locale, 'agents.field.enabled')}</span>

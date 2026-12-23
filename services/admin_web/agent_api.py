@@ -31,6 +31,10 @@ def agent_payload(row: Any) -> dict[str, Any]:
         "description": row.description or "",
         "systemPrompt": row.system_prompt or "",
         "model": row.model or "",
+        "temperature": float(row.temperature if row.temperature is not None else 0.70),
+        "maxTokens": int(row.max_tokens or 2048),
+        "maxToolRounds": row.max_tool_rounds,
+        "skillMode": row.skill_mode or "eager",
         "llmEndpointCode": row.llm_endpoint_code or "",
         "tools": list(row.tools or []),
         "skills": list(row.skills or []),
@@ -96,6 +100,18 @@ async def resolve_agent_values(
         if workflow_code and await workflow_repo.get_by_code(db, workflow_code) is None:
             raise ValueError("invalid_workflow_binding")
         values["workflow_code"] = workflow_code or None
+
+    # V4.15：模型参数与运行时预算此前只有 legacy /api/agents 能写，管理面新 API
+    # 无法配置。这里按 JSON 形状接住，范围校验交给 AgentCreate/AgentUpdate。
+    if wanted("temperature") and body.get("temperature") not in (None, ""):
+        values["temperature"] = body.get("temperature")
+    if wanted("maxTokens") and body.get("maxTokens") not in (None, ""):
+        values["max_tokens"] = body.get("maxTokens")
+    if wanted("maxToolRounds"):
+        # 显式 null = 清除 Agent 级上限，回落到全局 settings.tool_max_rounds。
+        values["max_tool_rounds"] = body.get("maxToolRounds")
+    if wanted("skillMode") and body.get("skillMode") not in (None, ""):
+        values["skill_mode"] = body.get("skillMode")
 
     if wanted("responseFormat"):
         values["response_format"] = parse_response_format(body.get("responseFormat"))

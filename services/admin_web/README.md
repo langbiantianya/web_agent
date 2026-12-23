@@ -50,6 +50,7 @@ services/admin_web/
   workflow_api_support.py      工作流 API 的取值适配与响应形状
   workflow_save.py             工作流创建 / 更新的校验准备
   workflow_validation.py       图定义校验与可读错误
+  agent_override_validation.py 节点级 Agent 覆盖的工具/技能查库校验（V4.15）
   routes/                      管理面 JSON API + auth + auth_password + admin_ui 静态分发，
                                每个模块暴露 register(app)
 ```

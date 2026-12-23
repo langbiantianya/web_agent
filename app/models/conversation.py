@@ -43,6 +43,12 @@ class Conversation(Base):
     status: Mapped[str] = mapped_column(
         sa.String(16), default=ConversationStatus.ACTIVE.value, nullable=False
     )
+    # 长会话记忆压缩（V4.15）：旧消息的滚动摘要，以及摘要覆盖到的最后一条
+    # message.id。之后的新消息仍按原文装入上下文。
+    context_summary: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    context_summary_upto_id: Mapped[int | None] = mapped_column(
+        sa.BigInteger, nullable=True
+    )
     # 归属是什么时候、由谁确认的。空表示这条会话在写入时就有主人（正常路径）。
     owner_assigned_at: Mapped[object | None] = mapped_column(DATETIME3, nullable=True)
     owner_assigned_by: Mapped[str | None] = mapped_column(

@@ -145,6 +145,12 @@ class Settings(BaseSettings):
     # ---- 编排 ----
     context_max_tokens: int = 6000   # 上下文装配预算（设计 §4.4）
     context_max_messages: int = 50
+    # 长会话压缩（V4.15）：未摘要历史超过触发阈值时，用工作流首个 Agent 的
+    # LLM 连接把旧消息压成一段摘要，只保留最近 keep_tokens 的原文。
+    context_compact_enabled: bool = True
+    context_compact_trigger_tokens: int = 3500
+    context_compact_keep_tokens: int = 1800
+    context_summary_max_chars: int = 4000
     node_max_retries: int = 2        # 失败重试次数，指数退避（设计 §3.3）
     node_retry_base_delay: float = 0.5
 
