@@ -17,6 +17,17 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let templateId = $state('single');
+	const templates = $derived(payload.options.templates ?? []);
+	const selectedTemplate = $derived(templates.find((item) => item.id === templateId) ?? templates[0] ?? null);
+
+	function templateLabel(template: { name: string; nameEn: string }): string {
+		return locale === 'zh-CN' ? template.name : template.nameEn;
+	}
+
+	function templateDescription(template: { description: string; descriptionEn: string }): string {
+		return locale === 'zh-CN' ? template.description : template.descriptionEn;
+	}
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'workflows.sort.default') },
@@ -31,12 +42,15 @@
 
 	/** 表单 → 工作流创建载荷；名称与初始 Agent 合法性由后端校验。 */
 	function readInput(fd: FormData): WorkflowInput {
-		return {
+		const input: WorkflowInput = {
 			name: fieldText(fd, 'name'),
 			description: fieldText(fd, 'description'),
 			agentCode: fieldText(fd, 'agentCode'),
 			enabled: fieldOn(fd, 'enabled')
 		};
+		const selected = fieldText(fd, 'templateId').trim();
+		if (selected) input.templateId = selected;
+		return input;
 	}
 
 	async function onSubmit(event: SubmitEvent) {
@@ -203,6 +217,27 @@
 					{/if}
 				</label>
 			</div>
+			<label class="flex flex-col gap-1 text-sm">
+				<span class="font-medium">{t(locale, 'workflows.field.template')}</span>
+				<select
+					class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+					name="templateId"
+					bind:value={templateId}
+				>
+					{#each templates as template (template.id)}
+						<option value={template.id}>{templateLabel(template)}</option>
+					{/each}
+				</select>
+				<span class="text-xs text-ink-muted">{t(locale, 'workflows.template.hint')}</span>
+				{#if selectedTemplate}
+					<span class="rounded-card border border-line bg-surface px-3 py-2 text-xs text-ink-muted">
+						{templateDescription(selectedTemplate)}
+					</span>
+				{/if}
+				{#if fieldErrors.templateId}
+					<span class="text-xs text-danger">{fieldErrors.templateId}</span>
+				{/if}
+			</label>
 			<Field
 				label={t(locale, 'workflows.field.description')}
 				name="description"

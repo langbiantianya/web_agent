@@ -24,6 +24,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.workflow_def import WorkflowDefinition, WorkflowNode
+from app.core.workflow_templates import build_template_definition, template_exists
 from app.repo.agent_repo import agent_repo
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
 from services.admin_web.common import as_bool, json_object
@@ -115,11 +116,13 @@ async def prepare_workflow_create(
     ``error`` 是稳定的错误码（``invalid`` / ``duplicate``），由路由
     翻成 Flash 提示。
 
-    新表单只收一个「初始 Agent code」，服务端据此生成单节点骨架
-    definition，剩下的图交给编排页画。老的 ``definition`` JSON 表单
+    新表单收「初始 Agent code」与可选的 ``templateId``：后者由
+    :mod:`app.core.workflow_templates` 展开成常用多节点骨架；没有模板时
+    仍生成单节点骨架，剩下的图交给编排页画。老的 ``definition`` JSON 表单
     字段仍然接受，避免既有调用方（含既有测试）突然失效。
     """
     agent_code = str(form.get("agent_code") or "").strip()
+    template_id = str(form.get("template_id") or "").strip()
     raw_definition = str(form.get("definition") or "").strip()
     if agent_code:
         initial_agent = await agent_repo.get_by_code(
@@ -128,27 +131,38 @@ async def prepare_workflow_create(
         if initial_agent is None or not initial_agent.enabled:
             # 初始 Agent 必须真实存在，否则建出来的编排一跑就找不到 Agent。
             return None, "invalid"
+        if template_id:
+            # 模板 id 必须存在；展开与图校验都由后端做，前端只传 id。
+            if not template_exists(template_id):
+                return None, "invalid_template"
+            definition = build_template_definition(template_id, agent_code)
+            if definition is None:
+                return None, "invalid_template"
+        else:
+            definition = WorkflowDefinition(
+                entry="step1",
+                nodes=[
+                    WorkflowNode(
+                        id="step1",
+                        type="agent",
+                        agentCode=agent_code,
+                    )
+                ],
+                edges=[],
+            )
         try:
             payload = WorkflowCreate(
                 code=str(form.get("code") or ""),
                 name=str(form.get("name") or ""),
                 description=str(form.get("description") or ""),
-                definition=WorkflowDefinition(
-                    entry="step1",
-                    nodes=[
-                        WorkflowNode(
-                            id="step1",
-                            type="agent",
-                            agentCode=agent_code,
-                        )
-                    ],
-                    edges=[],
-                ),
+                definition=definition,
                 enabled=as_bool(form.get("enabled"), True),
             )
         except (ValidationError, ValueError):
             return None, "invalid"
         return payload, ""
+    if template_id and not template_exists(template_id):
+        return None, "invalid_template"
     if not raw_definition:
         return None, "invalid"
     try:

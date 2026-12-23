@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from services.admin_web.api_support import ApiError
+
 
 class JsonForm:
     """把 JSON 对象包装成表单那样的取值接口。
@@ -23,7 +25,7 @@ class JsonForm:
     #:
     #: 管理面 API 统一用 camelCase，内部表单字段是 snake_case。少了这层翻译，
     #: ``agentCode`` 会被当成未知字段丢掉，初始 Agent 校验于是永远失败。
-    _ALIASES = {"agent_code": "agentCode"}
+    _ALIASES = {"agent_code": "agentCode", "template_id": "templateId"}
 
     def __init__(self, data: dict[str, Any]) -> None:
         """记住原始 JSON 对象，后续按表单名取值。"""
@@ -149,4 +151,20 @@ async def ensure_workflow_not_orchestration(
         "workflow_in_use",
         f"该工作流正被智能体绑定为编排（{'、'.join(bound)}），不能{verb}",
         status_code=409,
+    )
+
+def workflow_create_error(error: str) -> ApiError:
+    """把 ``prepare_workflow_create`` 的错误码翻成带字段定位的 400。"""
+    if error == "invalid_template":
+        return ApiError(
+            "invalid_input",
+            "工作流模板不存在",
+            status_code=400,
+            field_errors={"templateId": "请选择一个有效的工作流模板"},
+        )
+    return ApiError(
+        "invalid_input",
+        "初始 Agent 不存在或已停用",
+        status_code=400,
+        field_errors={"agentCode": "请选择一个已启用的智能体"},
     )

@@ -237,6 +237,8 @@ export type MessageKey =
 	| 'workflows.field.name'
 	| 'workflows.field.description'
 	| 'workflows.field.agent'
+	| 'workflows.field.template'
+	| 'workflows.template.hint'
 	| 'workflows.field.enabled'
 	| 'workflows.sort.default'
 	| 'workflows.sort.name'
@@ -535,6 +537,8 @@ const EN: Record<MessageKey, string> = {
 	'workflows.field.name': 'Name',
 	'workflows.field.description': 'Description',
 	'workflows.field.agent': 'Initial agent',
+	'workflows.field.template': 'Workflow template',
+	'workflows.template.hint': 'Templates create a multi-node starting graph; every node can be edited on the canvas afterwards.',
 	'workflows.field.enabled': 'Enabled',
 	'workflows.sort.default': 'Default',
 	'workflows.sort.name': 'Name',
@@ -891,6 +895,8 @@ const ZH_CN: Record<MessageKey, string> = {
 	'workflows.field.name': '名称',
 	'workflows.field.description': '描述',
 	'workflows.field.agent': '初始智能体',
+	'workflows.field.template': '工作流模板',
+	'workflows.template.hint': '模板会生成可直接运行的多节点骨架，创建后仍可在画布上逐个节点调整。',
 	'workflows.field.enabled': '启用',
 	'workflows.sort.default': '默认',
 	'workflows.sort.name': '名称',

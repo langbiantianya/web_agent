@@ -164,5 +164,6 @@ Agent、LLM 端点、MCP 服务器、工作流与平台超级管理员的删除�
 - [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md)（静态站点、后端校验归位）
 - [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md)（权限树页面与智能体页的编排工作流字段）
 - [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md)（智能体运行时参数、工作流节点覆盖编辑框）
+- [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md)（新建工作流的模板选择器）
 - [services/admin_web/README.md](../admin_web/README.md)：API、鉴权与静态分发
 - [deploy/README.md](../../deploy/README.md)：端口与反向代理

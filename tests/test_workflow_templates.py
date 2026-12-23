@@ -1,0 +1,61 @@
+"""常用 Agent 工作流模板（V4.16）。"""
+
+from __future__ import annotations
+
+from app.core.workflow_def import WorkflowDefinition
+from app.core.workflow_templates import (
+    TEMPLATES,
+    build_template_definition,
+    template_exists,
+    template_options,
+)
+
+
+def test_template_options_are_bilingual_and_unique() -> None:
+    """模板目录包含中英文展示信息，id 不重复。"""
+    options = template_options()
+    ids = [item["id"] for item in options]
+    assert len(ids) == len(set(ids)) == len(TEMPLATES)
+    for item in options:
+        assert item["name"] and item["nameEn"]
+        assert item["description"] and item["descriptionEn"]
+
+
+def test_unknown_template_is_rejected() -> None:
+    """未知模板返回 None，由保存路径翻成 400。"""
+    assert template_exists("parallel_review") is True
+    assert build_template_definition("does-not-exist", "a") is None
+
+
+def test_every_template_is_a_valid_graph() -> None:
+    """每个模板都必须通过唯一一份 WorkflowDefinition 校验。"""
+    for spec in TEMPLATES:
+        definition = build_template_definition(spec.id, "demo_agent")
+        assert definition is not None
+        model = WorkflowDefinition.model_validate(definition)
+        assert model.nodes
+        assert model.entry_id in {node.id for node in model.nodes}
+        agent_nodes = [node for node in model.nodes if not node.is_approval]
+        assert agent_nodes
+        assert all(node.agentCode == "demo_agent" for node in agent_nodes)
+
+
+def test_parallel_template_fans_out_and_back_in() -> None:
+    """并行模板包含两条汇入汇总节点的边，且汇总节点有步骤级覆盖。"""
+    definition = build_template_definition("parallel_review", "demo_agent")
+    assert definition is not None
+    incoming = [edge["to"] for edge in definition["edges"]]
+    assert incoming.count("synthesis") == 2
+    synthesis = next(
+        node for node in definition["nodes"] if node["id"] == "synthesis"
+    )
+    assert synthesis["agentOverrides"]["systemPrompt"]
+
+
+def test_approval_template_contains_human_gate() -> None:
+    """人工审批模板必须真的包含 approval 节点，而不是只写一个名字。"""
+    definition = build_template_definition("approval_flow", "demo_agent")
+    assert definition is not None
+    approvals = [node for node in definition["nodes"] if node["type"] == "approval"]
+    assert len(approvals) == 1
+    assert approvals[0]["prompt"]

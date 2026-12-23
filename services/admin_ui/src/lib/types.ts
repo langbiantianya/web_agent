@@ -330,12 +330,21 @@ export interface OAuthProviderListPayload {
 	total: number;
 }
 
+/** 常用 Agent 工作流模板。 */
+export interface WorkflowTemplate {
+	id: string;
+	name: string;
+	nameEn: string;
+	description: string;
+	descriptionEn: string;
+}
+
 /** 工作流列表响应。 */
 export interface WorkflowListPayload {
 	items: AdminWorkflow[];
 	total: number;
 	page: ListPage;
-	options: { agents: { code: string; name: string }[] };
+	options: { agents: { code: string; name: string }[]; templates: WorkflowTemplate[] };
 }
 
 /** 写入工作流时提交的字段。 */
@@ -344,6 +353,8 @@ export interface WorkflowInput {
 	name: string;
 	description: string;
 	agentCode: string;
+	/** 模板 id；不带时后端仍生成单节点骨架。 */
+	templateId?: string;
 	enabled: boolean;
 }
 

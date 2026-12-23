@@ -310,3 +310,75 @@ async def test_workflow_bound_as_orchestration_is_protected() -> None:
         assert allowed.status_code == 200, allowed.text
     finally:
         await client.aclose()
+
+
+async def test_workflow_templates_build_common_agent_flows() -> None:
+    """V4.16：选模板即可生成常用多节点骨架，非法模板字段级 400。"""
+    client = await _client()
+    agent_code = f"tmpl-agent-{uuid.uuid4().hex[:8]}"
+    code = f"tmpl-wf-{uuid.uuid4().hex[:8]}"
+    bad_code = f"tmpl-bad-{uuid.uuid4().hex[:8]}"
+    try:
+        async with AdminSessionLocal() as db:
+            await agent_repo.create(
+                db,
+                code=agent_code,
+                tenant_id=None,
+                name="模板 Agent",
+                description="",
+                system_prompt="hi",
+                model="m",
+                llm_endpoint_code="",
+                base_url="",
+                api_key_cipher="",
+                tools=[],
+                skills=[],
+                enabled=1,
+            )
+            await db.commit()
+
+        listed = await client.get("/admin/api/workflows")
+        assert listed.status_code == 200
+        templates = listed.json()["options"]["templates"]
+        assert any(item["id"] == "parallel_review" for item in templates)
+
+        created = await client.post(
+            "/admin/api/workflows",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "name": "并行评审",
+                "agentCode": agent_code,
+                "templateId": "parallel_review",
+                "enabled": True,
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["item"]["nodeCount"] == 4
+
+        fetched = await client.get(f"/admin/api/workflows/{code}")
+        definition = fetched.json()["item"]["definition"]
+        assert definition["entry"] == "draft"
+        assert any(
+            node.get("agentOverrides") for node in definition["nodes"]
+        )
+
+        bad = await client.post(
+            "/admin/api/workflows",
+            headers=_headers(client),
+            json={
+                "code": bad_code,
+                "name": "坏模板",
+                "agentCode": agent_code,
+                "templateId": "no-such-template",
+                "enabled": True,
+            },
+        )
+        assert bad.status_code == 400, bad.text
+        assert "templateId" in bad.json()["fieldErrors"]
+    finally:
+        async with AdminSessionLocal() as db:
+            await workflow_repo.delete(db, code)
+            await agent_repo.delete(db, agent_code)
+            await db.commit()
+        await client.aclose()

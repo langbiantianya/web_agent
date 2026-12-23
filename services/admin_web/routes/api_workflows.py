@@ -13,6 +13,7 @@ from typing import Any
 from ludic.web import Request
 from pydantic import ValidationError
 
+from app.core.workflow_templates import template_options
 from app.repo.agent_repo import agent_repo
 from app.repo.workflow_repo import workflow_repo
 from services.admin_web.api_support import (
@@ -30,6 +31,7 @@ from services.admin_web.listing import parse_list_params, search_term
 from services.admin_web.workflow_api_support import (
     JsonForm,
     ensure_workflow_not_orchestration,
+    workflow_create_error,
     workflow_payload,
     workflow_update_errors,
 )
@@ -85,7 +87,10 @@ def register(app: Any) -> None:
                                 limit=500,
                                 tenant_id=tenant_of(principal),
                             )
-                        ]
+                        ],
+                        # V4.16：常用 Agent 工作流模板。前端只拿展示信息，
+                        # 创建时提交 ``templateId``，定义由后端展开并校验。
+                        "templates": template_options(),
                     },
                 }
             )
@@ -173,12 +178,7 @@ def register(app: Any) -> None:
                 db, JsonForm(body), tenant_id=tenant_id
             )
             if payload is None:
-                raise ApiError(
-                    "invalid_input",
-                    "初始 Agent 不存在或已停用",
-                    status_code=400,
-                    field_errors={"agentCode": "请选择一个已启用的智能体"},
-                )
+                raise workflow_create_error(error)
             if await workflow_repo.get_by_code(db, payload.code):
                 raise ApiError("duplicate", "该工作流 code 已存在", status_code=409)
             row = await workflow_repo.create(
