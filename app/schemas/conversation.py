@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.common import ORMBase
 
@@ -13,9 +13,32 @@ from app.schemas.common import ORMBase
 
 
 class ConversationCreate(BaseModel):
+    """创建会话的请求体。
+
+    入口二选一（V4.14）：
+
+    - ``workflow_code``：直接按工作流开会话（历史行为，客户端验证台走这条）；
+    - ``agent_code``：按**智能体**开会话——智能体绑定了默认编排（
+      ``agent.workflow_code``）就绑定到那条工作流。
+
+    两者必须正好给一个：都给说不清听谁的，都不给则没有可跑的编排。
+    """
+
     session_id: str | None = Field(default=None, max_length=64)
-    workflow_code: str = Field(min_length=1, max_length=64)
+    workflow_code: str | None = Field(default=None, min_length=1, max_length=64)
+    agent_code: str | None = Field(default=None, min_length=1, max_length=64)
     title: str = Field(default="", max_length=255)
+
+    @model_validator(mode="after")
+    def _exactly_one_entry(self) -> ConversationCreate:
+        """``workflow_code`` 与 ``agent_code`` 必须二选一。
+
+        Raises:
+            ValueError: 两个都给或都没给。
+        """
+        if bool(self.workflow_code) == bool(self.agent_code):
+            raise ValueError("workflow_code 与 agent_code 必须二选一")
+        return self
 
 
 class ConversationOut(ORMBase):

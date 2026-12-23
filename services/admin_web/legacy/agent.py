@@ -19,6 +19,7 @@ from app.core.tools import known_tool_names, normalize_tool_names
 from app.repo.agent_repo import CLEAR, agent_repo
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.skill_repo import skill_repo
+from app.repo.workflow_repo import workflow_repo
 from app.schemas.agent import AgentCreate, AgentOut, AgentUpdate
 from app.schemas.skill import SkillPromptPreviewOut
 
@@ -97,6 +98,7 @@ def _to_out(
         response_format=normalize_response_format(agent.response_format),
         response_schema=agent.response_schema,
         extra_params=agent.extra_params,
+        workflow_code=agent.workflow_code,
         enabled=bool(agent.enabled),
         version=agent.version or 1,
         has_api_key=bool(agent.api_key_cipher),
@@ -125,6 +127,10 @@ async def create_agent(
         )
         if endpoint is None or not endpoint.enabled:
             raise BadRequestError("所选 LLM 连接不存在或已停用")
+    if payload.workflow_code and await workflow_repo.get_by_code(
+        db, payload.workflow_code
+    ) is None:
+        raise BadRequestError("所选编排工作流不存在")
     tenant_id = admin.tenant_id or "default"
     all_codes, enabled_codes = await _skill_code_sets(db, tenant_id)
     known_mcp = await _known_mcp_names(db, tenant_id)
@@ -154,6 +160,7 @@ async def create_agent(
         response_format=payload.response_format,
         response_schema=payload.response_schema,
         extra_params=payload.extra_params,
+        workflow_code=payload.workflow_code or None,
         enabled=1 if payload.enabled else 0,
     )
     return _to_out(agent, all_codes, known_mcp)
@@ -246,6 +253,15 @@ async def update_agent(
         # 显式传 null = 「清空结构要求」。仓储层把 None 当「不修改」，所以这里
         # 换成哨兵值，让它真的写 NULL。
         fields["response_schema"] = CLEAR
+    if "workflow_code" in fields:
+        workflow_code = str(fields["workflow_code"] or "").strip()
+        if not workflow_code:
+            # 显式传 null / 空串 = 「解绑编排」，同样要真的写 NULL。
+            fields["workflow_code"] = CLEAR
+        elif await workflow_repo.get_by_code(db, workflow_code) is None:
+            raise BadRequestError("所选编排工作流不存在")
+        else:
+            fields["workflow_code"] = workflow_code
     if "enabled" in fields and fields["enabled"] is not None:
         fields["enabled"] = 1 if fields["enabled"] else 0
     if fields.get("llm_endpoint_code"):

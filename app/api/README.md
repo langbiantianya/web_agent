@@ -60,6 +60,12 @@
 普通用户使用 `/api/catalog`，该接口只返回 Workflow/Agent 公开摘要，不返回
 提示词或凭据。
 
+`POST /api/conversations` 的入口**二选一**（V4.14）：`{"workflow_code": "..."}`
+直接按工作流开会话；`{"agent_code": "..."}` 按智能体开会话——解析该智能体绑定的
+编排工作流（`agent.workflow_code`）并把会话绑到它上面。两个都给或都不给是
+400 `bad_request`；智能体未绑定编排、已停用或绑定的工作流不可用时是 409。
+`/api/catalog` 的 `agents` 每项带 `workflow_code`（空串 = 不能作为入口）。
+
 ## 管理面接口（管理容器）
 
 | 方法 | 路径 | 说明 |

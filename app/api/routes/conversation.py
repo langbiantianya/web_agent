@@ -13,6 +13,7 @@ from app.core.errors import ConflictError, NotFoundError, SensitiveContentError
 from app.core.orchestrator import get_orchestrator
 from app.core.sensitive import screen_text
 from app.models.enums import MessageRole, MessageStatus, RunStatus
+from app.repo.agent_repo import agent_repo
 from app.repo.conversation_repo import conversation_repo
 from app.repo.message_repo import message_repo
 from app.repo.run_repo import run_repo
@@ -31,16 +32,49 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
 
-@router.post("", response_model=ConversationOut, status_code=201)
-async def create_conversation(
-    payload: ConversationCreate, db: DbSession, user: CurrentUserDep
-) -> ConversationOut:
-    """创建会话。前端持有 session_id，用于刷新后重新定位会话。"""
-    wf = await workflow_repo.get_by_code(db, payload.workflow_code)
+async def _resolve_entry_workflow(db, payload: ConversationCreate):
+    """把「工作流入口」或「智能体入口」都解析成一条可跑的工作流（V4.14）。
+
+    智能体入口走的是它绑定的**默认编排**（``agent.workflow_code``）：现代
+    智能体不是一条提示词，而是「指令 + 能力 + 编排」——会话真正跑的仍然是
+    那条工作流。没有绑定编排的智能体（只有提示词的旧式配置）不能作为入口，
+    直接 409 说清楚，而不是悄悄退化成单节点跑一次。
+    """
+    if payload.agent_code:
+        agent = await agent_repo.get_by_code(db, payload.agent_code)
+        if agent is None:
+            raise NotFoundError(f"智能体不存在：{payload.agent_code}")
+        if not agent.enabled:
+            raise ConflictError(f"智能体已停用：{payload.agent_code}")
+        if not agent.workflow_code:
+            raise ConflictError(
+                f"智能体尚未绑定编排工作流：{payload.agent_code}"
+            )
+        wf = await workflow_repo.get_by_code(db, agent.workflow_code)
+        if wf is None:
+            raise ConflictError(
+                f"智能体绑定的编排工作流不存在：{agent.workflow_code}"
+            )
+        if not wf.enabled:
+            raise ConflictError(f"智能体绑定的编排工作流已停用：{wf.code}")
+        return wf
+    wf = await workflow_repo.get_by_code(db, payload.workflow_code or "")
     if wf is None:
         raise NotFoundError(f"Workflow 不存在：{payload.workflow_code}")
     if not wf.enabled:
         raise ConflictError(f"Workflow 已停用：{payload.workflow_code}")
+    return wf
+
+
+@router.post("", response_model=ConversationOut, status_code=201)
+async def create_conversation(
+    payload: ConversationCreate, db: DbSession, user: CurrentUserDep
+) -> ConversationOut:
+    """创建会话。前端持有 session_id，用于刷新后重新定位会话。
+
+    入口可以是工作流，也可以是一个绑定了编排工作流的**智能体**（V4.14）。
+    """
+    wf = await _resolve_entry_workflow(db, payload)
 
     session_id = payload.session_id or uuid.uuid4().hex
     if await conversation_repo.get_by_session_in_tenant(

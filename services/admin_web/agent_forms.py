@@ -113,6 +113,10 @@ def _business_field_errors(exc: ValueError) -> dict[str, str]:
             "response_schema",
             "The JSON schema must be a valid JSON object.",
         ),
+        "invalid_workflow_binding": (
+            "workflow_code",
+            "Select an existing workflow as the orchestrator.",
+        ),
     }
     if code in messages:
         field, message = messages[code]

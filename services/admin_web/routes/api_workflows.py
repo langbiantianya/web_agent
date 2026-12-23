@@ -29,6 +29,7 @@ from services.admin_web.deletion import record_deletion
 from services.admin_web.listing import parse_list_params, search_term
 from services.admin_web.workflow_api_support import (
     JsonForm,
+    ensure_workflow_not_orchestration,
     workflow_payload,
     workflow_update_errors,
 )
@@ -216,6 +217,9 @@ def register(app: Any) -> None:
             if existing is None:
                 raise ApiError("missing", "工作流不存在", status_code=404)
             locale = "en" if body.get("locale") == "en" else "zh-CN"
+            if "enabled" in body and not as_bool(body.get("enabled")):
+                # 被智能体绑为编排的工作流不能停用（V4.14）。
+                await ensure_workflow_not_orchestration(db, code, disabling=True)
             field_errors = workflow_update_errors(body, locale=locale)
             if field_errors:
                 return json_response(
@@ -286,8 +290,11 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
+            enabled = bool(body.get("enabled"))
+            if not enabled:
+                await ensure_workflow_not_orchestration(db, code, disabling=True)
             row = await workflow_repo.update(
-                db, code, {"enabled": 1 if body.get("enabled") else 0}
+                db, code, {"enabled": 1 if enabled else 0}
             )
             if row is None:
                 raise ApiError("missing", "工作流不存在", status_code=404)
@@ -316,6 +323,7 @@ def register(app: Any) -> None:
             existing = await workflow_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "工作流不存在", status_code=404)
+            await ensure_workflow_not_orchestration(db, code, disabling=False)
             entry = await record_deletion(
                 db,
                 resource_type="workflow",

@@ -48,6 +48,11 @@ class Agent(Base):
     # 不限定结构」。
     response_schema: Mapped[dict | None] = mapped_column(JSON_COL, default=None)
     extra_params: Mapped[dict | None] = mapped_column(JSON_COL, default=None)
+    # 编排工作流（V4.14）：这个智能体的**默认执行编排**。现代智能体不是一条
+    # 提示词，而是「指令 + 能力 + 编排」的组合——workflow 定义它由哪些步骤、
+    # 哪些条件与审批构成。为空表示它只能被工作流节点引用（节点级智能体），
+    # 不能作为入口直接对话。
+    workflow_code: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     enabled: Mapped[bool] = mapped_column(sa.SmallInteger, default=1)
     version: Mapped[int] = mapped_column(sa.Integer, default=1)
     created_at: Mapped[object] = mapped_column(
@@ -64,6 +69,7 @@ class Agent(Base):
         sa.Index("idx_agent_enabled", "enabled"),
         sa.Index("idx_agent_tenant", "tenant_id"),
         sa.Index("idx_agent_llm_endpoint", "llm_endpoint_code"),
+        sa.Index("idx_agent_workflow", "workflow_code"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover

@@ -16,6 +16,7 @@ from app.repo.agent_repo import agent_repo
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
 from app.repo.skill_repo import skill_repo
+from app.repo.workflow_repo import workflow_repo
 from services.admin_web.routes import api_agents_write
 from services.admin_web.agent_api import agent_payload
 from services.admin_web.api_support import (
@@ -94,6 +95,16 @@ def register(app: Any) -> None:
                         "mcpTools": list(
                             await mcp_tool_repo.list_all(db, tenant_id=tenant_id)
                         ),
+                        # 编排工作流候选（V4.14）：智能体可以绑定一条默认编排，
+                        # 由它决定这个智能体「怎么跑」而不只是「说什么」。
+                        "workflows": [
+                            {
+                                "code": row.code,
+                                "name": row.name,
+                                "enabled": bool(row.enabled),
+                            }
+                            for row in await workflow_repo.list(db, limit=500)
+                        ],
                     },
                 }
             )

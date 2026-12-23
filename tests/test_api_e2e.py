@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import uuid
 
 import httpx
 import pytest
@@ -613,3 +614,60 @@ async def test_node_failure_retries_then_marks_error(
         assert steps and steps[-1].status == "error"
 
 
+
+
+async def test_conversation_entered_by_agent_runs_its_orchestration(
+    client: httpx.AsyncClient, llm: FakeLLM
+):
+    """以智能体为入口开会话：会话绑定的就是它绑定的那条编排工作流（V4.14）。
+
+    智能体不是一条提示词——它带着「编排工作流」。``agent_code`` 建会话时
+    解析出的 ``workflow_id`` 必须与直接按 ``workflow_code`` 建的会话一致，
+    并且真的能按这条编排跑完；没有绑定编排的智能体作为入口要 409 说清楚。
+    """
+    agent_code = f"entry_{uuid.uuid4().hex[:8]}"
+    await _make_agent(client, agent_code, llm)
+    wf = await _make_workflow(client, [agent_code], llm)
+    wf_code = wf["code"]
+
+    bound = await client.put(
+        f"/api/agents/{agent_code}", json={"workflow_code": wf_code}
+    )
+    assert bound.status_code == 200, bound.text
+    assert bound.json()["workflow_code"] == wf_code
+
+    by_agent = await client.post(
+        "/api/conversations", json={"agent_code": agent_code}
+    )
+    assert by_agent.status_code == 201, by_agent.text
+    by_workflow = await client.post(
+        "/api/conversations", json={"workflow_code": wf_code}
+    )
+    assert by_workflow.status_code == 201, by_workflow.text
+    assert by_agent.json()["workflow_id"] == by_workflow.json()["workflow_id"]
+
+    conv = by_agent.json()
+    sent = await client.post(
+        f"/api/conversations/{conv['id']}/messages", json={"content": "走智能体入口"}
+    )
+    assert sent.status_code == 202, sent.text
+    run = await _wait_run_status(sent.json()["run_id"], {"done", "error"})
+    assert run is not None and run.status == "done", "智能体入口的 run 未正常结束"
+
+    # 只有提示词、没绑定编排的智能体不能作为入口，而且要说清楚原因。
+    bare = f"bare_{uuid.uuid4().hex[:8]}"
+    await _make_agent(client, bare, llm)
+    denied = await client.post("/api/conversations", json={"agent_code": bare})
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["code"] == "conflict"
+
+    # 入口二选一：两个都给或都不给都要在参数校验阶段被拒（400 bad_request）。
+    both = await client.post(
+        "/api/conversations",
+        json={"agent_code": agent_code, "workflow_code": wf_code},
+    )
+    assert both.status_code == 400, both.text
+    assert both.json()["code"] == "bad_request"
+    neither = await client.post("/api/conversations", json={})
+    assert neither.status_code == 400, neither.text
+    assert neither.json()["code"] == "bad_request"

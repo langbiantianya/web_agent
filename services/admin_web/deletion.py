@@ -57,7 +57,10 @@ SNAPSHOT_FIELDS: dict[str, tuple[str, ...]] = {
         "tools",
         "tool_policy",
         "skills",
+        "response_format",
+        "response_schema",
         "extra_params",
+        "workflow_code",
         "enabled",
     ),
     "llm_endpoint": (

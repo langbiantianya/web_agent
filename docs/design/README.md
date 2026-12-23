@@ -6,11 +6,12 @@
 
 | 项 | 当前版本 | 状态 |
 | --- | --- | --- |
-| web_agent 主服务 | V4.13 | 基础实现完成 |
+| web_agent 主服务 | V4.14 | 基础实现完成 |
 | 客户端账号与管理账号分离 | V4.11 | 管理面路由迁到 admin-web；客户端账号在数据库层读不到管理域表 |
 | 后台前端迁移（SvelteKit） | V4.10 | **已完成**（阶段 A–E + 收尾）：登录页、业务页、错误页与工作流画布全部由 SvelteKit 渲染，**Python 不再渲染任何前端页面**；客户端验证台也迁到 `services/client_ui`；鉴权与授权仍只在 Python 侧 |
 | admin-ui 改为 SSG，由 admin-web 同源托管 | V4.12 | **已完成**：admin-ui 构建为纯静态站点（预渲染 HTML 壳 + `200.html` 回退），由 admin-web 的 `routes/admin_ui.py` 在 `/admin` 下同源分发；浏览器直接调 `/admin/api/*`，校验全部归后端；admin-ui 不再是独立容器/端口 |
 | Agent 运行时上下文（时间感知 / 裁剪 / 工具收尾） | V4.13 | **已完成**：节点执行时注入一条运行时上下文 system 消息（当前时间 + 知识截止提醒 + 有工具时的使用准则）；上下文裁剪保留全部 system 指令、只裁历史；工具轮次最后一轮用 `tool_choice="none"` 强制收尾 |
+| 智能体工作流化与页面权限树 | V4.14 | **已完成**：`agent.workflow_code` 把智能体绑到一条编排工作流（会话可按 `agent_code` 进入，被绑为编排的工作流不可删/停用）；页面权限配置改为「导航分组 → 页面 → 权限」三层权限树，整树原子保存 |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、JSON Schema、提示词层约束与服务端解析校验已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
@@ -33,7 +34,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [主服务设计索引](../../app/design/README.md) | V1–V4.13 的阅读顺序与章节映射 |
+| [主服务设计索引](../../app/design/README.md) | V1–V4.14 的阅读顺序与章节映射 |
 | [V1：单实例基础版](../../app/design/v1-foundation.md) | 目标、架构、持久化、SSE、线性 Agent 流水线 |
 | [V2：多实例与 LangGraph](../../app/design/v2-multi-instance.md) | Redis Stream/Pub/Sub、租约、LangGraph 替换自研控制流 |
 | [V3：编排、审批、工具与安全](../../app/design/v3-orchestration.md) | DAG、条件边、人工审批、工具闭环、PostgreSQL、敏感内容过滤 |
@@ -51,6 +52,7 @@
 | [V4.11：客户端账号与管理账号的权限域分离](../../app/design/v4.11-account-separation.md) | 路由分域、管理面路由迁到 admin-web、数据库权限域分离与默认权限收回 |
 | [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md) | SvelteKit `adapter-static` 预渲染、`200.html` 回退、`routes/admin_ui.py` 静态分发规则、浏览器直连 `/admin/api/*`、校验全部归后端、单容器部署 |
 | [V4.13：Agent 运行时上下文与工具闭环收尾](../../app/design/v4.13-agent-runtime-context.md) | 节点级运行时上下文（当前时间、知识截止提醒、工具使用准则）、system 指令不被裁剪、最后一轮 `tool_choice="none"` 强制收尾 |
+| [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md) | `agent.workflow_code` 编排绑定与 `agent_code` 会话入口、被绑工作流不可删/停用；页面权限三级树（导航分组 → 页面 → 权限）、三态半选与整树原子保存 |
 
 ### studio 服务
 
@@ -102,6 +104,7 @@
 | V4.11 | 客户端账号与管理账号的权限域分离：管理面路由迁到 admin-web、客户端库账号收回管理域表权限 | 客户端进程不再挂载管理面路由；两个数据库账号各管一域；存量无主会话收紧为必填并配迁移工具 | 已完成 |
 | V4.12 | admin-ui 改为纯静态站点（SvelteKit SSG），静态产物随 admin-web 镜像同源分发；浏览器直连 `/admin/api/*`，原前端复制的校验全部归后端 | admin-ui 不再是独立 Node 容器/网关；不再需要 `ORIGIN` / `ADMIN_API_BASE_URL` / `ADMIN_ALLOWED_ORIGINS`；页面地址回的是构建产物原文（无扩展名回退 `200.html`） | 已完成 |
 | V4.13 | Agent 运行时上下文（当前时间、知识截止提醒、工具使用准则）、裁剪保留全部 system 指令、工具轮次最后一轮 `tool_choice="none"` 强制收尾 | 不再只靠 `system_prompt` 静态文本；`now` 工具从「要勾才有」变成「总是知道现在」；技能与 JSON 契约不再被上下文裁剪裁掉；最后一轮从「希望别要工具」变成「不许要工具」 | 已完成 |
+| V4.14 | 智能体工作流化（`agent.workflow_code` 绑定编排、`agent_code` 会话入口、被绑工作流不可删/停用）与页面权限树（导航分组 → 页面 → 权限，三态半选、整树原子保存） | 智能体从「一条提示词」变成「指令 + 能力 + 编排」；页面权限配置换成常见 admin 后台的权限树形态，整棵树一次保存、校验全在后端 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -170,6 +173,7 @@
 | 迁移后台前端、管理面 JSON API 或后台主题与 i18n | [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md) |
 | admin-ui 的 SSG 构建、静态分发规则与「校验归后端」 | [V4.12](../../app/design/v4.12-admin-ui-ssg.md) |
 | Agent 的时间感知、上下文裁剪、工具轮次收尾 | [V4.13](../../app/design/v4.13-agent-runtime-context.md) |
+| 智能体绑定编排工作流、按智能体开会话，或后台页面权限树 | [V4.14](../../app/design/v4.14-agent-workflow-and-permission-tree.md) |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |
 

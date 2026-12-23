@@ -82,6 +82,21 @@ class AgentRepo:
         rows = await db.scalars(sa.select(Agent).where(Agent.code.in_(set(codes))))
         return {a.code: a for a in rows}
 
+    async def agents_binding_workflow(
+        self, db: AsyncSession, workflow_code: str
+    ) -> list[str]:
+        """列出把指定工作流绑定为「编排」的 Agent code（V4.14）。
+
+        删/停一条工作流之前要问一句「有没有智能体拿它当默认编排」——删了之后
+        那个智能体的入口会变成 409，与其事到临头报错，不如在管理面就拦下。
+        """
+        rows = await db.scalars(
+            sa.select(Agent.code)
+            .where(Agent.workflow_code == workflow_code)
+            .order_by(Agent.code)
+        )
+        return list(rows)
+
     async def count_for_llm_endpoint(
         self, db: AsyncSession, llm_endpoint_code: str
     ) -> int:

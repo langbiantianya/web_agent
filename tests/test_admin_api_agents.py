@@ -315,3 +315,62 @@ async def test_agent_rows_are_tenant_scoped() -> None:
             assert row.get("tenantId") in (None, "")
     finally:
         await _cleanup(client, endpoint_code)
+
+async def test_agent_binds_orchestration_workflow() -> None:
+    """智能体可以绑定编排工作流（V4.14）：保存、回读、字段级报错、解绑。"""
+    from app.repo.workflow_repo import workflow_repo
+
+    client, endpoint_code = await _client()
+    code = f"orch-{uuid.uuid4().hex[:8]}"
+    wf_code = f"wf-{uuid.uuid4().hex[:8]}"
+    try:
+        async with AdminSessionLocal() as db:
+            await workflow_repo.create(
+                db,
+                code=wf_code,
+                name="编排工作流",
+                description="",
+                definition={"nodes": [{"id": "n1", "agentCode": "placeholder"}]},
+                enabled=1,
+            )
+            await db.commit()
+
+        created = await client.post(
+            "/admin/api/agents",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "name": "Orchestrated",
+                "systemPrompt": "hi",
+                "llmEndpointCode": endpoint_code,
+                "workflowCode": wf_code,
+                "enabled": True,
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["item"]["workflowCode"] == wf_code
+
+        listed = (await client.get("/admin/api/agents")).json()
+        assert any(row["code"] == wf_code for row in listed["options"]["workflows"])
+
+        bad = await client.put(
+            f"/admin/api/agents/{code}",
+            headers=_headers(client),
+            json={"workflowCode": "no-such-workflow"},
+        )
+        assert bad.status_code == 400, bad.text
+        assert "workflow_code" in bad.json()["fieldErrors"]
+
+        cleared = await client.put(
+            f"/admin/api/agents/{code}",
+            headers=_headers(client),
+            json={"workflowCode": None},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["item"]["workflowCode"] == ""
+        async with AdminSessionLocal() as db:
+            row = await agent_repo.get_by_code(db, code)
+            assert row is not None
+            assert row.workflow_code is None
+    finally:
+        await _cleanup(client, endpoint_code)

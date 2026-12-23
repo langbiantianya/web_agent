@@ -68,6 +68,8 @@ export interface AdminAgent {
 	/** 输出格式与 JSON Schema 由后端严格校验；表单提交原始值，前端不复制校验规则。 */
 	responseFormat: string;
 	responseSchema: unknown;
+	/** 编排工作流（V4.14）：空串表示这个智能体还没绑定编排。 */
+	workflowCode: string;
 	enabled: boolean;
 	createdAt: string | null;
 	updatedAt: string | null;
@@ -79,6 +81,7 @@ export interface AgentOptions {
 	skills: { code: string; name: string }[];
 	mcpServers: { code: string; name: string }[];
 	mcpTools: string[];
+	workflows: { code: string; name: string; enabled: boolean }[];
 }
 
 /** 列表分页参数。 */
@@ -109,6 +112,7 @@ export interface AgentInput {
 	skills: string[];
 	responseFormat: string;
 	responseSchema: unknown;
+	workflowCode: string;
 	enabled: boolean;
 }
 
@@ -365,11 +369,38 @@ export interface AccessPageItem {
 	bindings: PermissionBinding[];
 }
 
-/** 页面权限矩阵响应。 */
+/** 权限树叶子：某个页面可绑定的一条权限（``对象.操作``）。 */
+export interface PermissionTreeLeaf {
+	id: string;
+	object: string;
+	action: string;
+	description: string;
+	/** 当前管理员能不能绑这条权限（不能绑的叶子在前端置灰）。 */
+	bindable: boolean;
+}
+
+/** 权限树里的一个页面。 */
+export interface PermissionTreePage {
+	code: string;
+	title: string;
+	route: string;
+	critical: boolean;
+	permissions: PermissionTreeLeaf[];
+}
+
+/** 权限树的一个导航分组（模块）。 */
+export interface PermissionTreeGroup {
+	key: string;
+	label: string;
+	pages: PermissionTreePage[];
+}
+
+/** 页面权限矩阵响应（V4.14 起附带三层权限树 ``tree``）。 */
 export interface AccessPagesPayload {
 	items: AccessPageItem[];
 	permissionOptions: PermissionOption[];
 	tenantOptions: string[];
+	tree: PermissionTreeGroup[];
 }
 
 /** 组件权限矩阵里的一行。 */

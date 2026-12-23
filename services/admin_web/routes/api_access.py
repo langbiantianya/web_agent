@@ -34,6 +34,7 @@ from services.admin_web.api_support import (
     json_response,
     read_json_body,
 )
+from services.admin_web.access_tree import permission_tree, save_permission_tree
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.registry import page_spec
 from services.admin_web.access_api import (
@@ -129,6 +130,11 @@ def register(app: Any) -> None:
                     "items": items,
                     "permissionOptions": permission_catalog(bindable),
                     "tenantOptions": await available_tenants(db, principal, rows),
+                    # 权限树（V4.14）：导航分组 → 页面 → 权限。前端页面按它渲染
+                    # 三态复选框树；``items`` / ``permissionOptions`` 保留给旧调用方。
+                    "tree": permission_tree(
+                        definitions, {f"{name}.{action}" for name, action in bindable}
+                    ),
                 }
             )
         finally:
@@ -233,5 +239,28 @@ def register(app: Any) -> None:
                     }
                 }
             )
+        finally:
+            await db.close()
+
+    @app.put("/admin/api/access/pages")
+    @api_route
+    async def api_access_pages_save_tree(request: Request):
+        """按权限树整棵保存某个租户范围的页面权限（V4.14）。
+
+        请求体：``{"tenantId": 范围, "pages": {"页面 code": ["对象.操作", ...]}}``。
+        语义与原子性（先全量校验、后写库）都在
+        :func:`services.admin_web.access_tree.save_permission_tree` 里。
+        """
+        db, principal, _csrf = await authorize(
+            request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
+        )
+        try:
+            body = await read_json_body(request)
+            tenant_id = resolve_tenant(principal, body.get("tenantId"))
+            saved = await save_permission_tree(
+                db, principal, tenant_id, body.get("pages")
+            )
+            await db.commit()
+            return json_response({"saved": saved})
         finally:
             await db.close()

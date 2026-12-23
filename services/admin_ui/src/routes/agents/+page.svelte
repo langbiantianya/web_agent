@@ -19,6 +19,10 @@
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
+	/** 工作流 code → 名称，列表里显示人读的名字。 */
+	const workflowNames = $derived(
+		new Map(payload.options.workflows.map((workflow) => [workflow.code, workflow.name]))
+	);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'agents.sort.default') },
 		{ value: 'name', label: t(locale, 'agents.sort.name') },
@@ -43,6 +47,7 @@
 			skills: fieldList(fd, 'skills'),
 			responseFormat: fieldText(fd, 'responseFormat'),
 			responseSchema: fieldText(fd, 'responseSchema'),
+			workflowCode: fieldText(fd, 'workflowCode'),
 			enabled: fieldOn(fd, 'enabled')
 		};
 	}
@@ -141,6 +146,7 @@
 							<th class="pb-2 pr-4">{t(locale, 'agents.column.endpoint')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'common.model')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'agents.column.response')}</th>
+							<th class="pb-2 pr-4">{t(locale, 'agents.column.workflow')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'common.actions')}</th>
 						</tr>
 					</thead>
@@ -153,6 +159,11 @@
 								<td class="py-2 pr-4">{item.model || '—'}</td>
 								<td class="py-2 pr-4">
 									{t(locale, `agents.responseFormat.${item.responseFormat}` as 'agents.responseFormat.text')}
+								</td>
+								<td class="py-2 pr-4">
+									{item.workflowCode
+										? (workflowNames.get(item.workflowCode) ?? item.workflowCode)
+										: '—'}
 								</td>
 								<td class="py-2 pr-4">
 									<div class="flex items-center gap-2">
@@ -224,6 +235,26 @@
 					required
 					error={fieldErrors.systemPrompt}
 				/>
+				<label class="flex flex-col gap-1 text-sm">
+					<span class="font-medium">{t(locale, 'agents.field.workflow')}</span>
+					<select
+						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+						name="workflowCode"
+					>
+						<option value="" selected={!editing.workflowCode}>
+							{t(locale, 'agents.workflow.none')}
+						</option>
+						{#each payload.options.workflows as workflow (workflow.code)}
+							<option value={workflow.code} selected={workflow.code === editing.workflowCode}>
+								{workflow.name}（{workflow.code}）
+							</option>
+						{/each}
+					</select>
+					<span class="text-xs text-ink-muted">{t(locale, 'agents.workflow.hint')}</span>
+					{#if fieldErrors.workflow_code}
+						<span class="text-xs text-danger">{fieldErrors.workflow_code}</span>
+					{/if}
+				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'agents.field.endpoint')}</span>
 					<select
@@ -359,6 +390,22 @@
 					required
 					error={fieldErrors.systemPrompt}
 				/>
+				<label class="flex flex-col gap-1 text-sm">
+					<span class="font-medium">{t(locale, 'agents.field.workflow')}</span>
+					<select
+						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+						name="workflowCode"
+					>
+						<option value="">{t(locale, 'agents.workflow.none')}</option>
+						{#each payload.options.workflows as workflow (workflow.code)}
+							<option value={workflow.code}>{workflow.name}（{workflow.code}）</option>
+						{/each}
+					</select>
+					<span class="text-xs text-ink-muted">{t(locale, 'agents.workflow.hint')}</span>
+					{#if fieldErrors.workflow_code}
+						<span class="text-xs text-danger">{fieldErrors.workflow_code}</span>
+					{/if}
+				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'agents.field.endpoint')}</span>
 					<select

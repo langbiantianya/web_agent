@@ -119,3 +119,34 @@ def workflow_payload(row: Any, *, include_definition: bool = False) -> dict[str,
     if include_definition:
         payload["definition"] = row.definition or {}
     return payload
+
+
+async def ensure_workflow_not_orchestration(
+    db: Any, code: str, *, disabling: bool
+) -> None:
+    """工作流被智能体绑成「编排」时不能删、也不能停用（V4.14）。
+
+    现代智能体是「指令 + 能力 + 编排」的组合，``agent.workflow_code`` 指的
+    就是它的默认编排。删掉或停用它，那个智能体的入口立刻 409——与其等用户
+    撞上，不如在管理面直接拦下来并说清是谁在用它。
+
+    Args:
+        db: 请求级 AsyncSession。
+        code: 工作流 code。
+        disabling: True 表示这次动作是「停用」，否则是「删除」（只影响文案）。
+
+    Raises:
+        ApiError: 存在绑定的智能体（409 ``workflow_in_use``）。
+    """
+    from app.repo.agent_repo import agent_repo
+    from services.admin_web.api_support import ApiError
+
+    bound = await agent_repo.agents_binding_workflow(db, code)
+    if not bound:
+        return
+    verb = "停用" if disabling else "删除"
+    raise ApiError(
+        "workflow_in_use",
+        f"该工作流正被智能体绑定为编排（{'、'.join(bound)}），不能{verb}",
+        status_code=409,
+    )

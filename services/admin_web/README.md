@@ -96,11 +96,19 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 解析、权限目录投影。四组端点各写一遍解析逻辑，迟早会在「跨租户」这条线上
 出现不一致——而漂移方向通常是放行。
 
+权限树（V4.14）的投影与整树保存在 `services/admin_web/access_tree.py`：
+`permission_tree()` 把页面定义组织成「导航分组 → 页面 → 权限」三层，
+`save_permission_tree()` 先全量校验再写库（`PUT /admin/api/access/pages`）。
+拆出来既守住 350 行上限，也让「树里哪些叶子可绑」与保存时的
+`may_bind_permissions` 同源。工作流侧的对应守卫是
+`workflow_api_support.ensure_workflow_not_orchestration()`：被智能体绑成
+编排的工作流不能删、不能停用（409 `workflow_in_use`）。
+
 失败一律是 JSON：`{"code": "<机器码>", "message": "<给人看的话>",
 "fieldErrors": {...}}`。机器码稳定（`unauthorized` / `invalid_csrf` /
 `not_found` / `duplicate` / `missing` / `invalid_input` / `agent_in_use` /
-`endpoint_in_use` / `in_use`），前端据此决定提示、重试还是跳登录页，
-**不去解析文案**。
+`endpoint_in_use` / `in_use` / `workflow_in_use`），前端据此决定提示、重试还是
+跳登录页，**不去解析文案**。
 
 **画布的数据端点**（画布 DOM 与交互在 SvelteKit 里）：
 
@@ -191,8 +199,9 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 调 `/admin/api/*` 拉取（页面的行为描述保留在这里，便于对照）。
 
 - `/admin/`：概览。
-- `/admin/access/pages`：按页面展示推荐权限、全局默认和租户覆盖；权限使用
-  可勾选矩阵编辑，租户覆盖可显式重置为全局默认。
+- `/admin/access/pages`：权限树（导航分组 → 页面 → 权限，V4.14）；三态勾选与
+  父子联动，整树一次保存（`PUT /admin/api/access/pages`）；租户范围下清空
+  某页 = 删掉覆盖、回落全局默认。
 - `/admin/access/components`：按页面分组管理组件权限，权限使用矩阵编辑；
   表格、编辑器、操作按钮和表单可分别配置租户覆盖与回退。
 - `/admin/access/roles`：按角色展示权限矩阵、作用域、成员和被映射数量；

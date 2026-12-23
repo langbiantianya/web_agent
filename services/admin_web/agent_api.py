@@ -20,6 +20,7 @@ from app.core.tools import normalize_tool_names
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.mcp_repo import mcp_tool_repo
 from app.repo.skill_repo import skill_repo
+from app.repo.workflow_repo import workflow_repo
 
 
 def agent_payload(row: Any) -> dict[str, Any]:
@@ -35,6 +36,8 @@ def agent_payload(row: Any) -> dict[str, Any]:
         "skills": list(row.skills or []),
         "responseFormat": row.response_format or "text",
         "responseSchema": row.response_schema,
+        # 编排工作流（V4.14）：空串表示「未绑定编排」。
+        "workflowCode": row.workflow_code or "",
         "enabled": bool(row.enabled),
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
@@ -86,6 +89,13 @@ async def resolve_agent_values(
             db, tenant_id=tenant_id, only_enabled=True
         )
         values["tools"] = normalize_tool_names(body.get("tools"), mcp_names)
+
+    if wanted("workflowCode"):
+        # 编排工作流：必须指向已存在的工作流；空串/None = 解绑。
+        workflow_code = str(body.get("workflowCode") or "").strip()
+        if workflow_code and await workflow_repo.get_by_code(db, workflow_code) is None:
+            raise ValueError("invalid_workflow_binding")
+        values["workflow_code"] = workflow_code or None
 
     if wanted("responseFormat"):
         values["response_format"] = parse_response_format(body.get("responseFormat"))

@@ -56,6 +56,8 @@ class AgentBase(BaseModel):
     # 不限定结构」。
     response_schema: dict | None = None
     extra_params: dict | None = None
+    # 编排工作流（V4.14）：这个智能体的默认执行编排。空表示只做节点级智能体。
+    workflow_code: str | None = Field(default=None, max_length=64)
     enabled: bool = True
 
     @field_validator("response_schema")
@@ -99,6 +101,8 @@ class AgentUpdate(BaseModel):
     # 显式传 ``null`` 表示「清空结构要求」，不传表示「保持原样」。
     response_schema: dict | None = None
     extra_params: dict | None = None
+    # 显式传 ``null`` 表示「解绑编排」；不传表示保持原样。
+    workflow_code: str | None = Field(default=None, max_length=64)
     enabled: bool | None = None
 
     @field_validator("response_schema")
@@ -131,6 +135,7 @@ class AgentOut(ORMBase):
     response_format: str = "text"
     response_schema: dict | None = None
     extra_params: dict | None = None
+    workflow_code: str | None = None
     enabled: bool
     version: int
     has_api_key: bool = False

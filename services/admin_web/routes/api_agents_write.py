@@ -91,6 +91,7 @@ def register(app: Any) -> None:
                 skills=payload.skills,
                 response_format=payload.response_format,
                 response_schema=payload.response_schema,
+                workflow_code=payload.workflow_code,
                 enabled=1 if payload.enabled else 0,
             )
             await audit_principal_action(
@@ -129,6 +130,9 @@ def register(app: Any) -> None:
             if "response_schema" in fields and fields["response_schema"] is None:
                 # 显式传 null = 「不限定结构」，要真的写 NULL。
                 fields["response_schema"] = CLEAR
+            if "workflow_code" in fields and fields["workflow_code"] is None:
+                # 显式传 null / 空串 = 「解绑编排」，同样要真的写 NULL。
+                fields["workflow_code"] = CLEAR
             if "enabled" in fields:
                 fields["enabled"] = 1 if fields["enabled"] else 0
             row = await agent_repo.update(db, code, fields, tenant_id=tenant_id)

@@ -242,3 +242,71 @@ async def test_workflow_list_requires_authentication() -> None:
 
     assert response.status_code == 401
     assert response.json()["code"] == "unauthorized"
+
+
+async def test_workflow_bound_as_orchestration_is_protected() -> None:
+    """被智能体绑成编排的工作流不能删、不能停用（V4.14）。
+
+    否则那个智能体的入口会立刻 409——与其等用户撞上，不如在管理面拦下。
+    """
+    client = await _client()
+    code = f"wf-{uuid.uuid4().hex[:8]}"
+    agent_code = f"agent-{uuid.uuid4().hex[:8]}"
+    try:
+        async with AdminSessionLocal() as db:
+            await workflow_repo.create(
+                db,
+                code=code,
+                name="编排",
+                description="",
+                definition={"nodes": [{"id": "n1", "agentCode": "placeholder"}]},
+                enabled=1,
+            )
+            await agent_repo.create(
+                db,
+                code=agent_code,
+                tenant_id=None,
+                name="入口智能体",
+                description="",
+                system_prompt="hi",
+                model="m",
+                llm_endpoint_code="",
+                base_url="",
+                api_key_cipher="",
+                tools=[],
+                skills=[],
+                workflow_code=code,
+                enabled=1,
+            )
+            await db.commit()
+
+        blocked_delete = await client.delete(
+            f"/admin/api/workflows/{code}", headers=_headers(client)
+        )
+        assert blocked_delete.status_code == 409, blocked_delete.text
+        assert blocked_delete.json()["code"] == "workflow_in_use"
+
+        blocked_toggle = await client.post(
+            f"/admin/api/workflows/{code}/toggle",
+            headers=_headers(client),
+            json={"enabled": False},
+        )
+        assert blocked_toggle.status_code == 409, blocked_toggle.text
+        assert blocked_toggle.json()["code"] == "workflow_in_use"
+
+        blocked_put = await client.put(
+            f"/admin/api/workflows/{code}",
+            headers=_headers(client),
+            json={"enabled": False},
+        )
+        assert blocked_put.status_code == 409, blocked_put.text
+
+        # 启用方向不拦：绑着编排不等于不能把它打开。
+        allowed = await client.post(
+            f"/admin/api/workflows/{code}/toggle",
+            headers=_headers(client),
+            json={"enabled": True},
+        )
+        assert allowed.status_code == 200, allowed.text
+    finally:
+        await client.aclose()

@@ -99,7 +99,7 @@ npm run dev
 
 ```bash
 npm run check   # svelte-kit sync + svelte-check
-npm run test    # vitest（paths / i18n / LLM 预设 / 画布 DOM 契约）
+npm run test    # vitest（paths / i18n / LLM 预设 / 画布 DOM 契约 / 权限树）
 npm run build   # 生产构建（SSG）
 ```
 
@@ -119,8 +119,9 @@ src/
 │   ├── paths.ts               # /admin 前缀与 appPath / pythonPath
 │   ├── types.ts               # 与 /admin/api/* 对齐的类型
 │   ├── llm-presets.ts         # LLM 服务商预设
+│   ├── permission-tree.ts     # 权限树三态与联动（纯函数，vitest 直接钉住）
 │   ├── workflow-editor.css    # 画布样式
-│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field …）
+│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field / PermissionTree / TriCheckbox …）
 ├── routes/
 │   ├── +layout.ts             # 读 locale Cookie、装载会话、写 CSRF 内存令牌
 │   ├── +layout.svelte         # 壳层（侧栏 + 顶栏）；登录页 bare 布局
@@ -160,6 +161,7 @@ Agent、LLM 端点、MCP 服务器、工作流与平台超级管理员的删除�
 ## 相关文档
 
 - [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md)（页面迁入 SvelteKit、管理面 JSON API 契约）
-- [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md)（本轮：静态站点、后端校验归位）
+- [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md)（静态站点、后端校验归位）
+- [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md)（权限树页面与智能体页的编排工作流字段）
 - [services/admin_web/README.md](../admin_web/README.md)：API、鉴权与静态分发
 - [deploy/README.md](../../deploy/README.md)：端口与反向代理

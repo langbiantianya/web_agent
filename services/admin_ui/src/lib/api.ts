@@ -674,12 +674,28 @@ export async function loadAccessPages(): Promise<AccessPagesPayload> {
 	return await adminFetch<AccessPagesPayload>('/admin/api/access/pages');
 }
 
-/** 保存某个租户范围下的页面权限绑定。 */
+/** 保存某个租户范围下的页面权限绑定（单页，旧入口）。 */
 export async function saveAccessPage(
 	pageCode: string,
 	input: { tenantId: string | null; permissions: string[]; operation?: string }
 ): Promise<void> {
 	await adminFetch(`/admin/api/access/pages/${encodeURIComponent(pageCode)}`, {
+		method: 'PUT',
+		body: JSON.stringify(input)
+	});
+}
+
+/**
+ * 按权限树整棵保存某个租户范围的页面权限（V4.14）。
+ *
+ * ``pages`` 是「页面 code → 权限 id 数组」：全局范围下空数组 = 该页不绑定任何
+ * 权限（关键页面会被后端拒绝）；租户范围下空数组 = 删掉该租户的覆盖、回落全局。
+ */
+export async function saveAccessPages(input: {
+	tenantId: string | null;
+	pages: Record<string, string[]>;
+}): Promise<void> {
+	await adminFetch('/admin/api/access/pages', {
 		method: 'PUT',
 		body: JSON.stringify(input)
 	});

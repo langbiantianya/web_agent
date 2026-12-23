@@ -1,11 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Panel from '../../../lib/components/Panel.svelte';
-	import PermissionPicker from '../../../lib/components/PermissionPicker.svelte';
+	import PermissionTree from '../../../lib/components/PermissionTree.svelte';
 	import { t, type Locale } from '#lib/i18n';
-	import { saveAccessPage } from '#lib/api';
-	import { actionName, fieldList, fieldText, formFailure, type FormState } from '#lib/load';
+	import { saveAccessPages } from '#lib/api';
+	import { formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
+	import {
+		selectedCount,
+		selectionFromBindings,
+		selectionPayload,
+		type TreeSelection
+	} from '#lib/permission-tree';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -13,18 +19,14 @@
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
 	const session = $derived(data.session);
-	const editing = $derived(
-		payload.items.find((item) => item.code === data.editing) ?? null
-	);
+	const isSuperAdmin = $derived(Boolean(session?.principal.isPlatformSuperAdmin));
 
 	/** 当前选中的生效范围；空串代表全局。 */
 	let scope = $state('');
-	/** 当前选中的权限集合。 */
-	let permissions = $state<string[]>([]);
+	/** 权限树上的选中态：页面 code → 已勾选的权限 id。 */
+	let selected = $state<TreeSelection>({});
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
-
-	const isSuperAdmin = $derived(Boolean(session?.principal.isPlatformSuperAdmin));
 
 	/** 可选的生效范围：平台超级管理员可以写全局与各租户。 */
 	const scopeOptions = $derived.by(() => {
@@ -35,7 +37,7 @@
 		return isSuperAdmin ? [{ value: '', label: t(locale, 'common.globalScope') }, ...tenants] : tenants;
 	});
 
-	/** 某范围内已绑定的权限。 */
+	/** 某范围内**显式**绑定的权限（租户没有覆盖时是空的，代表回落到全局）。 */
 	function bindingsOf(code: string, scopeValue: string): string[] {
 		const item = payload.items.find((entry) => entry.code === code);
 		const binding = item?.bindings.find(
@@ -50,43 +52,28 @@
 		return session?.principal.tenantId ?? '';
 	}
 
-	$effect(() => {
-		const code = data.editing;
-		const initial = defaultScope();
-		scope = initial;
-		permissions = code ? bindingsOf(code, initial) : [];
-	});
+	function applyScope(value: string): void {
+		scope = value;
+		selected = selectionFromBindings(payload.tree, (code) => bindingsOf(code, value));
+	}
 
 	$effect(() => {
 		void data.payload;
 		formState = null;
+		applyScope(defaultScope());
 	});
 
-	/** 切换生效范围时，换成那个范围上的绑定。 */
-	function onScopeChange(value: string): void {
-		scope = value;
-		permissions = editing ? bindingsOf(editing.code, value) : [];
-	}
+	const count = $derived(selectedCount(payload.tree, selected));
+	const isTenantScope = $derived(scope !== '');
 
-	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
-
-	async function onSubmit(event: SubmitEvent) {
-		const form = event.target;
-		if (!(form instanceof HTMLFormElement)) return;
-		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
-		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
-		event.preventDefault();
+	async function onSave(): Promise<void> {
 		if (busy) return;
-		const action = actionName(event, form);
-		const fd = new FormData(form);
-		const tenantId = fieldText(fd, 'tenantId');
 		busy = true;
 		formState = null;
 		try {
-			await saveAccessPage(fieldText(fd, 'pageCode'), {
-				tenantId: tenantId === '' ? null : tenantId,
-				permissions: action === 'reset' ? [] : fieldList(fd, 'permissions'),
-				...(action === 'reset' ? { operation: 'reset' } : {})
+			await saveAccessPages({
+				tenantId: scope === '' ? null : scope,
+				pages: selectionPayload(payload.tree, selected)
 			});
 			await goto(appPath('/access/pages'), { invalidateAll: true });
 		} catch (cause) {
@@ -101,7 +88,7 @@
 	<title>{t(locale, 'access.pages.title')} · web_agent</title>
 </svelte:head>
 
-<section class="flex flex-col gap-4" onsubmit={onSubmit}>
+<section class="flex flex-col gap-4">
 	<header class="flex flex-col gap-1">
 		<h1 class="text-2xl font-semibold">{t(locale, 'access.pages.title')}</h1>
 		<p class="text-sm text-ink-muted">{t(locale, 'access.pages.description')}</p>
@@ -114,100 +101,43 @@
 	{/if}
 
 	<Panel>
-		<div class="overflow-x-auto">
-			<table class="w-full min-w-[720px] text-left text-sm">
-				<thead class="text-xs uppercase tracking-wider text-ink-muted">
-					<tr>
-						<th class="pb-2 pr-4">{t(locale, 'common.name')}</th>
-						<th class="pb-2 pr-4">{t(locale, 'access.pages.column.scope')}</th>
-						<th class="pb-2 pr-4">{t(locale, 'access.pages.column.permissions')}</th>
-						<th class="pb-2 pr-4">{t(locale, 'common.actions')}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each payload.items as item (item.code)}
-						<tr class="border-t border-line">
-							<td class="py-2 pr-4">
-								<span class="font-medium">{item.title}</span>
-								<span class="block font-mono text-xs text-ink-muted">{item.code}</span>
-								{#if item.critical}
-									<span class="mt-1 inline-block rounded-card bg-surface px-2 py-0.5 text-xs text-ink-muted">
-										{t(locale, 'access.pages.critical')}
-									</span>
-								{/if}
-							</td>
-							<td class="py-2 pr-4 text-xs text-ink-muted">
-								{#each item.bindings as binding (String(binding.tenantId))}
-									<span class="block">
-										{binding.tenantId ?? t(locale, 'common.globalScope')}
-									</span>
-								{:else}
-									<span>—</span>
-								{/each}
-							</td>
-							<td class="py-2 pr-4">
-								{#each item.bindings as binding (String(binding.tenantId))}
-									<div class="mb-1 flex flex-wrap gap-1">
-										{#each binding.permissions as permission (permission)}
-											<span class="rounded-card border border-line px-2 py-0.5 font-mono text-xs">
-												{permission}
-											</span>
-										{/each}
-									</div>
-								{/each}
-							</td>
-							<td class="py-2 pr-4">
-								<a
-									class="rounded-card border border-line px-2 py-1 text-xs"
-									href="?edit={encodeURIComponent(item.code)}"
-								>
-									{t(locale, 'common.edit')}
-								</a>
-							</td>
-						</tr>
+		<div class="flex flex-wrap items-end gap-3">
+			<label class="flex flex-col gap-1 text-sm">
+				<span class="font-medium">{t(locale, 'access.pages.column.scope')}</span>
+				<select
+					class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+					name="tenantId"
+					value={scope}
+					onchange={(event) => applyScope(event.currentTarget.value)}
+				>
+					{#each scopeOptions as option (option.value)}
+						<option value={option.value}>{option.label}</option>
 					{/each}
-				</tbody>
-			</table>
+				</select>
+			</label>
+			<p class="text-xs text-ink-muted">
+				{t(locale, 'access.pages.tree.hint')}
+			</p>
+			{#if isTenantScope}
+				<p class="text-xs text-ink-muted">{t(locale, 'access.pages.tree.tenantHint')}</p>
+			{/if}
 		</div>
 	</Panel>
 
-	{#if editing}
-		<Panel title={editing.title}>
-			<form class="flex flex-col gap-4" method="POST" action="?/save">
-				<input type="hidden" name="pageCode" value={editing.code} />
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="font-medium">{t(locale, 'access.pages.column.scope')}</span>
-					<select
-						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-						name="tenantId"
-						value={scope}
-						onchange={(event) => onScopeChange(event.currentTarget.value)}
-					>
-						{#each scopeOptions as option (option.value)}
-							<option value={option.value}>{option.label}</option>
-						{/each}
-					</select>
-				</label>
-				<PermissionPicker options={payload.permissionOptions} bind:selected={permissions} />
-				{#if fieldErrors.permissions}
-					<p class="text-xs text-danger">{fieldErrors.permissions}</p>
-				{/if}
-				<div class="flex gap-2">
-					<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
-						{t(locale, 'common.save')}
-					</button>
-					<button
-						class="rounded-card border border-line px-3 py-2 text-sm"
-						type="submit"
-						formaction="?/reset"
-					>
-						{t(locale, 'common.reset')}
-					</button>
-					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/access/pages">
-						{t(locale, 'common.cancel')}
-					</a>
-				</div>
-			</form>
-		</Panel>
-	{/if}
+	<Panel>
+		<PermissionTree tree={payload.tree} bind:selected disabled={busy} />
+		<div class="mt-4 flex flex-wrap items-center gap-3">
+			<button
+				class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink disabled:opacity-60"
+				type="button"
+				disabled={busy}
+				onclick={onSave}
+			>
+				{t(locale, 'common.save')}
+			</button>
+			<span class="text-xs text-ink-muted">
+				{t(locale, 'access.pages.tree.selected', { count })}
+			</span>
+		</div>
+	</Panel>
 </section>

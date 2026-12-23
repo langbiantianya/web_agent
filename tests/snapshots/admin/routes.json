@@ -362,6 +362,13 @@
   },
   {
     "methods": [
+      "PUT"
+    ],
+    "name": "api_access_pages_save_tree",
+    "path": "/admin/api/access/pages"
+  },
+  {
+    "methods": [
       "GET",
       "HEAD"
     ],

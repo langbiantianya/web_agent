@@ -113,6 +113,7 @@ export type MessageKey =
 	| 'agents.description'
 	| 'agents.column.endpoint'
 	| 'agents.column.response'
+	| 'agents.column.workflow'
 	| 'agents.field.code'
 	| 'agents.field.name'
 	| 'agents.field.description'
@@ -123,10 +124,13 @@ export type MessageKey =
 	| 'agents.field.skills'
 	| 'agents.field.responseFormat'
 	| 'agents.field.responseSchema'
+	| 'agents.field.workflow'
 	| 'agents.field.enabled'
 	| 'agents.responseFormat.text'
 	| 'agents.responseFormat.json'
 	| 'agents.responseSchema.hint'
+	| 'agents.workflow.none'
+	| 'agents.workflow.hint'
 	| 'agents.sort.default'
 	| 'agents.sort.name'
 	| 'agents.sort.code'
@@ -254,6 +258,9 @@ export type MessageKey =
 	| 'access.pages.column.permissions'
 	| 'access.pages.column.scope'
 	| 'access.pages.critical'
+	| 'access.pages.tree.hint'
+	| 'access.pages.tree.tenantHint'
+	| 'access.pages.tree.selected'
 	| 'access.components.title'
 	| 'access.components.description'
 	| 'access.components.column.page'
@@ -549,6 +556,7 @@ const EN: Record<MessageKey, string> = {
 		'Each agent picks a configured LLM connection and binds skills and tools explicitly.',
 	'agents.column.endpoint': 'LLM connection',
 	'agents.column.response': 'Output',
+	'agents.column.workflow': 'Orchestration workflow',
 	'agents.field.code': 'Code',
 	'agents.field.name': 'Name',
 	'agents.field.description': 'Description',
@@ -559,10 +567,14 @@ const EN: Record<MessageKey, string> = {
 	'agents.field.skills': 'Skills',
 	'agents.field.responseFormat': 'Output format',
 	'agents.field.responseSchema': 'JSON schema',
+	'agents.field.workflow': 'Orchestration workflow',
 	'agents.field.enabled': 'Enabled',
 	'agents.responseFormat.text': 'Plain text',
 	'agents.responseFormat.json': 'JSON',
 	'agents.responseSchema.hint': 'Leave blank for any JSON value.',
+	'agents.workflow.none': 'No orchestration workflow',
+	'agents.workflow.hint':
+		'An agent runs its bound workflow when used as a conversation entry. A workflow node can still reference the agent by code.',
 	'agents.sort.default': 'Default',
 	'agents.sort.name': 'Name',
 	'agents.sort.code': 'Code',
@@ -593,6 +605,11 @@ const EN: Record<MessageKey, string> = {
 	'access.pages.column.permissions': 'Permissions',
 	'access.pages.column.scope': 'Scope',
 	'access.pages.critical': 'Critical page',
+	'access.pages.tree.hint':
+		'Tick a group or page to select all its bindable permissions; a half-ticked box means partially selected.',
+	'access.pages.tree.tenantHint':
+		'Unticking every permission of a page and saving removes the tenant override and falls back to the global binding.',
+	'access.pages.tree.selected': '{count} permission(s) selected',
 	'access.components.title': 'Component permissions',
 	'access.components.description': 'Bind Casbin permissions to the components inside each page.',
 	'access.components.column.page': 'Page',
@@ -886,6 +903,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'agents.description': '每个智能体选择已配置的 LLM 连接，并明确绑定技能和工具。',
 	'agents.column.endpoint': 'LLM 连接',
 	'agents.column.response': '输出',
+	'agents.column.workflow': '编排工作流',
 	'agents.field.code': '编码',
 	'agents.field.name': '名称',
 	'agents.field.description': '描述',
@@ -896,10 +914,14 @@ const ZH_CN: Record<MessageKey, string> = {
 	'agents.field.skills': '技能',
 	'agents.field.responseFormat': '输出格式',
 	'agents.field.responseSchema': 'JSON Schema',
+	'agents.field.workflow': '编排工作流',
 	'agents.field.enabled': '启用',
 	'agents.responseFormat.text': '纯文本',
 	'agents.responseFormat.json': 'JSON',
 	'agents.responseSchema.hint': '留空表示只要求是 JSON，不限定结构。',
+	'agents.workflow.none': '不绑定编排工作流',
+	'agents.workflow.hint':
+		'以这个智能体为入口开会话时，实际执行的是它绑定的工作流；工作流节点仍可按编码引用它。',
 	'agents.sort.default': '默认',
 	'agents.sort.name': '名称',
 	'agents.sort.code': '编码',
@@ -930,6 +952,11 @@ const ZH_CN: Record<MessageKey, string> = {
 	'access.pages.column.permissions': '权限',
 	'access.pages.column.scope': '生效范围',
 	'access.pages.critical': '关键页面',
+	'access.pages.tree.hint':
+		'勾选分组或页面会全选它下面可绑定的权限；半选表示只选中了一部分。',
+	'access.pages.tree.tenantHint':
+		'把某页面的权限全部取消再保存 = 删除该租户的覆盖，回落到全局绑定。',
+	'access.pages.tree.selected': '已选 {count} 项权限',
 	'access.components.title': '组件权限',
 	'access.components.description': '按租户范围给页面内的组件绑定 Casbin 权限。',
 	'access.components.column.page': '页面',

@@ -36,6 +36,9 @@ async def catalog(db: DbSession, _user: CurrentUserDep) -> dict:
                 "name": row.name,
                 "model": row.model,
                 "enabled": bool(row.enabled),
+                # 编排工作流（V4.14）：非空表示这个智能体能作为会话入口——
+                # 客户端拿它的 agent_code 建会话，实际跑的是这条工作流。
+                "workflow_code": row.workflow_code or "",
             }
             for row in agents
         ],
