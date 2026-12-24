@@ -25,6 +25,28 @@
 	});
 
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
+	const themeHint = $derived(
+		theme === 'fluent' || theme === 'cloudscape' || theme === 'material'
+			? t(locale, `preferences.themeHint.${theme}`)
+			: ''
+	);
+
+	/**
+	 * 下拉框一改就预览：把当前选择写到 `<html>` 的 dataset 上（主题是纯 CSS，
+	 * 不需要重新渲染）。只预览、不落库——点了「保存」才写进偏好。
+	 *
+	 * 值直接从 DOM 表单里读，不依赖 `bind:value` 的更新时机；没保存就离开
+	 * 页面时，下一次布局装载会用已保存的偏好把 dataset 覆盖回去。
+	 */
+	function preview(event: Event) {
+		const form = (event.currentTarget as HTMLElement | null)?.closest('form');
+		if (!form) return;
+		const values = new FormData(form);
+		const root = document.documentElement;
+		root.dataset.adminTheme = String(values.get('theme') ?? 'fluent');
+		root.dataset.adminColorMode = String(values.get('colorMode') ?? 'system');
+		root.dataset.adminDensity = String(values.get('density') ?? 'comfortable');
+	}
 
 	async function onSubmit(event: SubmitEvent) {
 		const form = event.target;
@@ -76,6 +98,7 @@
 						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
 						name="theme"
 						bind:value={theme}
+						onchange={preview}
 					>
 						{#each payload.options.themes as option (option)}
 							<option value={option}>
@@ -83,6 +106,9 @@
 							</option>
 						{/each}
 					</select>
+					{#if themeHint}
+						<span class="text-xs text-ink-muted">{themeHint}</span>
+					{/if}
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'preferences.field.colorMode')}</span>
@@ -90,6 +116,7 @@
 						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
 						name="colorMode"
 						bind:value={colorMode}
+						onchange={preview}
 					>
 						{#each payload.options.colorModes as option (option)}
 							<option value={option}>
@@ -104,6 +131,7 @@
 						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
 						name="density"
 						bind:value={density}
+						onchange={preview}
 					>
 						{#each payload.options.densities as option (option)}
 							<option value={option}>
@@ -118,10 +146,11 @@
 					{fieldErrors.theme ?? fieldErrors.colorMode ?? fieldErrors.density}
 				</p>
 			{/if}
-			<div class="flex gap-2">
+			<div class="flex flex-wrap items-center gap-3">
 				<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
 					{t(locale, 'common.save')}
 				</button>
+				<span class="text-xs text-ink-muted">{t(locale, 'preferences.previewHint')}</span>
 			</div>
 		</form>
 	</Panel>

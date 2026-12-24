@@ -87,23 +87,46 @@ def _variables(css: str, marker: str) -> dict[str, str]:
     return dict(re.findall(r"(--[a-z0-9-]+):\s*([^;]+);", body))
 
 
-# 浅色三个主题块 + 深色块（``[data-admin-color-mode='dark']``）。
-# 前三个主题块只覆盖各自差异化的令牌；深色块覆盖整套前景/背景。
-LIGHT_THEMES = (
-    "[data-admin-theme='fluent']",
-    "[data-admin-theme='cloudscape']",
-    "[data-admin-theme='material']",
-)
-DARK_MARKERS = (
-    "[data-admin-color-mode='dark']",
-    "[data-admin-color-mode='system']",
+# 主题令牌共 6 套色板：三套主题 × 浅色/深色；「跟随系统」在系统深色时复用
+# 同一组深色值。下面每个 marker 都指向**一个完整声明了全部令牌的规则块**。
+# ``_variables()`` 取的是 CSS 里第一次出现该 marker 文本的规则块，所以
+# ``app.css`` 里浅色块必须写在深色块前面（浅色主题选择器是深色组合选择器的前缀）。
+LIGHT_THEMES = {
+    "fluent": "[data-admin-theme='fluent']",
+    "cloudscape": "[data-admin-theme='cloudscape']",
+    "material": "[data-admin-theme='material']",
+}
+
+#: 深色：三套主题各自的暗色块，加上不带主题的兜底块。
+DARK_THEMES = {
+    "fluent": "[data-admin-theme='fluent'][data-admin-color-mode='dark']",
+    "cloudscape": "[data-admin-theme='cloudscape'][data-admin-color-mode='dark']",
+    "material": "[data-admin-theme='material'][data-admin-color-mode='dark']",
+}
+DARK_FALLBACK = "[data-admin-color-mode='dark']"
+
+#: 「跟随系统」：系统是深色时每套主题各自的色板。
+SYSTEM_DARK_THEMES = {
+    "fluent": "[data-admin-theme='fluent'][data-admin-color-mode='system']",
+    "cloudscape": "[data-admin-theme='cloudscape'][data-admin-color-mode='system']",
+    "material": "[data-admin-theme='material'][data-admin-color-mode='system']",
+}
+SYSTEM_DARK_FALLBACK = "[data-admin-color-mode='system']"
+
+#: 对比度守门要逐块量的全部规则块。
+CONTRAST_MARKERS = (
+    *LIGHT_THEMES.values(),
+    DARK_FALLBACK,
+    *DARK_THEMES.values(),
+    SYSTEM_DARK_FALLBACK,
+    *SYSTEM_DARK_THEMES.values(),
 )
 
 
 # ---------------------------------------------------------------- LAY-01
 
 
-@pytest.mark.parametrize("marker", [*LIGHT_THEMES, *DARK_MARKERS])
+@pytest.mark.parametrize("marker", CONTRAST_MARKERS)
 def test_danger_color_reaches_wcag_aa_as_text(marker: str) -> None:
     """危险色在 SvelteKit 里是前景色（text-danger / border-danger）。
 
@@ -123,7 +146,7 @@ def test_danger_color_reaches_wcag_aa_as_text(marker: str) -> None:
         )
 
 
-@pytest.mark.parametrize("marker", [*LIGHT_THEMES, *DARK_MARKERS])
+@pytest.mark.parametrize("marker", CONTRAST_MARKERS)
 def test_muted_text_reaches_wcag_aa(marker: str) -> None:
     """弱化文字色（说明、占位、分组标题）也要达到 WCAG AA。"""
 
@@ -138,18 +161,51 @@ def test_muted_text_reaches_wcag_aa(marker: str) -> None:
 
 
 def test_every_theme_block_declares_its_own_surface_and_text() -> None:
-    """每个主题块都要给出完整的底色/文字令牌，不能漏项。"""
+    """每个规则块都要给出完整的底色/文字令牌，不能漏项。"""
 
     css = _css()
     required = ("--admin-bg", "--admin-surface", "--admin-text", "--admin-text-muted")
-    for marker in LIGHT_THEMES:
+    for marker in CONTRAST_MARKERS:
         variables = _variables(css, marker)
         for name in required:
             assert name in variables, f"{marker} 缺少 {name}"
-    for marker in DARK_MARKERS:
-        variables = _variables(css, marker)
-        for name in required:
-            assert name in variables, f"{marker} 缺少 {name}"
+
+
+def test_dark_themes_are_visually_distinct() -> None:
+    """深色下三套主题必须互不相同（V4.19 的回归点）。
+
+    V4.18 只有一块通用的深色色板，三套主题在深色下除圆角外完全一样：
+    用户切了主题，页面纹丝不动，看起来就是「主题切换没生效」。
+    背景、面板与强调色这三项必须一两相异，否则切换仍然「看不见」。
+    """
+
+    css = _css()
+    palettes = {name: _variables(css, marker) for name, marker in DARK_THEMES.items()}
+    tokens = ("--admin-bg", "--admin-surface", "--admin-accent")
+    for token in tokens:
+        values = {name: variables.get(token) for name, variables in palettes.items()}
+        missing = [name for name, value in values.items() if not value]
+        assert not missing, f"深色主题缺少 {token}：{missing}"
+        assert len(set(values.values())) == len(values), (
+            f"深色下多套主题的 {token} 相同：{values}——切主题会看不出差别"
+        )
+
+
+def test_dark_fallback_matches_fluent_dark() -> None:
+    """兜底深色块与 fluent 深色一致（html 上只有色温没有主题时按 fluent 走）。"""
+
+    css = _css()
+    assert _variables(css, DARK_FALLBACK) == _variables(css, DARK_THEMES["fluent"])
+
+
+def test_system_dark_mirrors_dark_palettes() -> None:
+    """「跟随系统」的深色必须与各自的「深色」块逐项一致，不能漂移。"""
+
+    css = _css()
+    assert _variables(css, SYSTEM_DARK_FALLBACK) == _variables(css, DARK_FALLBACK)
+    for name in LIGHT_THEMES:
+        assert _variables(css, SYSTEM_DARK_THEMES[name]) == _variables(css, DARK_THEMES[name]), name
+
 
 
 # ---------------------------------------------------------------- LAY-05

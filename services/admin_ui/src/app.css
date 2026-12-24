@@ -4,12 +4,18 @@
  * 主题令牌。
  *
  * 旧后台是 283 个 CSS 变量 + 三套主题（fluent / cloudscape / material）。
- * 这里先把**骨架真正用到的**令牌迁到 Tailwind 的 `@theme inline`，其余变量
- * 在后续阶段按页面逐步迁移——一次性搬 283 个变量会让 diff 无法审阅。
+ * 这里把**骨架真正用到的**令牌映射到 Tailwind 的 `@theme inline`，其余变量
+ * 随页面一起退休——一次性搬 283 个变量会让 diff 无法审阅。
  *
- * 主题挂在 <html data-admin-theme="..."> 上（`+layout.svelte` 按管理员偏好
- * 写入；V4.18 之前 `<body>` 上写死过一份 `data-admin-theme="fluent"`，会把
- * html 上切换后的变量在 body 这一层整个覆盖掉，换主题看起来永远不生效）。
+ * 主题挂在 <html data-admin-theme="..."> 上（`routes/+layout.svelte` 按管理员
+ * 偏好写入 dataset；V4.18 之前 `<body>` 上写死过一份 `data-admin-theme="fluent"`，
+ * 会把 html 上切换后的变量在 body 这一层整个覆盖掉，换主题看起来永远不生效）。
+ *
+ * **每套主题都有自己的明暗两套色板**（共 6 块）。V4.18 的写法是「三套浅色 +
+ * 一块通用深色」：深色块里把 bg/surface/border/text/accent 全量重写了一遍，
+ * 于是深色下三套主题除圆角外**长得一模一样**——用户选了别的主题，页面纹丝
+ * 不动，看起来就是「主题切换没生效」。差别要落在色相上（fluent 偏冷蓝、
+ * cloudscape 偏中性灰/深海军蓝、material 偏紫），而不只是圆角。
  */
 
 @theme inline {
@@ -30,74 +36,195 @@
 /*
  * 先给默认值，再按主题 / 色温 / 密度覆盖。
  *
- * 顺序有讲究：下面每一组选择器与 `:root` 的优先级相同（都是 0,1,0），
- * 后写的才生效。V4.18 之前 `[data-admin-density='compact']` 写在 `:root`
- * 前面，被 `:root` 里的默认值反杀，紧凑密度从未生效。
+ * 顺序有讲究，下面每条规则的优先级都是 (0,1,0) 或更高，后写的才生效：
+ *   1. 浅色主题块（:root 的默认值 = fluent 浅色）；
+ *   2. 深色主题块：主题 + 色温两个属性一起写的选择器是 (0,2,0)，
+ *      一定压过同主题的浅色块；只带色温不带主题的那一条是兜底，
+ *      优先级 (0,1,0) 但写在浅色块之后；
+ *   3. 「跟随系统」在系统深色下的组合：写在媒体查询里，必须写在浅色
+ *      块之后，否则同优先级的浅色块会反杀它；
+ *   4. 密度（只改 --admin-unit / --admin-space）。
+ *
+ * 注意：注释里不要出现下面规则选择器的字面量。
+ * 《管理后台 UI 布局守门测试》用字符串查找定位规则块，注释里写一次就会被
+ * 它认成一个规则块。
+ *
+ * V4.18 之前密度块写在 :root 前面，被 :root 里的默认值反杀，紧凑密度
+ * 从未生效——别再把密度块挪到 :root 前面。
  */
 :root {
 	--admin-unit: 0.25rem;
 	--admin-space: 0.875rem;
 }
 
+/* ---------------------------------------------------------------- 浅色 */
+
+/* Fluent：Windows 11 的冷蓝灰。 */
 :root,
 [data-admin-theme='fluent'] {
-	--admin-bg: #f4f6fb;
+	--admin-bg: #eaf0f8;
 	--admin-surface: #ffffff;
-	--admin-surface-2: #eef2f9;
-	--admin-border: #d5dcea;
-	--admin-text: #16202f;
-	--admin-text-muted: #5a6b82;
-	--admin-accent: #2f6feb;
+	--admin-surface-2: #dde6f3;
+	--admin-border: #c3d1e4;
+	--admin-text: #141c2b;
+	--admin-text-muted: #4a5a72;
+	--admin-accent: #0f6cbd;
 	--admin-accent-contrast: #ffffff;
-	--admin-danger: #c0392b;
-	--admin-warning: #b26a00;
+	--admin-danger: #b3261e;
+	--admin-warning: #8a5200;
 	--admin-radius: 12px;
 }
 
+/* Cloudscape：AWS 控制台的中性灰，硬朗的小圆角。 */
 [data-admin-theme='cloudscape'] {
 	--admin-bg: #f2f3f3;
 	--admin-surface: #ffffff;
 	--admin-surface-2: #eaeded;
-	--admin-border: #d5dbdb;
-	--admin-text: #16191f;
-	--admin-text-muted: #545b64;
+	--admin-border: #b9c2c7;
+	--admin-text: #0f141a;
+	--admin-text-muted: #5f6b7a;
 	--admin-accent: #0972d3;
 	--admin-accent-contrast: #ffffff;
-	--admin-danger: #d13212;
-	--admin-warning: #b26a00;
-	--admin-radius: 8px;
+	--admin-danger: #c9250d;
+	--admin-warning: #8c6200;
+	--admin-radius: 6px;
 }
 
+/* Material 3：带紫调的底气色，最大的圆角。 */
 [data-admin-theme='material'] {
-	--admin-bg: #fafafa;
-	--admin-surface: #ffffff;
-	--admin-surface-2: #f0f0f0;
-	--admin-border: #e0e0e0;
-	--admin-text: #1c1b1f;
-	--admin-text-muted: #49454f;
+	--admin-bg: #f3edf9;
+	--admin-surface: #fffbfe;
+	--admin-surface-2: #e9e0f2;
+	--admin-border: #cfc0dd;
+	--admin-text: #1d1b20;
+	--admin-text-muted: #4f4758;
 	--admin-accent: #6750a4;
 	--admin-accent-contrast: #ffffff;
 	--admin-danger: #b3261e;
-	--admin-warning: #9a6700;
-	--admin-radius: 16px;
+	--admin-warning: #7d5700;
+	--admin-radius: 18px;
 }
 
-[data-admin-color-mode='dark'] {
-	--admin-bg: #10141b;
-	--admin-surface: #171d27;
-	--admin-surface-2: #1f2734;
-	--admin-border: #2b3543;
-	--admin-text: #e6ebf2;
-	--admin-text-muted: #9aa8bd;
-	--admin-accent: #6ea8fe;
-	--admin-accent-contrast: #0b1017;
-	--admin-danger: #ff6b6b;
-	--admin-warning: #ffd166;
+/* ---------------------------------------------------------------- 深色 */
+
+/*
+ * 兜底：html 上只有色温没有主题时按 fluent 深色走（正常流程里两者由
+ * `routes/+layout.svelte` 成对写入，这一行只是防 dataset 只写了一半）。
+ */
+[data-admin-color-mode='dark'],
+[data-admin-theme='fluent'][data-admin-color-mode='dark'] {
+	--admin-bg: #1a1d23;
+	--admin-surface: #242830;
+	--admin-surface-2: #2e333d;
+	--admin-border: #414957;
+	--admin-text: #f1f4f9;
+	--admin-text-muted: #a9b4c6;
+	--admin-accent: #5cb8ff;
+	--admin-accent-contrast: #06243c;
+	--admin-danger: #ff8f85;
+	--admin-warning: #ffcf70;
+	--admin-radius: 12px;
 }
+
+/* Cloudscape 深色：深海军蓝。 */
+[data-admin-theme='cloudscape'][data-admin-color-mode='dark'] {
+	--admin-bg: #0c141f;
+	--admin-surface: #131e2c;
+	--admin-surface-2: #1c2a3b;
+	--admin-border: #2c3e52;
+	--admin-text: #e9eef4;
+	--admin-text-muted: #9fb0c2;
+	--admin-accent: #44b9ff;
+	--admin-accent-contrast: #031a2c;
+	--admin-danger: #ff7a6e;
+	--admin-warning: #ffc857;
+	--admin-radius: 6px;
+}
+
+/* Material 3 深色：偏紫的底色 + 淡紫强调色（M3 的 dark primary 是浅色调）。 */
+[data-admin-theme='material'][data-admin-color-mode='dark'] {
+	--admin-bg: #16121d;
+	--admin-surface: #201a29;
+	--admin-surface-2: #2b2337;
+	--admin-border: #443a52;
+	--admin-text: #ebe4f1;
+	--admin-text-muted: #b3a7c4;
+	--admin-accent: #d3bcff;
+	--admin-accent-contrast: #321f5c;
+	--admin-danger: #ffb0a8;
+	--admin-warning: #ffd08a;
+	--admin-radius: 18px;
+}
+
+/* 「跟随系统」：系统是深色时套用同一套深色色板（每套主题各自的）。 */
+@media (prefers-color-scheme: dark) {
+	[data-admin-color-mode='system'],
+	[data-admin-theme='fluent'][data-admin-color-mode='system'] {
+		--admin-bg: #1a1d23;
+		--admin-surface: #242830;
+		--admin-surface-2: #2e333d;
+		--admin-border: #414957;
+		--admin-text: #f1f4f9;
+		--admin-text-muted: #a9b4c6;
+		--admin-accent: #5cb8ff;
+		--admin-accent-contrast: #06243c;
+		--admin-danger: #ff8f85;
+		--admin-warning: #ffcf70;
+		--admin-radius: 12px;
+	}
+
+	[data-admin-theme='cloudscape'][data-admin-color-mode='system'] {
+		--admin-bg: #0c141f;
+		--admin-surface: #131e2c;
+		--admin-surface-2: #1c2a3b;
+		--admin-border: #2c3e52;
+		--admin-text: #e9eef4;
+		--admin-text-muted: #9fb0c2;
+		--admin-accent: #44b9ff;
+		--admin-accent-contrast: #031a2c;
+		--admin-danger: #ff7a6e;
+		--admin-warning: #ffc857;
+		--admin-radius: 6px;
+	}
+
+	[data-admin-theme='material'][data-admin-color-mode='system'] {
+		--admin-bg: #16121d;
+		--admin-surface: #201a29;
+		--admin-surface-2: #2b2337;
+		--admin-border: #443a52;
+		--admin-text: #ebe4f1;
+		--admin-text-muted: #b3a7c4;
+		--admin-accent: #d3bcff;
+		--admin-accent-contrast: #321f5c;
+		--admin-danger: #ffb0a8;
+		--admin-warning: #ffd08a;
+		--admin-radius: 18px;
+	}
+}
+
+/* ---------------------------------------------------------------- 密度 */
 
 [data-admin-density='compact'] {
 	--admin-unit: 0.2rem;
 	--admin-space: 0.5rem;
+}
+
+/*
+ * 原生控件（下拉箭头、滚动条、自动填充底色）跟着色温走，否则深色主题里
+ * 下拉列表仍是刺眼的白底。
+ */
+html {
+	color-scheme: light;
+}
+
+html[data-admin-color-mode='dark'] {
+	color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+	html[data-admin-color-mode='system'] {
+		color-scheme: dark;
+	}
 }
 
 html,
@@ -110,21 +237,6 @@ body {
 	color: var(--admin-text);
 	font-family:
 		'Segoe UI', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-	[data-admin-color-mode='system'] {
-		--admin-bg: #10141b;
-		--admin-surface: #171d27;
-		--admin-surface-2: #1f2734;
-		--admin-border: #2b3543;
-		--admin-text: #e6ebf2;
-		--admin-text-muted: #9aa8bd;
-		--admin-accent: #6ea8fe;
-		--admin-accent-contrast: #0b1017;
-		--admin-danger: #ff6b6b;
-		--admin-warning: #ffd166;
-	}
 }
 
 /* SvelteKit 在 body 里包一层壳；用 CSS 承担 display: contents（替代内联样式，配合严格 CSP）。 */

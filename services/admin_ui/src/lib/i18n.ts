@@ -329,6 +329,10 @@ export type MessageKey =
 	| 'preferences.colorMode.system'
 	| 'preferences.density.comfortable'
 	| 'preferences.density.compact'
+	| 'preferences.previewHint'
+	| 'preferences.themeHint.fluent'
+	| 'preferences.themeHint.cloudscape'
+	| 'preferences.themeHint.material'
 	| 'audit.title'
 	| 'audit.description'
 	| 'audit.column.tool'
@@ -690,6 +694,10 @@ const EN: Record<MessageKey, string> = {
 	'preferences.colorMode.system': 'Follow system',
 	'preferences.density.comfortable': 'Comfortable',
 	'preferences.density.compact': 'Compact',
+	'preferences.previewHint': 'Changes preview immediately; press Save to keep them.',
+	'preferences.themeHint.fluent': 'Fluent — Windows 11 look: cool blue-grey, soft corners.',
+	'preferences.themeHint.cloudscape': 'Cloudscape — AWS console look: neutral grey, crisp corners.',
+	'preferences.themeHint.material': 'Material — Material 3 look: lavender tint, round corners.',
 	'audit.title': 'Tool audit',
 	'audit.description': 'Every tool execution is recorded with its outcome.',
 	'audit.column.tool': 'Tool',
@@ -1048,6 +1056,10 @@ const ZH_CN: Record<MessageKey, string> = {
 	'preferences.colorMode.system': '跟随系统',
 	'preferences.density.comfortable': '宽松',
 	'preferences.density.compact': '紧凑',
+	'preferences.previewHint': '选择后立即预览，点「保存」才会记住。',
+	'preferences.themeHint.fluent': 'Fluent — Windows 11 风格：冷蓝灰底，中等圆角。',
+	'preferences.themeHint.cloudscape': 'Cloudscape — AWS 控制台风格：中性灰底，小圆角。',
+	'preferences.themeHint.material': 'Material — Material 3 风格：淡紫底，大圆角。',
 	'audit.title': '工具审计',
 	'audit.description': '每次工具执行都会连同结果一起记录。',
 	'audit.column.tool': '工具',
