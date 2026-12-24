@@ -77,7 +77,9 @@
 		formState = null;
 		try {
 			if (action === 'create') {
-				await createAgent({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+				const code = fieldText(fd, 'code').trim();
+				const input = readInput(fd);
+				await createAgent(code ? { ...input, code } : input);
 			} else if (action === 'update') {
 				await updateAgent(fieldText(fd, 'code').trim(), readInput(fd));
 			} else if (action === 'toggle') {
@@ -415,30 +417,31 @@
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
 			<form class="flex flex-col gap-3" method="POST" action="?/create">
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-					<Field
-						label={t(locale, 'agents.field.code')}
-						name="code"
-						required
-						error={fieldErrors.code}
-					/>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
 						label={t(locale, 'agents.field.name')}
 						name="name"
 						required
 						error={fieldErrors.name}
 					/>
-					<Field
-						label={t(locale, 'agents.field.model')}
-						name="model"
-						error={fieldErrors.model}
-					/>
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="font-medium">{t(locale, 'agents.field.endpoint')}</span>
+						<select
+							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+							name="llmEndpointCode"
+						>
+							{#each payload.options.llmEndpoints as endpoint (endpoint.code)}
+								<option value={endpoint.code}>{endpoint.name}（{endpoint.model}）</option>
+							{/each}
+						</select>
+						{#if payload.options.llmEndpoints.length === 0}
+							<span class="text-xs text-danger">{t(locale, 'agents.endpoint.none')}</span>
+						{/if}
+						{#if fieldErrors.llm_endpoint_code}
+							<span class="text-xs text-danger">{fieldErrors.llm_endpoint_code}</span>
+						{/if}
+					</label>
 				</div>
-				<Field
-					label={t(locale, 'agents.field.description')}
-					name="description"
-					error={fieldErrors.description}
-				/>
 				<Field
 					label={t(locale, 'agents.field.systemPrompt')}
 					name="systemPrompt"
@@ -447,80 +450,145 @@
 					required
 					error={fieldErrors.systemPrompt}
 				/>
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="font-medium">{t(locale, 'agents.field.workflow')}</span>
-					<select
-						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-						name="workflowCode"
-					>
-						<option value="">{t(locale, 'agents.workflow.none')}</option>
-						{#each payload.options.workflows as workflow (workflow.code)}
-							<option value={workflow.code}>{workflow.name}（{workflow.code}）</option>
-						{/each}
-					</select>
-					<span class="text-xs text-ink-muted">{t(locale, 'agents.workflow.hint')}</span>
-					{#if fieldErrors.workflow_code}
-						<span class="text-xs text-danger">{fieldErrors.workflow_code}</span>
-					{/if}
-				</label>
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="font-medium">{t(locale, 'agents.field.endpoint')}</span>
-					<select
-						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-						name="llmEndpointCode"
-					>
-						{#each payload.options.llmEndpoints as endpoint (endpoint.code)}
-							<option value={endpoint.code}>{endpoint.name}（{endpoint.model}）</option>
-						{/each}
-					</select>
-					{#if fieldErrors.llm_endpoint_code}
-						<span class="text-xs text-danger">{fieldErrors.llm_endpoint_code}</span>
-					{/if}
-				</label>
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<Field
-						label={t(locale, 'agents.field.temperature')}
-						name="temperature"
-						type="number"
-						step="any"
-						value="0.7"
-						error={fieldErrors.temperature}
-					/>
-					<Field
-						label={t(locale, 'agents.field.maxTokens')}
-						name="maxTokens"
-						type="number"
-						value="2048"
-						error={fieldErrors.max_tokens}
-					/>
-				</div>
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<Field
-						label={t(locale, 'agents.field.maxToolRounds')}
-						name="maxToolRounds"
-						type="number"
-						hint={t(locale, 'agents.maxToolRounds.hint')}
-						error={fieldErrors.max_tool_rounds}
-					/>
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="font-medium">{t(locale, 'agents.field.skillMode')}</span>
-						<select
-							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-							name="skillMode"
-						>
-							<option value="progressive" selected>{t(locale, 'agents.skillMode.progressive')}</option>
-							<option value="eager">{t(locale, 'agents.skillMode.eager')}</option>
-						</select>
-						<span class="text-xs text-ink-muted">{t(locale, 'agents.skillMode.hint')}</span>
-						{#if fieldErrors.skill_mode}
-							<span class="text-xs text-danger">{fieldErrors.skill_mode}</span>
-						{/if}
-					</label>
-				</div>
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" name="enabled" checked />
-					<span>{t(locale, 'agents.field.enabled')}</span>
-				</label>
+				<details class="rounded-card border border-line px-3 py-2">
+					<summary class="cursor-pointer text-sm font-medium">
+						{t(locale, 'common.advanced')}
+					</summary>
+					<div class="mt-3 flex flex-col gap-3">
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<Field
+								label={t(locale, 'agents.field.description')}
+								name="description"
+								error={fieldErrors.description}
+							/>
+							<Field
+								label={t(locale, 'agents.field.model')}
+								name="model"
+								hint={t(locale, 'agents.model.autoHint')}
+								error={fieldErrors.model}
+							/>
+						</div>
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<Field
+								label={t(locale, 'agents.field.temperature')}
+								name="temperature"
+								type="number"
+								step="any"
+								value="0.7"
+								error={fieldErrors.temperature}
+							/>
+							<Field
+								label={t(locale, 'agents.field.maxTokens')}
+								name="maxTokens"
+								type="number"
+								value="2048"
+								error={fieldErrors.max_tokens}
+							/>
+						</div>
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<Field
+								label={t(locale, 'agents.field.maxToolRounds')}
+								name="maxToolRounds"
+								type="number"
+								hint={t(locale, 'agents.maxToolRounds.hint')}
+								error={fieldErrors.max_tool_rounds}
+							/>
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="font-medium">{t(locale, 'agents.field.skillMode')}</span>
+								<select
+									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+									name="skillMode"
+								>
+									<option value="progressive" selected>
+										{t(locale, 'agents.skillMode.progressive')}
+									</option>
+									<option value="eager">{t(locale, 'agents.skillMode.eager')}</option>
+								</select>
+								<span class="text-xs text-ink-muted">{t(locale, 'agents.skillMode.hint')}</span>
+								{#if fieldErrors.skill_mode}
+									<span class="text-xs text-danger">{fieldErrors.skill_mode}</span>
+								{/if}
+							</label>
+						</div>
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="font-medium">{t(locale, 'agents.field.skills')}</span>
+								<select
+									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+									name="skills"
+									multiple
+									size={4}
+								>
+									{#each payload.options.skills as skill (skill.code)}
+										<option value={skill.code}>{skill.name}</option>
+									{/each}
+								</select>
+								{#if fieldErrors.skills}
+									<span class="text-xs text-danger">{fieldErrors.skills}</span>
+								{/if}
+							</label>
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="font-medium">{t(locale, 'agents.field.tools')}</span>
+								<select
+									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+									name="tools"
+									multiple
+									size={4}
+								>
+									{#each payload.options.mcpTools as tool (tool)}
+										<option value={tool}>{tool}</option>
+									{/each}
+								</select>
+								{#if fieldErrors.tools}
+									<span class="text-xs text-danger">{fieldErrors.tools}</span>
+								{/if}
+							</label>
+						</div>
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="font-medium">{t(locale, 'agents.field.responseFormat')}</span>
+								<select
+									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+									name="responseFormat"
+								>
+									<option value="text" selected>{t(locale, 'agents.responseFormat.text')}</option>
+									<option value="json">{t(locale, 'agents.responseFormat.json')}</option>
+								</select>
+								{#if fieldErrors.response_format}
+									<span class="text-xs text-danger">{fieldErrors.response_format}</span>
+								{/if}
+							</label>
+							<Field
+								label={t(locale, 'agents.field.responseSchema')}
+								name="responseSchema"
+								textarea
+								rows={3}
+								hint={t(locale, 'agents.responseSchema.hint')}
+								error={fieldErrors.response_schema}
+							/>
+						</div>
+						<label class="flex flex-col gap-1 text-sm">
+							<span class="font-medium">{t(locale, 'agents.field.workflow')}</span>
+							<select
+								class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+								name="workflowCode"
+							>
+								<option value="">{t(locale, 'agents.workflow.none')}</option>
+								{#each payload.options.workflows as workflow (workflow.code)}
+									<option value={workflow.code}>{workflow.name}（{workflow.code}）</option>
+								{/each}
+							</select>
+							<span class="text-xs text-ink-muted">{t(locale, 'agents.workflow.hint')}</span>
+							{#if fieldErrors.workflow_code}
+								<span class="text-xs text-danger">{fieldErrors.workflow_code}</span>
+							{/if}
+						</label>
+						<label class="flex items-center gap-2 text-sm">
+							<input type="checkbox" name="enabled" checked />
+							<span>{t(locale, 'agents.field.enabled')}</span>
+						</label>
+					</div>
+				</details>
 				<div class="flex gap-2">
 					<button
 						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"

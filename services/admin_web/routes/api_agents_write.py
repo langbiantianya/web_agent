@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.core.crypto import encrypt
 from app.repo.agent_repo import CLEAR, agent_repo
+from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.workflow_repo import workflow_repo
 from app.schemas.agent import AgentCreate, AgentUpdate
 from services.admin_web.agent_api import agent_payload, field_errors, resolve_agent_values
@@ -29,6 +30,7 @@ from services.admin_web.api_support import (
     tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
+from services.admin_web.codegen import generate_code
 from services.admin_web.deletion import record_deletion
 
 PAGE_CODE = "agents"
@@ -52,6 +54,11 @@ def _invalid(exc: Exception) -> ApiError:
     )
 
 
+async def _code_taken(db: Any, code: str) -> bool:
+    """该 Agent code 是否已被占用（全局唯一）。"""
+    return await agent_repo.get_by_code(db, code) is not None
+
+
 def register(app: Any) -> None:
     """把 Agent 的写操作 JSON API 挂到 app 上。"""
 
@@ -65,11 +72,31 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             tenant_id = tenant_of(principal)
+            # V4.18：不指定端点就落到「优先级最高的启用端点」，模型名也由端点
+            # 兜底——新建 Agent 不必先去别的页面抄一遍端点 code。
+            if not str(body.get("llmEndpointCode") or "").strip():
+                endpoints = await llm_endpoint_repo.list(
+                    db, only_enabled=True, limit=1
+                )
+                if not endpoints:
+                    raise ApiError(
+                        "invalid_input",
+                        "请先配置一个启用的 LLM 端点",
+                        status_code=400,
+                        field_errors={"llmEndpointCode": "请先配置一个启用的 LLM 端点"},
+                    )
+                body["llmEndpointCode"] = endpoints[0].code
             try:
                 values = await resolve_agent_values(db, tenant_id, body, partial=True)
-                payload = AgentCreate(
-                    code=str(body.get("code") or "").strip(), **values
-                )
+                code = str(body.get("code") or "").strip()
+                if not code:
+                    # V4.18：不填 code 就按名称生成一个合法且唯一的 code。
+                    code = await generate_code(
+                        str(body.get("name") or ""),
+                        prefix="agent",
+                        exists=lambda candidate: _code_taken(db, candidate),
+                    )
+                payload = AgentCreate(code=code, **values)
             except (ValidationError, ValueError) as exc:
                 raise _invalid(exc) from exc
             if await agent_repo.get_by_code(db, payload.code):

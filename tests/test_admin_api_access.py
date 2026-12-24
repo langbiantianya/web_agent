@@ -211,8 +211,8 @@ async def test_access_pages_tree_shape_and_roundtrip() -> None:
 
         bindable_ids = {item["id"] for item in payload["permissionOptions"]}
         group = next(entry for entry in tree if entry["key"] == "Access control")
-        page = next(entry for entry in group["pages"] if entry["code"] == "access_pages")
-        assert page["title"] == "Page permissions"
+        page = next(entry for entry in group["pages"] if entry["code"] == "access")
+        assert page["title"] == "Access control"
         assert page["critical"] is True
         leaf = next(entry for entry in page["permissions"] if entry["id"] == "admin_ui.manage")
         assert leaf["object"] == "admin_ui"

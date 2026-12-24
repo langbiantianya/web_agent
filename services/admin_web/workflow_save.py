@@ -26,7 +26,9 @@ from pydantic import ValidationError
 from app.core.workflow_def import WorkflowDefinition, WorkflowNode
 from app.core.workflow_templates import build_template_definition, template_exists
 from app.repo.agent_repo import agent_repo
+from app.repo.workflow_repo import workflow_repo
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
+from services.admin_web.codegen import generate_code
 from services.admin_web.common import as_bool, json_object
 from services.admin_web.workflow_validation import (
     _agent_binding_errors,
@@ -113,17 +115,21 @@ async def prepare_workflow_create(
     """校验一次工作流创建。
 
     返回 ``(payload, error)``：``payload`` 非空表示可以落库；否则
-    ``error`` 是稳定的错误码（``invalid`` / ``duplicate``），由路由
-    翻成 Flash 提示。
+    ``error`` 是稳定的错误码（``invalid`` / ``template`` / ``duplicate``），
+    由路由翻成提示。
 
     新表单收「初始 Agent code」与可选的 ``templateId``：后者由
     :mod:`app.core.workflow_templates` 展开成常用多节点骨架；没有模板时
     仍生成单节点骨架，剩下的图交给编排页画。老的 ``definition`` JSON 表单
     字段仍然接受，避免既有调用方（含既有测试）突然失效。
+
+    V4.18 起 ``code`` 与 ``name`` 都可以不填：code 按名称（或初始 Agent）
+    生成，name 缺省就用 code——新建工作流只需要选一个初始 Agent / 模板。
     """
     agent_code = str(form.get("agent_code") or "").strip()
     template_id = str(form.get("template_id") or "").strip()
     raw_definition = str(form.get("definition") or "").strip()
+    definition: Any
     if agent_code:
         initial_agent = await agent_repo.get_by_code(
             db, agent_code, tenant_id=tenant_id
@@ -150,32 +156,49 @@ async def prepare_workflow_create(
                 ],
                 edges=[],
             )
+    else:
+        if template_id and not template_exists(template_id):
+            return None, "invalid_template"
+        if not raw_definition:
+            return None, "invalid"
         try:
-            payload = WorkflowCreate(
-                code=str(form.get("code") or ""),
-                name=str(form.get("name") or ""),
-                description=str(form.get("description") or ""),
-                definition=definition,
-                enabled=as_bool(form.get("enabled"), True),
-            )
+            definition = json_object(raw_definition)
         except (ValidationError, ValueError):
             return None, "invalid"
-        return payload, ""
-    if template_id and not template_exists(template_id):
-        return None, "invalid_template"
-    if not raw_definition:
-        return None, "invalid"
+        if await _agent_binding_errors(db, definition, tenant_id):
+            return None, "invalid"
+    return await _create_payload(db, form, definition, fallback_source=agent_code)
+
+
+async def _create_payload(
+    db: Any,
+    form: Any,
+    definition: Any,
+    *,
+    fallback_source: str = "",
+) -> tuple[WorkflowCreate | None, str]:
+    """把表单里的 code / name 补齐后组装 :class:`WorkflowCreate`。"""
+    code = str(form.get("code") or "").strip()
+    name = str(form.get("name") or "").strip()
+    if not code:
+        code = await generate_code(
+            name or fallback_source,
+            prefix="workflow",
+            exists=lambda candidate: _code_taken(db, candidate),
+        )
     try:
-        definition = json_object(raw_definition)
         payload = WorkflowCreate(
-            code=str(form.get("code") or ""),
-            name=str(form.get("name") or ""),
+            code=code,
+            name=name or code,
             description=str(form.get("description") or ""),
             definition=definition,
             enabled=as_bool(form.get("enabled"), True),
         )
     except (ValidationError, ValueError):
         return None, "invalid"
-    if await _agent_binding_errors(db, definition, tenant_id):
-        return None, "invalid"
     return payload, ""
+
+
+async def _code_taken(db: Any, code: str) -> bool:
+    """该工作流 code 是否已被占用。"""
+    return await workflow_repo.get_by_code(db, code) is not None

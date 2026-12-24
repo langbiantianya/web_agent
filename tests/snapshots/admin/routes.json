@@ -452,6 +452,21 @@
       "GET",
       "HEAD"
     ],
+    "name": "api_access_workspace",
+    "path": "/admin/api/access/workspace"
+  },
+  {
+    "methods": [
+      "PUT"
+    ],
+    "name": "api_access_bindings_save",
+    "path": "/admin/api/access/bindings"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
     "name": "api_platform_admins_list",
     "path": "/admin/api/platform-admins"
   },

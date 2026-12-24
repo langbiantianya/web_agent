@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CheckState } from '../permission-tree';
+	import type { CheckState } from '../access-tree';
 
 	interface Props {
 		/** 三态：全选 / 半选 / 未选。 */

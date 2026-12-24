@@ -43,6 +43,7 @@ ROUTE_MODULES = (
     "api_access_components",
     "api_access_roles",
     "api_access_roles_write",
+    "api_access_workspace",
     "api_access_mappings",
     "api_platform_admins",
     "api_preferences",

@@ -209,6 +209,8 @@ export interface SkillListPayload {
 /** 写入技能时提交的字段。 */
 export interface SkillInput {
 	code?: string;
+	/** 技能名称：不传 code 时后端按它生成 code（技能名 = code）。 */
+	name?: string;
 	description: string;
 	allowedTools: string | string[];
 	body: string;
@@ -359,7 +361,7 @@ export interface WorkflowInput {
 }
 
 /* ------------------------------------------------------------------ */
-/* 访问控制：页面权限、组件权限、角色与 OAuth 映射                        */
+/* 访问控制：「权限管理」工作区（角色 × 权限树）与 OAuth 映射              */
 /* ------------------------------------------------------------------ */
 
 /** 权限目录里的一项。 */
@@ -376,21 +378,8 @@ export interface PermissionBinding {
 	permissions: string[];
 }
 
-/** 页面权限矩阵里的一行。 */
-export interface AccessPageItem {
-	code: string;
-	title: string;
-	navGroup: string;
-	navOrder: number;
-	enabled: boolean;
-	accessMode: string;
-	critical: boolean;
-	recommended: string[];
-	bindings: PermissionBinding[];
-}
-
-/** 权限树叶子：某个页面可绑定的一条权限（``对象.操作``）。 */
-export interface PermissionTreeLeaf {
+/** 权限树叶子：一条权限点（``对象.操作``）。 */
+export interface AccessTreeLeaf {
 	id: string;
 	object: string;
 	action: string;
@@ -399,49 +388,51 @@ export interface PermissionTreeLeaf {
 	bindable: boolean;
 }
 
+/** 权限树里的一个组件。 */
+export interface AccessTreeComponent {
+	code: string;
+	label: string;
+	kind: string;
+	/** 全局绑定里这个组件当前「需要」的权限（角色权限树按它投影）。 */
+	required: AccessTreeLeaf[];
+	/** 可勾选的候选权限：注册表推荐 ∪ 任一范围已绑定。 */
+	permissions: AccessTreeLeaf[];
+}
+
 /** 权限树里的一个页面。 */
-export interface PermissionTreePage {
+export interface AccessTreePage {
 	code: string;
 	title: string;
 	route: string;
 	critical: boolean;
-	permissions: PermissionTreeLeaf[];
+	required: AccessTreeLeaf[];
+	permissions: AccessTreeLeaf[];
+	components: AccessTreeComponent[];
 }
 
 /** 权限树的一个导航分组（模块）。 */
-export interface PermissionTreeGroup {
+export interface AccessTreeGroup {
 	key: string;
 	label: string;
-	pages: PermissionTreePage[];
+	pages: AccessTreePage[];
 }
 
-/** 页面权限矩阵响应（V4.14 起附带三层权限树 ``tree``）。 */
-export interface AccessPagesPayload {
-	items: AccessPageItem[];
+/** 合并后的「权限管理」页一次取齐的载荷（``GET /admin/api/access/workspace``）。 */
+export interface AccessWorkspacePayload {
+	tree: AccessTreeGroup[];
+	/** 没被任何页面 / 组件要求的可绑权限（角色树里的「其他权限」分组）。 */
+	otherPermissions: AccessTreeLeaf[];
+	/** 全部角色（不分页；前端本地筛选）。 */
+	roles: RoleItem[];
 	permissionOptions: PermissionOption[];
 	tenantOptions: string[];
-	tree: PermissionTreeGroup[];
-}
-
-/** 组件权限矩阵里的一行。 */
-export interface AccessComponentItem {
-	pageCode: string;
-	pageTitle: string;
-	componentCode: string;
-	label: string;
-	kind: string;
-	accessMode: string;
-	enabled: boolean;
-	sortOrder: number;
-	recommended: string[];
-	bindings: PermissionBinding[];
-}
-
-/** 组件权限矩阵响应。 */
-export interface AccessComponentsPayload {
-	items: AccessComponentItem[];
-	permissionOptions: PermissionOption[];
-	tenantOptions: string[];
+	domains: string[];
+	/** 每个域名下的全部角色编码。 */
+	rolesByDomain: Record<string, string[]>;
+	bindings: {
+		pages: Record<string, PermissionBinding[]>;
+		components: Record<string, PermissionBinding[]>;
+	};
 }
 
 /** 一个 Casbin 角色在某个域名下的投影。 */
@@ -455,17 +446,6 @@ export interface RoleItem {
 	childCount: number;
 	builtin: boolean;
 	canDelete: boolean;
-}
-
-/** 角色列表响应。 */
-export interface RoleListPayload {
-	items: RoleItem[];
-	total: number;
-	page: ListPage;
-	permissionOptions: PermissionOption[];
-	domains: string[];
-	/** 每个域名下的全部角色编码（不受列表分页影响）。 */
-	rolesByDomain: Record<string, string[]>;
 }
 
 /** OAuth 外部角色映射。 */

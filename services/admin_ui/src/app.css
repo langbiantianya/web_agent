@@ -7,8 +7,9 @@
  * 这里先把**骨架真正用到的**令牌迁到 Tailwind 的 `@theme inline`，其余变量
  * 在后续阶段按页面逐步迁移——一次性搬 283 个变量会让 diff 无法审阅。
  *
- * 主题挂在 <html data-admin-theme="..."> 上：服务端按管理员偏好渲染，
- * 客户端切换时只改这个属性，不重刷页面。
+ * 主题挂在 <html data-admin-theme="..."> 上（`+layout.svelte` 按管理员偏好
+ * 写入；V4.18 之前 `<body>` 上写死过一份 `data-admin-theme="fluent"`，会把
+ * html 上切换后的变量在 body 这一层整个覆盖掉，换主题看起来永远不生效）。
  */
 
 @theme inline {
@@ -22,6 +23,20 @@
 	--color-accent-ink: var(--admin-accent-contrast);
 	--color-danger: var(--admin-danger);
 	--radius-card: var(--admin-radius);
+	/* 间距单位：密度（comfortable / compact）改的就是它，所有 Tailwind 间距工具类跟着缩放。 */
+	--spacing: var(--admin-unit);
+}
+
+/*
+ * 先给默认值，再按主题 / 色温 / 密度覆盖。
+ *
+ * 顺序有讲究：下面每一组选择器与 `:root` 的优先级相同（都是 0,1,0），
+ * 后写的才生效。V4.18 之前 `[data-admin-density='compact']` 写在 `:root`
+ * 前面，被 `:root` 里的默认值反杀，紧凑密度从未生效。
+ */
+:root {
+	--admin-unit: 0.25rem;
+	--admin-space: 0.875rem;
 }
 
 :root,
@@ -81,11 +96,8 @@
 }
 
 [data-admin-density='compact'] {
+	--admin-unit: 0.2rem;
 	--admin-space: 0.5rem;
-}
-
-:root {
-	--admin-space: 0.875rem;
 }
 
 html,
@@ -119,4 +131,3 @@ body {
 .sveltekit-shell {
 	display: contents;
 }
-

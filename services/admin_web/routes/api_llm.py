@@ -17,6 +17,7 @@ from app.core.crypto import encrypt
 from app.repo.agent_repo import agent_repo
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.schemas.llm_endpoint import LlmEndpointCreate, LlmEndpointUpdate
+from services.admin_web.codegen import generate_code
 from services.admin_web.api_support import (
     ApiError,
     api_route,
@@ -69,6 +70,11 @@ def _field_errors(exc: Exception) -> dict[str, str]:
             )
         return errors
     return {"baseUrl": str(exc)}
+
+
+async def _code_taken(db: Any, code: str) -> bool:
+    """该 LLM 端点 code 是否已被占用。"""
+    return await llm_endpoint_repo.get_by_code(db, code) is not None
 
 
 def register(app: Any) -> None:
@@ -146,9 +152,18 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
+            code = str(body.get("code") or "").strip()
+            if not code:
+                # V4.18：不填 code 就按名称（或模型名）生成一个。
+                code = await generate_code(
+                    str(body.get("name") or "").strip()
+                    or str(body.get("model") or "").strip(),
+                    prefix="llm",
+                    exists=lambda candidate: _code_taken(db, candidate),
+                )
             try:
                 payload = LlmEndpointCreate(
-                    code=str(body.get("code") or "").strip(),
+                    code=code,
                     name=str(body.get("name") or ""),
                     base_url=str(body.get("baseUrl") or ""),
                     model=str(body.get("model") or ""),

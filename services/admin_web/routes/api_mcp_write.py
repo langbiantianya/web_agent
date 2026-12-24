@@ -27,6 +27,7 @@ from services.admin_web.api_support import (
     tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
+from services.admin_web.codegen import generate_code
 from services.admin_web.deletion import record_deletion
 from services.admin_web.mcp_api import (
     EDITOR_COMPONENT,
@@ -45,6 +46,11 @@ _VALIDATION_ERRORS = (
 )
 
 
+async def _code_taken(db: Any, code: str, tenant_id: str | None) -> bool:
+    """该 MCP 服务器 code 是否已被占用。"""
+    return await mcp_server_repo.get_by_code(db, code, tenant_id) is not None
+
+
 def register(app: Any) -> None:
     """把 MCP 的写操作 JSON API 挂到 app 上。"""
 
@@ -61,9 +67,18 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             transport = str(body.get("transport") or "http")
+            tenant_id = tenant_of(principal)
+            code = str(body.get("code") or "").strip()
+            if not code:
+                # V4.18：不填 code 就按名称生成一个。
+                code = await generate_code(
+                    str(body.get("name") or "").strip(),
+                    prefix="mcp",
+                    exists=lambda candidate: _code_taken(db, candidate, tenant_id),
+                )
             try:
                 payload = McpServerCreate(
-                    code=str(body.get("code") or "").strip(),
+                    code=code,
                     name=str(body.get("name") or ""),
                     transport=transport,
                     url=str(body.get("url") or "") or None,
@@ -76,7 +91,6 @@ def register(app: Any) -> None:
                 )
             except _VALIDATION_ERRORS as exc:
                 raise invalid_error(exc, transport) from exc
-            tenant_id = tenant_of(principal)
             if await mcp_server_repo.get_by_code(db, payload.code, tenant_id):
                 raise ApiError("duplicate", "该 MCP 服务器 code 已存在", status_code=409)
             row = await mcp_server_repo.create(

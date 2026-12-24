@@ -35,8 +35,8 @@ from services.admin_web.rbac import casbin_service
 from services.admin_web.access_api import may_bind_permissions
 from services.admin_web.access_api import role_exists
 
-PAGE_CODE = "access_roles"
-COMPONENT_CODE = "policy_list"
+PAGE_CODE = "access"
+COMPONENT_CODE = "permission_tree"
 
 
 def _resolve_domain(principal: Any, raw: Any) -> str:

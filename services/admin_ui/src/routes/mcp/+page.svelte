@@ -25,6 +25,8 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	/** 创建表单的传输方式：只显示对应那一个连接字段（URL / 命令）。 */
+	let createTransport = $state<'http' | 'stdio'>('http');
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'mcp.sort.default') },
@@ -63,7 +65,9 @@
 		formState = null;
 		try {
 			if (action === 'create') {
-				await createMcpServer({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+				const code = fieldText(fd, 'code').trim();
+				const input = readInput(fd);
+				await createMcpServer(code ? { ...input, code } : input);
 			} else if (action === 'update') {
 				await updateMcpServer(fieldText(fd, 'code').trim(), readInput(fd));
 			} else if (action === 'toggle') {
@@ -267,50 +271,58 @@
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
 			<form class="flex flex-col gap-3" method="POST" action="?/create">
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-					<Field
-						label={t(locale, 'mcp.field.code')}
-						name="code"
-						required
-						error={fieldErrors.code}
-					/>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
 						label={t(locale, 'mcp.field.name')}
 						name="name"
-						error={fieldErrors.name}
+						required
+						error={fieldErrors.name ?? fieldErrors.code}
 					/>
-					<Field
-						label={t(locale, 'mcp.field.timeout')}
-						name="timeoutSec"
-						type="number"
-						value="30"
-						error={fieldErrors.timeout_sec}
-					/>
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="font-medium">{t(locale, 'mcp.field.transport')}</span>
+						<select
+							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+							name="transport"
+							bind:value={createTransport}
+						>
+							<option value="http">{t(locale, 'mcp.transport.http')}</option>
+							<option value="stdio">{t(locale, 'mcp.transport.stdio')}</option>
+						</select>
+					</label>
 				</div>
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="font-medium">{t(locale, 'mcp.field.transport')}</span>
-					<select
-						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-						name="transport"
-					>
-						<option value="http">{t(locale, 'mcp.transport.http')}</option>
-						<option value="stdio">{t(locale, 'mcp.transport.stdio')}</option>
-					</select>
-				</label>
-				<Field
-					label={t(locale, 'mcp.field.url')}
-					name="url"
-					error={fieldErrors.url}
-				/>
-				<Field
-					label={t(locale, 'mcp.field.command')}
-					name="command"
-					error={fieldErrors.command}
-				/>
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" name="enabled" checked />
-					<span>{t(locale, 'mcp.field.enabled')}</span>
-				</label>
+				{#if createTransport === 'http'}
+					<Field
+						label={t(locale, 'mcp.field.url')}
+						name="url"
+						required
+						error={fieldErrors.url}
+					/>
+				{:else}
+					<Field
+						label={t(locale, 'mcp.field.command')}
+						name="command"
+						required
+						error={fieldErrors.command}
+					/>
+				{/if}
+				<details class="rounded-card border border-line px-3 py-2">
+					<summary class="cursor-pointer text-sm font-medium">
+						{t(locale, 'common.advanced')}
+					</summary>
+					<div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+						<Field
+							label={t(locale, 'mcp.field.timeout')}
+							name="timeoutSec"
+							type="number"
+							value="30"
+							error={fieldErrors.timeout_sec}
+						/>
+						<label class="flex items-end gap-2 text-sm">
+							<input type="checkbox" name="enabled" checked />
+							<span>{t(locale, 'mcp.field.enabled')}</span>
+						</label>
+					</div>
+				</details>
 				<div class="flex gap-2">
 					<button
 						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"

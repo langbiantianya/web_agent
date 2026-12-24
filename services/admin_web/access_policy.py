@@ -11,8 +11,7 @@ from app.models.admin_control import CasbinRule
 
 CRITICAL_PAGES = {
     "dashboard",
-    "access_pages",
-    "access_components",
+    "access",
     "platform_admins",
 }
 

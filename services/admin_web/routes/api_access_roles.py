@@ -27,8 +27,8 @@ from services.admin_web.listing import parse_list_params
 from services.admin_web.rbac import casbin_service
 from services.admin_web.access_api import mapping_counts
 
-PAGE_CODE = "access_roles"
-COMPONENT_CODE = "policy_list"
+PAGE_CODE = "access"
+COMPONENT_CODE = "permission_tree"
 
 
 def register(app: Any) -> None:

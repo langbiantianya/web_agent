@@ -38,8 +38,8 @@ from services.admin_web.access_api import (
     may_bind_permissions,
 )
 
-PAGE_CODE = "access_components"
-COMPONENT_CODE = "component_matrix"
+PAGE_CODE = "access"
+COMPONENT_CODE = "binding_tree"
 
 
 def _component_payload(

@@ -10,10 +10,7 @@
  */
 
 import type {
-	AccessComponentItem,
-	AccessComponentsPayload,
-	AccessPageItem,
-	AccessPagesPayload,
+	AccessWorkspacePayload,
 	AdminAgent,
 	AdminSession,
 	AdminSkill,
@@ -41,7 +38,6 @@ import type {
 	PlatformAdminListPayload,
 	PreferencesPayload,
 	RoleItem,
-	RoleListPayload,
 	SkillInput,
 	SkillListPayload,
 	WorkflowEditorAgent,
@@ -666,72 +662,30 @@ export async function deleteWorkflow(
 
 
 /* ------------------------------------------------------------------ */
-/* 访问控制：页面权限 / 组件权限 / 角色 / OAuth 映射                        */
+/* 访问控制：「权限管理」工作区（角色 × 权限树）/ OAuth 映射                */
 /* ------------------------------------------------------------------ */
 
-/** 读取页面权限矩阵。 */
-export async function loadAccessPages(): Promise<AccessPagesPayload> {
-	return await adminFetch<AccessPagesPayload>('/admin/api/access/pages');
-}
-
-/** 保存某个租户范围下的页面权限绑定（单页，旧入口）。 */
-export async function saveAccessPage(
-	pageCode: string,
-	input: { tenantId: string | null; permissions: string[]; operation?: string }
-): Promise<void> {
-	await adminFetch(`/admin/api/access/pages/${encodeURIComponent(pageCode)}`, {
-		method: 'PUT',
-		body: JSON.stringify(input)
-	});
+/** 一次取齐权限管理页需要的全部数据：角色、权限树、绑定与目录。 */
+export async function loadAccessWorkspace(): Promise<AccessWorkspacePayload> {
+	return await adminFetch<AccessWorkspacePayload>('/admin/api/access/workspace');
 }
 
 /**
- * 按权限树整棵保存某个租户范围的页面权限（V4.14）。
+ * 整树保存某个范围的页面 / 组件「所需权限」（V4.18）。
  *
- * ``pages`` 是「页面 code → 权限 id 数组」：全局范围下空数组 = 该页不绑定任何
- * 权限（关键页面会被后端拒绝）；租户范围下空数组 = 删掉该租户的覆盖、回落全局。
+ * ``pages`` / ``components`` 都是「节点键 → 权限 id 数组」：全局范围下空数组
+ * = 该节点不要求任何权限（关键页面会被后端拒绝）；租户范围下空数组 = 删掉
+ * 该租户的覆盖、回落全局。
  */
-export async function saveAccessPages(input: {
+export async function saveAccessBindings(input: {
 	tenantId: string | null;
 	pages: Record<string, string[]>;
+	components: Record<string, string[]>;
 }): Promise<void> {
-	await adminFetch('/admin/api/access/pages', {
+	await adminFetch('/admin/api/access/bindings', {
 		method: 'PUT',
 		body: JSON.stringify(input)
 	});
-}
-
-/** 读取组件权限矩阵。 */
-export async function loadAccessComponents(): Promise<AccessComponentsPayload> {
-	return await adminFetch<AccessComponentsPayload>('/admin/api/access/components');
-}
-
-/** 保存某个租户范围下的组件权限绑定。 */
-export async function saveAccessComponent(
-	pageCode: string,
-	componentCode: string,
-	input: { tenantId: string | null; permissions: string[]; operation?: string }
-): Promise<void> {
-	await adminFetch(
-		`/admin/api/access/components/${encodeURIComponent(pageCode)}/${encodeURIComponent(componentCode)}`,
-		{
-			method: 'PUT',
-			body: JSON.stringify(input)
-		}
-	);
-}
-
-/** 读取角色列表。 */
-export async function loadRoles(
-	query: { q?: string; sort?: string; page?: number; size?: number } = {}
-): Promise<RoleListPayload> {
-	const params = new URLSearchParams();
-	if (query.q) params.set('q', query.q);
-	if (query.sort) params.set('sort', query.sort);
-	if (query.page) params.set('page', String(query.page));
-	if (query.size) params.set('size', String(query.size));
-	const suffix = params.toString() ? `?${params.toString()}` : '';
-	return await adminFetch<RoleListPayload>(`/admin/api/access/roles${suffix}`);
 }
 
 /** 创建角色。 */

@@ -29,10 +29,16 @@ from services.admin_web.api_support import (
     tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
+from services.admin_web.codegen import generate_code
 from services.admin_web.listing import parse_list_params, search_term
 
 PAGE_CODE = "skills"
 COMPONENT_CODE = "skill_editor"
+
+
+async def _code_taken(db: Any, code: str, tenant_id: str | None) -> bool:
+    """该技能 code 在租户内是否已被占用。"""
+    return await skill_repo.get_by_code(db, code, tenant_id) is not None
 
 
 def skill_payload(row: Any, used_by: list[str] | None = None) -> dict[str, Any]:
@@ -156,9 +162,17 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             tenant_id = tenant_of(principal)
+            code = str(body.get("code") or "").strip()
+            if not code:
+                # V4.18：不填 code 就按名称生成一个（技能名 = code）。
+                code = await generate_code(
+                    str(body.get("name") or "").strip(),
+                    prefix="skill",
+                    exists=lambda candidate: _code_taken(db, candidate, tenant_id),
+                )
             try:
                 payload = SkillCreate(
-                    code=str(body.get("code") or "").strip(),
+                    code=code,
                     description=str(body.get("description") or ""),
                     allowed_tools=_tools_text(body.get("allowedTools")),
                     body=str(body.get("body") or ""),

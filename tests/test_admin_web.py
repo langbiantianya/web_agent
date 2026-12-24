@@ -291,7 +291,7 @@ async def test_oauth_page_and_component_permissions_are_filtered():
         assert not await can_show_component(
             db, principal, "dashboard", "quick_actions"
         )
-        assert not await can_access_page(db, principal, "access_pages")
+        assert not await can_access_page(db, principal, "access")
         assert not await can_access_page(db, principal, "platform_admins")
 
 
@@ -315,7 +315,7 @@ async def test_oauth_role_hierarchy_matches_design_matrix():
             object_name="workflow",
             action="write",
         )
-        assert await can_access_page(db, principal, "access_pages")
+        assert await can_access_page(db, principal, "access")
         assert not await can_access_page(db, principal, "platform_admins")
 
 

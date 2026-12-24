@@ -66,7 +66,7 @@
 		formState = null;
 		try {
 			if (action === 'create') {
-				await createWorkflow({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+				await createWorkflow(readInput(fd));
 			} else if (action === 'toggle') {
 				await toggleWorkflow(fieldText(fd, 'code'), fd.get('enabled') === 'on');
 			} else if (action === 'delete') {
@@ -190,18 +190,7 @@
 
 	<Panel title={t(locale, 'common.create')}>
 		<form class="flex flex-col gap-3" method="POST" action="?/create">
-			<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-				<Field
-					label={t(locale, 'workflows.field.code')}
-					name="code"
-					required
-					error={fieldErrors.code}
-				/>
-				<Field
-					label={t(locale, 'workflows.field.name')}
-					name="name"
-					error={fieldErrors.name}
-				/>
+			<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'workflows.field.agent')}</span>
 					<select
@@ -216,37 +205,52 @@
 						<span class="text-xs text-danger">{fieldErrors.agentCode}</span>
 					{/if}
 				</label>
+				<label class="flex flex-col gap-1 text-sm">
+					<span class="font-medium">{t(locale, 'workflows.field.template')}</span>
+					<select
+						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+						name="templateId"
+						bind:value={templateId}
+					>
+						{#each templates as template (template.id)}
+							<option value={template.id}>{templateLabel(template)}</option>
+						{/each}
+					</select>
+					<span class="text-xs text-ink-muted">{t(locale, 'workflows.template.hint')}</span>
+					{#if selectedTemplate}
+						<span
+							class="rounded-card border border-line bg-surface px-3 py-2 text-xs text-ink-muted"
+						>
+							{templateDescription(selectedTemplate)}
+						</span>
+					{/if}
+					{#if fieldErrors.templateId}
+						<span class="text-xs text-danger">{fieldErrors.templateId}</span>
+					{/if}
+				</label>
 			</div>
-			<label class="flex flex-col gap-1 text-sm">
-				<span class="font-medium">{t(locale, 'workflows.field.template')}</span>
-				<select
-					class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-					name="templateId"
-					bind:value={templateId}
-				>
-					{#each templates as template (template.id)}
-						<option value={template.id}>{templateLabel(template)}</option>
-					{/each}
-				</select>
-				<span class="text-xs text-ink-muted">{t(locale, 'workflows.template.hint')}</span>
-				{#if selectedTemplate}
-					<span class="rounded-card border border-line bg-surface px-3 py-2 text-xs text-ink-muted">
-						{templateDescription(selectedTemplate)}
-					</span>
-				{/if}
-				{#if fieldErrors.templateId}
-					<span class="text-xs text-danger">{fieldErrors.templateId}</span>
-				{/if}
-			</label>
 			<Field
-				label={t(locale, 'workflows.field.description')}
-				name="description"
-				error={fieldErrors.description}
+				label={t(locale, 'workflows.field.name')}
+				name="name"
+				hint={t(locale, 'workflows.field.nameHint')}
+				error={fieldErrors.name}
 			/>
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" name="enabled" checked />
-				<span>{t(locale, 'workflows.field.enabled')}</span>
-			</label>
+			<details class="rounded-card border border-line px-3 py-2">
+				<summary class="cursor-pointer text-sm font-medium">
+					{t(locale, 'common.advanced')}
+				</summary>
+				<div class="mt-3 flex flex-col gap-3">
+					<Field
+						label={t(locale, 'workflows.field.description')}
+						name="description"
+						error={fieldErrors.description}
+					/>
+					<label class="flex items-center gap-2 text-sm">
+						<input type="checkbox" name="enabled" checked />
+						<span>{t(locale, 'workflows.field.enabled')}</span>
+					</label>
+				</div>
+			</details>
 			<div class="flex gap-2">
 				<button
 					class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"

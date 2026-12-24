@@ -55,7 +55,12 @@
 		formState = null;
 		try {
 			if (action === 'create') {
-				await createSkill({ ...readInput(fd), code: fieldText(fd, 'code').trim() });
+				const code = fieldText(fd, 'code').trim();
+				await createSkill({
+					...readInput(fd),
+					name: fieldText(fd, 'name').trim(),
+					...(code ? { code } : {})
+				});
 			} else if (action === 'update') {
 				await updateSkill(fieldText(fd, 'code').trim(), readInput(fd));
 			} else if (action === 'archive') {
@@ -216,10 +221,11 @@
 			<form class="flex flex-col gap-3" method="POST" action="?/create">
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
-						label={t(locale, 'skills.field.code')}
-						name="code"
+						label={t(locale, 'skills.field.name')}
+						name="name"
 						required
-						error={fieldErrors.code}
+						hint={t(locale, 'skills.field.nameHint')}
+						error={fieldErrors.code ?? fieldErrors.name}
 					/>
 					<Field
 						label={t(locale, 'agents.field.description')}
@@ -229,33 +235,40 @@
 					/>
 				</div>
 				<Field
-					label={t(locale, 'skills.field.allowedTools')}
-					name="allowedTools"
-					error={fieldErrors.allowed_tools}
-				/>
-				<Field
 					label={t(locale, 'skills.field.body')}
 					name="body"
 					textarea
 					rows={8}
 					error={fieldErrors.body}
 				/>
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="font-medium">{t(locale, 'skills.field.status')}</span>
-						<select
-							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-							name="status"
-						>
-							<option value="published">{t(locale, 'skills.status.published')}</option>
-							<option value="draft">{t(locale, 'skills.status.draft')}</option>
-						</select>
-					</label>
-					<label class="flex items-end gap-2 text-sm">
-						<input type="checkbox" name="enabled" checked />
-						<span>{t(locale, 'skills.field.enabled')}</span>
-					</label>
-				</div>
+				<details class="rounded-card border border-line px-3 py-2">
+					<summary class="cursor-pointer text-sm font-medium">
+						{t(locale, 'common.advanced')}
+					</summary>
+					<div class="mt-3 flex flex-col gap-3">
+						<Field
+							label={t(locale, 'skills.field.allowedTools')}
+							name="allowedTools"
+							error={fieldErrors.allowed_tools}
+						/>
+						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="font-medium">{t(locale, 'skills.field.status')}</span>
+								<select
+									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
+									name="status"
+								>
+									<option value="published">{t(locale, 'skills.status.published')}</option>
+									<option value="draft">{t(locale, 'skills.status.draft')}</option>
+								</select>
+							</label>
+							<label class="flex items-end gap-2 text-sm">
+								<input type="checkbox" name="enabled" checked />
+								<span>{t(locale, 'skills.field.enabled')}</span>
+							</label>
+						</div>
+					</div>
+				</details>
 				<div class="flex gap-2">
 					<button
 						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"

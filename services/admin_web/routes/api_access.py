@@ -43,8 +43,8 @@ from services.admin_web.access_api import (
     may_bind_permissions,
 )
 
-PAGE_CODE = "access_pages"
-COMPONENT_CODE = "page_matrix"
+PAGE_CODE = "access"
+COMPONENT_CODE = "binding_tree"
 
 
 def _page_payload(definition: Any, bindings: list[dict[str, Any]]) -> dict[str, Any]:
