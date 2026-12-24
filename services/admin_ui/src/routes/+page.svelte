@@ -30,14 +30,8 @@
 		<section class="rounded-card bg-surface p-5 shadow-sm">
 			<h2 class="mb-3 text-lg font-medium">{t(locale, 'dashboard.quickActions')}</h2>
 			<div class="flex flex-wrap gap-3">
-				<a class="rounded-card border border-line px-3 py-2 text-sm" href={appPath('/access/pages')}>
-					{t(locale, 'dashboard.editPagePermissions')}
-				</a>
-				<a class="rounded-card border border-line px-3 py-2 text-sm" href={appPath('/access/components')}>
-					{t(locale, 'dashboard.editComponentPermissions')}
-				</a>
-				<a class="rounded-card border border-line px-3 py-2 text-sm" href={appPath('/access/roles')}>
-					{t(locale, 'dashboard.reviewCasbinRoles')}
+				<a class="rounded-card border border-line px-3 py-2 text-sm" href={appPath('/access')}>
+					{t(locale, 'nav.access')}
 				</a>
 			</div>
 		</section>

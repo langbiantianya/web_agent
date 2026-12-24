@@ -83,9 +83,6 @@ export type MessageKey =
 	| 'dashboard.activeAdmins'
 	| 'dashboard.platformAdmins'
 	| 'dashboard.quickActions'
-	| 'dashboard.editPagePermissions'
-	| 'dashboard.editComponentPermissions'
-	| 'dashboard.reviewCasbinRoles'
 	| 'dashboard.empty'
 	| 'common.search'
 	| 'common.sort'
@@ -439,9 +436,6 @@ const EN: Record<MessageKey, string> = {
 	'dashboard.activeAdmins': 'Active OAuth admins',
 	'dashboard.platformAdmins': 'Platform admins',
 	'dashboard.quickActions': 'Quick actions',
-	'dashboard.editPagePermissions': 'Edit page permissions',
-	'dashboard.editComponentPermissions': 'Edit component permissions',
-	'dashboard.reviewCasbinRoles': 'Review Casbin roles',
 	'dashboard.empty':
 		'Your administrator account is active, but all dashboard components are hidden by the current UI policy.',
 	'llm.title': 'LLM endpoints',
@@ -804,9 +798,6 @@ const ZH_CN: Record<MessageKey, string> = {
 	'dashboard.activeAdmins': '活跃 OAuth 管理员',
 	'dashboard.platformAdmins': '平台管理员',
 	'dashboard.quickActions': '快捷操作',
-	'dashboard.editPagePermissions': '编辑页面权限',
-	'dashboard.editComponentPermissions': '编辑组件权限',
-	'dashboard.reviewCasbinRoles': '查看 Casbin 角色',
 	'dashboard.empty': '管理员账号有效，但当前界面策略隐藏了全部概览组件。',
 	'llm.title': 'LLM 端点',
 	'llm.description': 'OpenAI 兼容接口配置。请求失败时按优先级切到下一个启用的连接。',
