@@ -145,12 +145,15 @@
 
 	$effect(() => {
 		// 数据刷新（含保存后的 invalidateAll）：保证选中项仍然存在。
+		// 用 untrack 读 selectedKey：否则「刚建好的角色还没进 payload 就先被
+		// 选中」会在同一次 tick 里被这条 effect 判成失效、又弹回第一个角色。
 		const roles = payload.roles;
+		const current = untrack(() => selectedKey);
 		if (roles.length === 0) {
 			selectedKey = '';
 			return;
 		}
-		if (!roles.some((role) => roleKey(role) === selectedKey)) {
+		if (!roles.some((role) => roleKey(role) === current)) {
 			selectedKey = roleKey(roles[0]);
 		}
 	});
