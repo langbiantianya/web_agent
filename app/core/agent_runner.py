@@ -105,6 +105,11 @@ class AgentResult:
     usage: dict[str, int] = field(default_factory=dict)
     # 用了几轮工具调用（V3.2）。0 表示模型没要过工具。
     tool_rounds: int = 0
+    # V4.17：JSON 输出由编排器解析/校验后回填，供下游模板按字段寻址。
+    # ``json_value`` 可以是 ``None``（合法 JSON null），所以必须同时看
+    # ``response_format`` 才能判断是否存在结构化产出。
+    response_format: str = "text"
+    json_value: Any = None
 
 
 class LLMClientFactory:

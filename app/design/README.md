@@ -1,6 +1,6 @@
 # web_agent 主服务设计索引
 
-主设计按版本拆分。当前已实现系统由 V1–V4.16 累积组成；V4.6 的用户 OIDC
+主设计按版本拆分。当前已实现系统由 V1–V4.17 累积组成；V4.6 的用户 OIDC
 登录、服务端会话与历史归属已落地并通过真 PostgreSQL 验证。V4.7 已实现
 独立 admin-web 服务、OAuth 管理员、账号密码超级管理员、Casbin RBAC 与业务
 管理页，并退役旧管理员 API Key 栈（其 Ludic 渲染层已在 V4.10 收尾时迁出）。
@@ -18,7 +18,8 @@ V4.11 把客户端账号与管理账号的权限域分开。V4.12 把 admin-ui �
 `agent_code` 进入），并把页面权限配置从逐页矩阵换成「导航分组 → 页面 → 权限」
 三层权限树。V4.15 又把 Agent 做成可组合运行时配置：工作流节点级覆盖、技能
 渐进披露（`skill_read`）与会话滚动摘要；V4.16 给新建工作流增加了常用
-Agent 流模板；仍未完成的事项（真实 IdP 联调等）
+Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON 字段寻址；
+仍未完成的事项（真实 IdP 联调等）
 以 [TODO](../../docs/design/TODO.md) 为准。
 版本页不重复粘贴早期章节，因此排障或修改基础协议时要回到对应版本。
 
@@ -44,6 +45,7 @@ Agent 流模板；仍未完成的事项（真实 IdP 联调等）
 | V4.14 | [智能体工作流化与页面权限树](v4.14-agent-workflow-and-permission-tree.md) | `agent.workflow_code` 绑定编排、`agent_code` 会话入口、被绑定的工作流不可删/停用；页面权限改为「导航分组 → 页面 → 权限」三层树与整树保存 |
 | V4.15 | [Agent 运行时组合、渐进技能与长会话记忆](v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算补齐暴露 |
 | V4.16 | [常用 Agent 工作流模板](v4.16-agent-workflow-templates.md) | 新建工作流可选单步对话、计划执行总结、初稿优化、并行评审、人工审批等常用骨架 |
+| V4.17 | [JSON Schema 校验与上游结构化输出](v4.17-json-schema-and-upstream-fields.md) | 输出不合 Schema 触发节点重试；`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 模板寻址 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -69,4 +71,5 @@ Agent 流模板；仍未完成的事项（真实 IdP 联调等）
 - 修改智能体的编排绑定、`agent_code` 会话入口，或后台页面权限树：读 V4.14。
 - 修改节点级 Agent 覆盖、技能渐进披露（`skill_read`）与会话滚动摘要：读 V4.15。
 - 增加或修改 Agent 流模板：读 V4.16。
+- 修改 JSON Schema 校验策略、上游 JSON 字段寻址或失败重试语义：读 V4.17。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

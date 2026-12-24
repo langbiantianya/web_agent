@@ -1582,12 +1582,12 @@
         ["user_input", "upstream"]
           .concat(availableVariables().slice(1))
           .join("、") +
-        "（模板里写 {{变量名}}，不写 upstream. 前缀）",
+        "（整段写 {{upstream}}，单个上游写 {{<outputKey>}}；JSON 字段写 {{upstream.<outputKey>.<field>}}）",
       "Available variables: " +
         ["user_input", "upstream"]
           .concat(availableVariables().slice(1))
           .join(", ") +
-        " (use {{name}} in templates without the upstream. prefix)",
+        " (use {{upstream}} for all outputs, {{<outputKey>}} for one output, and {{upstream.<outputKey>.<field>}} for JSON fields)",
     );
     host.appendChild(hint);
   }

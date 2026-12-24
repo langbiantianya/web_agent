@@ -90,6 +90,19 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 
 设计细节：[V4.15](../design/v4.15-agent-runtime-composition.md)。
 
+## JSON Schema 校验与上游结构化输出（V4.17）
+
+- `agent_response_format.py` 在解析 JSON 后按 `response_schema` 做实例校验；
+  不合 Schema 抛 `ResponseFormatError(schema_error=True)`，共用节点重试预算；
+- Schema 本身在 Agent 写入、`agent_overrides` 写入和纯表单解析时校验，
+  远程 `$ref` 直接拒绝，错误码统一为 `invalid_response_schema`；
+- `run_graph.py` 的 `RunState.upstream_json` 保存 JSON 节点的解析值，原有
+  `upstream` 文本保持不变；下游模板可用
+  `{{upstream.<outputKey>.<field>}}`（支持嵌套对象与数组下标）取值；
+- 保存期只校验 outputKey；字段不存在或上游不是 JSON 时保留原占位符。
+
+设计细节：[V4.17](../design/v4.17-json-schema-and-upstream-fields.md)。
+
 ## 事件与多实例
 
 每条事件由 `RunHub` 分配单调递增的 `seq`。`EventWriter` 按 20 条或 50ms 批量写入 `run_event`，避免每个 token 单独写数据库。

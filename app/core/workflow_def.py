@@ -21,17 +21,18 @@ V3.1 起节点还有两种类型（见 :class:`NodeType`）：``agent``（默认
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core import expr
-from app.core.json_shape import check_json_shape
+from app.core.agent_response_format import ensure_valid_json_schema
 
-_VAR_RE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
+_VAR_RE = re.compile(r"\{\{\s*([\w-]+(?:\.[\w-]+)*)\s*\}\}")
 
 
 class NodeType(StrEnum):
@@ -75,8 +76,8 @@ class AgentOverrides(BaseModel):
     @field_validator("responseSchema")
     @classmethod
     def _check_response_schema(cls, v: dict | None) -> dict | None:
-        """与 Agent 配置相同的 JSON 深度/规模守卫。"""
-        return check_json_shape(v)
+        """与 Agent 配置相同的 JSON 规模守卫与 Schema 语法校验。"""
+        return ensure_valid_json_schema(v)
 
 
 class WorkflowNode(BaseModel):
@@ -633,44 +634,65 @@ def _detect_condition_problems(payload: dict) -> list[GraphIssue]:
 
 
 def _detect_template_problems(payload: dict) -> list[GraphIssue]:
-    """检测 inputTemplate 里的未知变量与点号写法。
+    """检测 inputTemplate 里的变量与 JSON 字段路径。
 
-    运行期对未知变量的处理是「原样保留」，这是**故意**的：模板由人写，
-    一次拼错不该让整条 run 失败。但原样保留的代价是 ``{{pan}}`` 会原封不动
-    出现在发给模型的 prompt 里，看起来像模型在胡说。把它挡在保存时，用户
-    改个字段名就行，总比事后对着 prompt 猜要省事。
+    允许的写法：
 
-    顺带拦 ``{{upstream.plan}}`` 这种带点的写法：模板语法里点号没有意义，
-    它几乎总是「以为能这么写」的误解，直接告诉正确写法。
+    - ``{{user_input}}``：本次用户输入；
+    - ``{{upstream}}``：全部上游产出拼成的 Markdown 摘要；
+    - ``{{<outputKey>}}`` / ``{{upstream.<outputKey>}}``：某个上游节点的原始文本；
+    - ``{{upstream.<outputKey>.<field>...}}``：某个 JSON 上游节点的结构化字段。
 
-    消息与改造前的 ``ValueError`` 文本逐字一致。
+    模板路径只做静态的 outputKey 校验；字段是否存在取决于运行期模型的实际
+    输出，所以字段名不在保存时判断。未知根变量仍会在保存时拦下——运行期对
+    未知变量原样保留，代价是 ``{{pan}}`` 会原封不动发给模型，看起来像模型
+    在胡说。
     """
     template = str(payload.get("inputTemplate") or "")
     if not template:
         return []
-    dotted = re.findall(r"\{\{\s*([\w.]+)\s*\.\w+\s*\}\}", template)
-    if dotted:
-        return [
-            GraphIssue(
-                message=(
-                    f"inputTemplate 里的 {{{{{dotted[0]}.xxx}}}} 不支持点号访问；"
-                    f"单独引用某个上游产出请直接写 {{{{{dotted[0]}}}}}，"
-                    f"全部上游写 {{{{upstream}}}}"
-                )
-            )
-        ]
-    known = {"user_input", "upstream"} | {
+    keys = {
         str(n.get("outputKey") or n.get("id")) for n in payload.get("nodes") or []
     }
-    used = set(_VAR_RE.findall(template))
-    unknown = sorted(used - known)
+    used = sorted(set(_VAR_RE.findall(template)))
+    unknown: list[str] = []
+    wrong_shape = ""
+    for path in used:
+        if path in {"user_input", "upstream"}:
+            continue
+        parts = path.split(".")
+        if parts[0] == "user_input":
+            wrong_shape = (
+                f"inputTemplate 里的 {{{{{path}}}}} 不支持子字段访问；"
+                f"请直接写 {{{{user_input}}}}"
+            )
+            break
+        if parts[0] == "upstream":
+            if len(parts) >= 2 and parts[1] in keys:
+                continue
+            unknown.append(path)
+            continue
+        if len(parts) == 1:
+            if path not in keys:
+                unknown.append(path)
+            continue
+        if parts[0] in keys:
+            wrong_shape = (
+                f"inputTemplate 里的 {{{{{path}}}}} 写法不受支持；"
+                f"上游 JSON 字段请写成 {{{{upstream.{path}}}}}"
+            )
+            break
+        unknown.append(path)
+    if wrong_shape:
+        return [GraphIssue(message=wrong_shape)]
     if unknown:
+        available = "、".join(sorted(keys)) or "（本图暂无上游产出）"
+        syntax_hint = "JSON 字段写 {{upstream.<outputKey>.<field>}}"
         return [
             GraphIssue(
                 message=(
                     f"inputTemplate 引用了未知变量：{'、'.join(unknown)}；"
-                    f"可用：user_input、upstream、"
-                    f"{'、'.join(sorted(known - {'user_input', 'upstream'})) or '（本图暂无上游产出）'}"
+                    f"可用：user_input、upstream、{available}；{syntax_hint}"
                 )
             )
         ]
@@ -788,34 +810,114 @@ class WorkflowDefinition(BaseModel):
         return self._topo_order()
 
     def template_vars(self) -> set[str]:
-        """收集 ``inputTemplate`` 里用到的全部 ``{{变量}}``。
+        """收集 ``inputTemplate`` 里用到的全部变量/字段路径。
 
         由 :func:`collect_graph_issues` 在保存时消费：``user_input`` /
-        ``upstream`` 是保留变量，其余名字必须落在某个节点的 outputKey 上，否则
-        运行期只会把 ``{{xxx}}`` 原样发给模型看。
+        ``upstream`` 是保留变量，其余单段名字必须落在某个节点的 outputKey 上；
+        ``upstream.<outputKey>.<field>`` 则只校验 outputKey，字段是否存在要等
+        运行期模型输出。
         """
         return set(_VAR_RE.findall(self.inputTemplate))
 
-    def render_input(self, user_input: str, upstream: dict[str, Any]) -> str:
+    def render_input(
+        self,
+        user_input: str,
+        upstream: dict[str, Any],
+        upstream_json: dict[str, Any] | None = None,
+    ) -> str:
         """渲染 inputTemplate。
 
-        三类变量同时可用：
+        可用写法：
 
         - ``{{user_input}}``：本次用户输入；
         - ``{{upstream}}``：上游产出的 Markdown 摘要（按 outputKey 分块）；
-        - ``{{outputKey}}``：**逐个**上游产出，例如 ``{{left_out}}``。
+        - ``{{outputKey}}`` / ``{{upstream.outputKey}}``：**逐个**上游产出的
+          原始文本，例如 ``{{left_out}}``；
+        - ``{{upstream.outputKey.field.nested}}``：JSON 上游节点的结构化字段。
+          支持对象键与数组下标（如 ``{{upstream.items.0.name}}``），对象/数组
+          会以格式化 JSON 文本渲染，字符串去掉引号，数字/布尔/null 按 JSON 字面量。
 
         第三类是 DAG 下的刚需：并行分支同时产出多份内容，用 ``{{upstream}}``
-        一把全塞进 prompt 的话，模型分不清哪段对应哪个分支。
+        一把全塞进 prompt 的话，模型分不清哪段对应哪个分支。第四类让 JSON
+        输出不必再整段以原始字符串塞给下游。
 
-        未知变量保持原样（交给 :func:`render_template` 的既定行为）而不是替换成
-        空串——拼错的名字要能一眼看出来，静默抹掉只会得到一个莫名其妙少了一段
-        的 prompt。保存期的 ``collect_graph_issues`` 会把拼错挡在前面。
+        未知变量或缺失字段保持原样（交给 :func:`render_template` 的既定行为）
+        而不是替换成空串——拼错的名字要能一眼看出来，静默抹掉只会得到一个
+        莫名其妙少了一段 prompt。保存期的 ``collect_graph_issues`` 会把未知
+        outputKey 挡在前面；字段名是否真的存在只能在运行期发现。
         """
-        variables: dict[str, Any] = dict(upstream)
-        variables["user_input"] = user_input
-        variables["upstream"] = _render_upstream(upstream)
-        return render_template(self.inputTemplate, variables)
+        structured = upstream_json or {}
+
+        def _resolve(path: str) -> Any:
+            """解析一个模板路径；不存在时返回哨兵。"""
+            parts = path.split(".")
+            if parts == ["user_input"]:
+                return user_input
+            if parts == ["upstream"]:
+                return _render_upstream(upstream)
+            if parts[0] == "upstream":
+                if len(parts) < 2 or parts[1] not in upstream:
+                    return _MISSING
+                key = parts[1]
+                if len(parts) == 2:
+                    return upstream[key]
+                if key not in structured:
+                    return _MISSING
+                return _lookup_template_path(structured[key], parts[2:])
+            if len(parts) == 1 and parts[0] in upstream:
+                return upstream[parts[0]]
+            return _MISSING
+
+        return _render_template_with(self.inputTemplate, _resolve)
+
+
+_MISSING = object()
+
+
+def _lookup_template_path(root: Any, parts: list[str]) -> Any:
+    """按路径从 JSON 值中取值；任何一段缺失都返回 ``_MISSING``。"""
+    current = root
+    for part in parts:
+        if isinstance(current, dict):
+            if part not in current:
+                return _MISSING
+            current = current[part]
+            continue
+        if isinstance(current, list):
+            if not part.isdigit():
+                return _MISSING
+            index = int(part)
+            if index >= len(current):
+                return _MISSING
+            current = current[index]
+            continue
+        return _MISSING
+    return current
+
+
+def _format_template_value(value: Any) -> str:
+    """把模板值转成 prompt 文本：字符串原样，其余值保留 JSON 语义。"""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return json.dumps(value, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def _render_template_with(template: str, resolver: Callable[[str], Any]) -> str:
+    """用路径解析回调替换模板变量；未命中的占位符原样保留。"""
+    def _sub(match: re.Match[str]) -> str:
+        """命中一个 ``{{ path }}`` 时调用解析器。"""
+        value = resolver(match.group(1))
+        if value is _MISSING:
+            return match.group(0)
+        return _format_template_value(value)
+
+    return _VAR_RE.sub(_sub, template)
 
 
 def _render_upstream(upstream: dict[str, Any]) -> str:
@@ -829,21 +931,26 @@ def _render_upstream(upstream: dict[str, Any]) -> str:
     """
     if not upstream:
         return "（无）"
-    lines = [f"## {key}\n{value}" for key, value in upstream.items()]
+    lines = [
+        f"## {key}\n{_format_template_value(value)}"
+        for key, value in upstream.items()
+    ]
     return "\n\n".join(lines)
 
 
 def render_template(template: str, variables: dict[str, Any]) -> str:
-    """把 ``{{ name }}`` 替换为变量值，未知变量保持原样。"""
-    def _sub(m: re.Match[str]) -> str:
-        """``re.sub`` 的替换回调：命中一个 ``{{ name }}``。
+    """把 ``{{ path }}`` 替换为变量值，未知变量保持原样。
 
-        未命中的变量名**原样返回**而不是替换成空串——拼错的名字要能被肉眼发现，
-        悄悄抹掉会变成一个少了一句话的 prompt，比报错更难查。
-        """
-        key = m.group(1)
-        if key in variables:
-            return str(variables[key])
-        return m.group(0)
+    既支持同级的 ``{{name}}``，也支持从字典/列表里按点号取值的
+    ``{{a.b.0.c}}``——后者在 :meth:`WorkflowDefinition.render_input` 里还有
+    ``upstream.<outputKey>.<field>`` 的语义包装。
+    """
+    def _resolve(path: str) -> Any:
+        """先按完整键命中，再按点号路径逐层取值。"""
+        if path in variables:
+            return variables[path]
+        if "." in path:
+            return _lookup_template_path(variables, path.split("."))
+        return _MISSING
 
-    return _VAR_RE.sub(_sub, template)
+    return _render_template_with(template, _resolve)

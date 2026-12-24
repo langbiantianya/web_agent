@@ -1120,13 +1120,13 @@ test("用例 33：实时校验成功时不显示错误条", async () => {
     assert.equal(dom.errorBar.getAttribute("hidden"), "hidden");
     assert.equal(editor.state.issues.length, 0);
     assert.equal(fake.calls.length, 1);
-    // 浏览器不再持有 CSRF 令牌；定义与语言由 SvelteKit 端点补会话后转发。
+    // CSRF 走请求头而不是请求体；校验由 admin-web 的 JSON API 直接执行。
     const body = JSON.parse(fake.calls[0].options.body);
     assert.equal("csrf_token" in body, false);
     assert.ok(body.definition && Array.isArray(body.definition.nodes));
     assert.equal(body.locale, "zh-CN");
     // 打的是校验端点。
-    assert.equal(fake.calls[0].url, "/admin/workflows/validate");
+    assert.equal(fake.calls[0].url, "/admin/api/workflows/validate");
   } finally {
     fake.restore();
     editor.cancelValidation();
@@ -1352,6 +1352,10 @@ test("用例 40：画布检查器的变量提示列出 upstream", () => {
   const list = text.split("（")[0];
   assert.ok(list.includes("user_input"), `变量清单里应当有 user_input：${list}`);
   assert.ok(list.includes("upstream"), `变量清单里应当有 upstream：${list}`);
+  assert.ok(
+    text.includes("upstream.<outputKey>.<field>"),
+    `变量提示里应当说明 JSON 字段寻址语法：${text}`,
+  );
 });
 
 test("用例 41：边标识与边在数组里的位置无关", () => {
@@ -1408,7 +1412,7 @@ test("用例 43：commit 之后会排队一次实时校验", async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     assert.equal(fake.calls.length, 1, "commit 之后应当自动校验一次");
-    assert.equal(fake.calls[0].url, "/admin/workflows/validate");
+    assert.equal(fake.calls[0].url, "/admin/api/workflows/validate");
   } finally {
     fake.restore();
     editor.cancelValidation();

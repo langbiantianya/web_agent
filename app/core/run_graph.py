@@ -73,7 +73,7 @@ def _merge_context(left: list[dict], right: list[dict]) -> list[dict]:
     return (left or []) + (right or [])
 
 
-def _merge_upstream(left: dict[str, str], right: dict[str, str]) -> dict[str, str]:
+def _merge_upstream(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """``upstream`` 的 reducer：按 key 合并。
 
     并行分支产出不同的 outputKey（配置期已保证 id 唯一），所以正常情况下不会撞
@@ -103,14 +103,19 @@ class RunState(TypedDict):
     状态：它们由闭包持有，进状态只会让类型签名变脏，还会在每次节点返回时被整体
     复制一遍。
 
-    三个字段都带 **reducer**，这是 DAG 的硬性要求：并行分支的多个节点会在同一个
+    四个字段都带 **reducer**，这是 DAG 的硬性要求：并行分支的多个节点会在同一个
     超步里各自返回一份状态增量，没有 reducer 时 LangGraph 只能「后者覆盖前者」，
     表现为一条分支的产出凭空消失，而 run 仍以 done 正常收尾——这种丢失极难察觉。
     串行执行时 reducer 退化成原来的「整体替换」，行为不变。
+
+    ``upstream`` 保留每个节点的原始文本（条件边与旧模板继续按字符串消费）；
+    ``upstream_json`` 额外保存 JSON 节点的解析结果，供
+    ``{{upstream.<outputKey>.<field>}}`` 结构化取值（V4.17）。
     """
 
     context: Annotated[list[dict], _merge_context]
-    upstream: Annotated[dict[str, str], _merge_upstream]
+    upstream: Annotated[dict[str, Any], _merge_upstream]
+    upstream_json: Annotated[dict[str, Any], _merge_upstream]
     usage: Annotated[dict[str, int], _merge_usage]
 
 
@@ -135,6 +140,9 @@ class NodeOps(Protocol):
         user_input: str,
     ) -> Any:
         """跑一个节点（含重试与退避），返回带 ``.text`` / ``.usage`` 的结果。
+
+        若节点配置了 JSON 输出，结果还会带 ``response_format="json"`` 与
+        ``json_value``，供图状态保存结构化上游产出。
 
         ``user_input`` 是本轮的**原始**用户输入（未经模板渲染）。它与
         ``rendered_input`` 分开传，是因为敏感词过滤只该作用在用户撰写的内容
@@ -232,7 +240,11 @@ class NodeRunner:
         )
         await self.ops.set_current_node(self.run_id, node.id)
 
-        rendered = self.definition.render_input(self.user_input, state["upstream"])
+        rendered = self.definition.render_input(
+            self.user_input,
+            state["upstream"],
+            state.get("upstream_json") or {},
+        )
         result = await self.ops.run_with_retry(
             run_id=self.run_id,
             node=node,
@@ -258,9 +270,13 @@ class NodeRunner:
         # 契约。全量 + reducer 会重复计数：串行下两个节点就把 usage 加了两轮，
         # 且数字随节点数线性膨胀；并行下更糟，两条分支各自返回全量会互相叠加。
         # 实测 2 节点各花 10/5 时，全量写法得到 30/15（应为 20/10）。
+        structured: dict[str, Any] = {}
+        if getattr(result, "response_format", "text") == "json":
+            structured[output_key] = getattr(result, "json_value", None)
         return {
             "context": [{"role": "assistant", "content": result.text}],
             "upstream": {output_key: result.text},
+            "upstream_json": structured,
             "usage": dict(result.usage),
         }
 
@@ -336,6 +352,7 @@ class NodeRunner:
         return {
             "context": [{"role": "assistant", "content": f"【审批意见】{text}"}],
             "upstream": {output_key: text},
+            "upstream_json": {},
             "usage": {},
         }
 

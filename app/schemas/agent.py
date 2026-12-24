@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.agent_response_format import ensure_valid_json_schema
 from app.schemas.common import ORMBase, check_json_shape
 
 # system_prompt 的长度上限。提示词是要整段送进模型的：无上限的话，一条 5 MB 的
@@ -66,8 +67,8 @@ class AgentBase(BaseModel):
     @field_validator("response_schema")
     @classmethod
     def _check_response_schema(cls, v: dict | None) -> dict | None:
-        """JSON Schema 的深度与规模守卫（理由同 :meth:`_check_extra_params`）。"""
-        return check_json_shape(v)
+        """JSON Schema 的规模守卫与语法校验（V4.17）。"""
+        return ensure_valid_json_schema(v)
 
     @field_validator("extra_params")
     @classmethod
@@ -113,8 +114,8 @@ class AgentUpdate(BaseModel):
     @field_validator("response_schema")
     @classmethod
     def _check_response_schema(cls, v: dict | None) -> dict | None:
-        """JSON Schema 的深度与规模守卫（理由同 :meth:`AgentBase._check_extra_params`）。"""
-        return check_json_shape(v)
+        """JSON Schema 的规模守卫与语法校验（V4.17）。"""
+        return ensure_valid_json_schema(v)
 
     @field_validator("extra_params")
     @classmethod

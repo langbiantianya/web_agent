@@ -145,31 +145,36 @@ class RunCancelled(Exception):
 
 
 class ResponseFormatError(Exception):
-    """模型没有按 Agent 的输出格式配置返回 JSON。
+    """模型没有按 Agent 的输出格式配置返回合法 JSON，或输出不符合 Schema。
 
     与 :class:`ToolLoopExceeded` 相反，这里**刻意可重试**：模型没把 JSON 包好
-    多半是偶发的（加了一句前言、套了代码围栏），再跑一遍通常就好了。编排器的
-    重试循环会把它当成普通失败重试该节点；重试仍然失败时，节点以「期望 JSON
-    但没有」收尾——用户看到的是原因，而不是一段无法解析的原文。
+    多半是偶发的（加了一句前言、套了代码围栏），输出漏字段或类型不对也常常
+    能在下一轮自我修正。编排器的重试循环会把它当成普通失败重试该节点；重试
+    仍然失败时，节点以「期望 JSON / Schema」的原因收尾——用户看到的是原因，
+    而不是一段无法解析或结构不对的原文。
 
-    错误信息里只带**解析失败的原因**（行号、列号、JSON 解析器的措辞），
-    不带模型原文：原文可能包含用户数据，而失败原因落进 ``run.error_msg``
-    之后会被 ``GET /api/runs/{id}`` 原样回显。
+    错误信息里只带**失败原因**（行号、列号、Schema 路径与约束），不带模型
+    原文：原文可能包含用户数据，而失败原因落进 ``run.error_msg`` 之后会被
+    ``GET /api/runs/{id}`` 原样回显。
 
     Args:
-        reason: 解析失败的原因描述（不含模型原文）。
+        reason: 失败原因描述（不含模型原文）。
+        schema_error: 为 True 表示 JSON 已解析成功，但未通过 JSON Schema；
+            默认 False 表示连合法 JSON 都不是。
     """
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, schema_error: bool = False) -> None:
         """构造异常。
 
         Args:
-            reason: 解析失败的原因描述。
+            reason: 解析或 Schema 校验失败的原因描述。
+            schema_error: 是否属于 JSON Schema 约束失败。
         """
-        super().__init__(f"模型没有返回合法 JSON：{reason}")
+        label = "模型输出不符合 JSON Schema" if schema_error else "模型没有返回合法 JSON"
+        super().__init__(f"{label}：{reason}")
         self.reason = reason
+        self.schema_error = schema_error
         self.message = str(self)
-
 
 class ToolLoopExceeded(Exception):
     """工具调用轮数超限——模型在工具上陷住了。

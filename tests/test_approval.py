@@ -197,7 +197,7 @@ async def test_graph_interrupts_at_approval_node():
         )
         graph = build_run_graph(definition, runner, checkpointer=saver)
         state = await graph.ainvoke(
-            {"context": [], "upstream": {}, "usage": {}},
+            {"context": [], "upstream": {}, "upstream_json": {}, "usage": {}},
             checkpoint_config(1, 20),
         )
 
@@ -226,7 +226,7 @@ async def test_resume_continues_from_pause_without_rerunning():
         graph = build_run_graph(definition, runner, checkpointer=saver)
         config = checkpoint_config(2, 20)
         await graph.ainvoke(
-            {"context": [], "upstream": {}, "usage": {}}, config
+            {"context": [], "upstream": {}, "upstream_json": {}, "usage": {}}, config
         )
         assert ops.ran == ["first"]
 
@@ -260,7 +260,7 @@ async def test_rejection_raises_and_stops_the_graph():
         )
         graph = build_run_graph(definition, runner, checkpointer=saver)
         config = checkpoint_config(3, 20)
-        await graph.ainvoke({"context": [], "upstream": {}, "usage": {}}, config)
+        await graph.ainvoke({"context": [], "upstream": {}, "upstream_json": {}, "usage": {}}, config)
 
         with pytest.raises(RunRejected) as exc:
             await graph.ainvoke(
@@ -287,7 +287,7 @@ async def test_approval_without_comment_uses_default_text():
         )
         graph = build_run_graph(definition, runner, checkpointer=saver)
         config = checkpoint_config(4, 20)
-        await graph.ainvoke({"context": [], "upstream": {}, "usage": {}}, config)
+        await graph.ainvoke({"context": [], "upstream": {}, "upstream_json": {}, "usage": {}}, config)
         state = await graph.ainvoke(Command(resume={"approved": True}), config)
         assert state["upstream"]["gate_out"] == "已通过"
     finally:

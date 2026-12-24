@@ -111,7 +111,7 @@ def _business_field_errors(exc: ValueError) -> dict[str, str]:
         ),
         "invalid_response_schema": (
             "response_schema",
-            "The JSON schema must be a valid JSON object.",
+            "The JSON Schema must be a valid JSON Schema object.",
         ),
         "invalid_workflow_binding": (
             "workflow_code",

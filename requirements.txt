@@ -39,6 +39,9 @@ langgraph-checkpoint-redis>=0.5    # 多实例：暂停点存 Redis，任意实�
 redis>=5.0
 
 # ---- 配置与安全 ----
+# V4.17：Agent JSON 输出的 Schema 语法校验与实例校验。
+# 远程 $ref 会被主动拒绝，校验过程不访问外部网络。
+jsonschema>=4.23
 pydantic-settings>=2.4
 cryptography>=42.0
 # OIDC ID Token 验签。禁止手写 JWT 解析：算法混淆、key rotation 与 claim

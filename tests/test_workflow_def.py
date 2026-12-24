@@ -307,14 +307,85 @@ def test_unknown_template_var_rejected_at_config_time():
         WorkflowDefinition.model_validate(bad)
 
 
-def test_dotted_template_var_rejected_with_hint():
-    """``{{upstream.plan}}`` 这种带点的写法要报错，并告诉正确写法是什么。
-
-    模板语法里点号没有意义，它几乎总是「以为能这么写」的误解。
-    """
-    bad = {**LINEAR, "inputTemplate": "{{user_input}} {{upstream.plan}}"}
-    with pytest.raises(ValueError, match="点号访问"):
+def test_bare_dotted_template_var_gets_upstream_prefix_hint():
+    """``{{plan.score}}`` 要提示改成带 upstream. 前缀的写法。"""
+    bad = {**LINEAR, "inputTemplate": "{{user_input}} {{plan.score}}"}
+    with pytest.raises(ValueError, match="upstream.plan.score"):
         WorkflowDefinition.model_validate(bad)
+
+
+def test_upstream_json_paths_are_accepted_at_config_time():
+    """``upstream.<outputKey>.<field>`` 与普通输出键一样参与保存期校验。"""
+    ok = {
+        **LINEAR,
+        "inputTemplate": (
+            "{{user_input}} {{upstream.plan}} "
+            "{{upstream.facts.0.title}} {{upstream.answer.verdict}}"
+        ),
+    }
+    definition = WorkflowDefinition.model_validate(ok)
+    assert {
+        "user_input",
+        "upstream.plan",
+        "upstream.facts.0.title",
+        "upstream.answer.verdict",
+    } <= definition.template_vars()
+
+
+def test_unknown_output_key_in_structured_path_is_rejected():
+    """JSON 路径的第一段仍必须是本图已声明的 outputKey。"""
+    bad = {**LINEAR, "inputTemplate": "{{upstream.missing.score}}"}
+    with pytest.raises(ValueError, match="未知变量"):
+        WorkflowDefinition.model_validate(bad)
+
+
+def test_render_structured_upstream_fields_and_nested_values():
+    """对象、数组下标与 JSON 字面量都能渲染成下游 prompt 文本。"""
+    definition = WorkflowDefinition.model_validate({
+        **LINEAR,
+        "inputTemplate": (
+            "得分={{upstream.plan.score}} "
+            "名称={{upstream.plan.items.0.name}} "
+            "开关={{upstream.plan.ok}} "
+            "原文={{upstream.plan}}"
+        ),
+    })
+    raw = '{"score": 7}'
+    out = definition.render_input(
+        "问题",
+        {"plan": raw},
+        {
+            "plan": {
+                "score": 7,
+                "items": [{"name": "甲"}],
+                "ok": True,
+            }
+        },
+    )
+    assert "得分=7" in out
+    assert "名称=甲" in out
+    assert "开关=true" in out
+    assert f"原文={raw}" in out
+    assert "{{" not in out
+
+
+def test_render_missing_structured_field_keeps_placeholder():
+    """字段缺失时保留占位符，避免拼错的路径被静默抹空。"""
+    definition = WorkflowDefinition.model_validate({
+        **LINEAR,
+        "inputTemplate": "值={{upstream.plan.missing}}",
+    })
+    out = definition.render_input("问题", {"plan": "纯文本"}, {})
+    assert out == "值={{upstream.plan.missing}}"
+
+
+def test_upstream_dotted_without_field_returns_raw_text():
+    """``{{upstream.plan}}`` 是原始文本别名，不会把整个对象 repr 出来。"""
+    definition = WorkflowDefinition.model_validate({
+        **LINEAR,
+        "inputTemplate": "{{upstream.plan}}",
+    })
+    assert definition.render_input("问题", {"plan": "原始文本"}, {}) == "原始文本"
 
 
 def test_template_var_may_be_any_node_output_key():

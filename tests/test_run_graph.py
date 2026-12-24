@@ -30,6 +30,8 @@ class FakeResult:
     usage: dict[str, int] = field(default_factory=lambda: {
         "prompt_tokens": 10, "completion_tokens": 5
     })
+    response_format: str = "text"
+    json_value: Any = None
 
 
 class FakeHub:
@@ -53,13 +55,18 @@ class FakeHub:
 class FakeOps:
     """记录节点执行顺序与渲染输入的假编排器动作。"""
 
-    def __init__(self, fail_on: str | None = None) -> None:
-        """记录执行轨迹；``fail_on`` 指定要让哪个节点抛异常。"""
+    def __init__(
+        self,
+        fail_on: str | None = None,
+        json_for: dict[str, Any] | None = None,
+    ) -> None:
+        """记录执行轨迹；``fail_on`` 指定异常节点，``json_for`` 指定 JSON 产出。"""
         self.ran: list[str] = []
         self.rendered: list[str] = []
         self.persisted: list[tuple[str, str]] = []
         self.current: list[str] = []
         self.fail_on = fail_on
+        self.json_for = json_for or {}
 
     async def set_current_node(self, run_id: int, node_id: str) -> None:
         """记录当前节点。"""
@@ -74,6 +81,13 @@ class FakeOps:
             raise RuntimeError(f"节点 {node.id} 炸了")
         self.ran.append(node.id)
         self.rendered.append(rendered_input)
+        key = node.outputKey or node.id
+        if key in self.json_for:
+            return FakeResult(
+                text=f"输出-{node.id}",
+                response_format="json",
+                json_value=self.json_for[key],
+            )
         return FakeResult(text=f"输出-{node.id}")
 
     async def persist_message(
@@ -112,6 +126,7 @@ def _initial() -> RunState:
     return {
         "context": [{"role": "user", "content": "历史"}],
         "upstream": {},
+        "upstream_json": {},
         "usage": {"prompt_tokens": 0, "completion_tokens": 0},
     }
 
@@ -166,6 +181,27 @@ async def test_three_node_chain_runs_in_topological_order():
 
 
 # ----------------------------------------------------------------- 状态流转
+
+
+async def test_json_upstream_fields_flow_into_downstream_template():
+    """JSON 节点的结构化产出进入 upstream_json，并按字段渲染到下游输入。"""
+    definition = _dag_definition({
+        "entry": "root",
+        "nodes": [
+            {"id": "root", "agentCode": "a1", "outputKey": "plan"},
+            {"id": "join", "agentCode": "a2", "outputKey": "final"},
+        ],
+        "edges": [{"from": "root", "to": "join"}],
+        "inputTemplate": "分数={{upstream.plan.score}}\n原文={{upstream.plan}}",
+    })
+    ops = FakeOps(json_for={"plan": {"score": 7}})
+    graph = _graph(definition, ops)
+
+    out = await graph.ainvoke(_initial(), {"recursion_limit": recursion_limit(definition)})
+
+    assert "分数=7" in ops.rendered[1]
+    assert "原文=输出-root" in ops.rendered[1]
+    assert out["upstream_json"]["plan"] == {"score": 7}
 
 
 async def test_state_flows_downstream_and_usage_accumulates():

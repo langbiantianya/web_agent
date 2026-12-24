@@ -58,6 +58,8 @@ class FakeElement {
     this.value = "";
     this.listeners = new Map();
     this.classList = new FakeClassList(this);
+    // 画布检查器会给动态生成的错误提示写内联样式；真实 DOM 的 style 是对象。
+    this.style = {};
     this.rect = { left: 0, top: 0, width: 800, height: 600 };
     // 普通属性：表单控件用。
     this.type = "";

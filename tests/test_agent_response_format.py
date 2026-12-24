@@ -11,6 +11,7 @@ import pytest
 
 from app.core.agent_response_format import (
     build_response_format_messages,
+    ensure_valid_json_schema,
     is_json_response,
     json_instruction,
     normalize_response_format,
@@ -18,6 +19,7 @@ from app.core.agent_response_format import (
     parse_response_format,
     parse_response_schema,
     strip_code_fence,
+    validate_json_response,
 )
 from app.config.db import SessionLocal
 from app.repo.run_repo import run_repo
@@ -140,6 +142,66 @@ def test_parse_response_schema_variants():
         parse_response_schema("[1, 2]")
 
 
+def test_ensure_valid_json_schema_rejects_bad_keyword_and_external_ref():
+    """写路径要同时拒绝语法错误的 Schema 与外部 $ref。"""
+    with pytest.raises(ValueError):
+        ensure_valid_json_schema({"type": "not-a-json-type"})
+    with pytest.raises(ValueError):
+        ensure_valid_json_schema({"$ref": "https://example.invalid/schema.json"})
+
+
+def test_ensure_valid_json_schema_accepts_local_ref():
+    """同文档的 #/$defs 引用是合法且无需联网的。"""
+    schema = {
+        "$defs": {"answer": {"type": "string"}},
+        "type": "object",
+        "required": ["answer"],
+        "properties": {"answer": {"$ref": "#/$defs/answer"}},
+    }
+    assert ensure_valid_json_schema(schema) is schema
+
+
+def test_validate_json_response_accepts_matching_value():
+    """匹配 Schema 的输出返回空错误串。"""
+    schema = {
+        "type": "object",
+        "required": ["answer"],
+        "properties": {"answer": {"type": "string"}},
+    }
+    assert validate_json_response({"answer": "42"}, schema) == ""
+
+
+def test_validate_json_response_reports_path_without_instance_value():
+    """Schema 失败原因带路径与约束，但不把模型原始值带进错误信息。"""
+    schema = {
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+    }
+    reason = validate_json_response({"answer": 123456}, schema)
+    assert "路径 $.answer" in reason
+    assert "类型必须是 string" in reason
+    assert "123456" not in reason
+
+
+def test_validate_json_response_supports_nested_arrays():
+    """嵌套对象与数组路径都要能定位到具体字段。"""
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"score": {"type": "integer", "minimum": 1}},
+                },
+            }
+        },
+    }
+    reason = validate_json_response({"items": [{"score": 0}]}, schema)
+    assert "$.items[0].score" in reason
+    assert "minimum=1" in reason
+
+
 # -------------------------------------------------------------------- API 层
 
 
@@ -212,6 +274,16 @@ async def test_create_agent_rejects_non_object_schema(client):
     code = f"bad_schema_{next(_counter)}"
     r = await client.post(
         "/api/agents", json=_agent_payload(code, response_schema=[1, 2])
+    )
+    assert r.status_code == 400, r.text
+
+
+async def test_create_agent_rejects_invalid_schema_definition(client):
+    """Schema 是对象但关键字写错，同样在写入时返回 400。"""
+    code = f"bad_schema_definition_{next(_counter)}"
+    r = await client.post(
+        "/api/agents",
+        json=_agent_payload(code, response_schema={"type": "not-a-json-type"}),
     )
     assert r.status_code == 400, r.text
 
@@ -330,7 +402,12 @@ async def llm_client():
     llm.stop()
 
 
-async def _make_json_agent(client: httpx.AsyncClient, code: str, llm: FakeLLM):
+async def _make_json_agent(
+    client: httpx.AsyncClient,
+    code: str,
+    llm: FakeLLM,
+    response_schema: dict | None = None,
+):
     """建一个 JSON 模式的 Agent（指向假 LLM）。"""
     r = await client.post(
         "/api/agents",
@@ -342,6 +419,7 @@ async def _make_json_agent(client: httpx.AsyncClient, code: str, llm: FakeLLM):
             "base_url": llm.base_url,
             "api_key": "k",
             "response_format": "json",
+            "response_schema": response_schema,
         },
     )
     assert r.status_code == 201, r.text
@@ -417,6 +495,94 @@ async def test_json_agent_rejects_prose_output(llm_client):
     assert run is not None
     assert run.status == "error"
     assert "JSON" in (run.error_msg or "")
+
+
+async def test_json_agent_retries_until_schema_matches(llm_client):
+    """第一次结构不合 Schema，节点重试后拿到合规 JSON 就成功。"""
+    client, llm = llm_client
+    llm.texts = ['{"answer": 1}', '{"answer": "42"}']
+    code = f"json_schema_retry_{next(_counter)}"
+    schema = {
+        "type": "object",
+        "required": ["answer"],
+        "properties": {"answer": {"type": "string"}},
+    }
+    await _make_json_agent(client, code, llm, response_schema=schema)
+    run_id = await _run_once(client, code)
+
+    run = await _wait_run_status(run_id, {"done", "error"})
+    assert run is not None
+    assert run.status == "done", run.error_msg
+    assert len(llm.calls) == 2
+
+
+async def test_json_agent_schema_mismatch_fails_after_retries(llm_client):
+    """连续不合 Schema 时最终失败，错误信息带路径且不泄露模型原始值。"""
+    client, llm = llm_client
+    llm.fixed_text = '{"answer": 123456}'
+    code = f"json_schema_bad_{next(_counter)}"
+    schema = {
+        "type": "object",
+        "required": ["answer"],
+        "properties": {"answer": {"type": "string"}},
+    }
+    await _make_json_agent(client, code, llm, response_schema=schema)
+    run_id = await _run_once(client, code)
+
+    run = await _wait_run_status(run_id, {"done", "error"})
+    assert run is not None
+    assert run.status == "error"
+    error = run.error_msg or ""
+    assert "JSON Schema" in error
+    assert "$.answer" in error
+    assert "123456" not in error
+
+
+async def test_json_upstream_fields_render_in_next_node(llm_client):
+    """上游 JSON 的字段可以通过 {{upstream.<outputKey>.<field>}} 进入下游。"""
+    client, llm = llm_client
+    llm.texts = ['{"score": 7, "note": "ok"}', '{"score": 8, "note": "done"}']
+    code = f"json_upstream_{next(_counter)}"
+    schema = {
+        "type": "object",
+        "required": ["score"],
+        "properties": {"score": {"type": "integer"}},
+    }
+    await _make_json_agent(client, code, llm, response_schema=schema)
+    wf = await client.post(
+        "/api/workflows",
+        json={
+            "code": f"wf_{code}",
+            "name": "JSON 上游",
+            "definition": {
+                "entry": "first",
+                "nodes": [
+                    {"id": "first", "agentCode": code, "outputKey": "plan"},
+                    {"id": "second", "agentCode": code, "outputKey": "final"},
+                ],
+                "edges": [{"from": "first", "to": "second"}],
+                "inputTemplate": "分数：{{upstream.plan.score}}\n原文：{{upstream.plan}}\n问题：{{user_input}}",
+            },
+        },
+    )
+    assert wf.status_code == 201, wf.text
+    conv = await client.post("/api/conversations", json={"workflow_code": f"wf_{code}"})
+    assert conv.status_code == 201, conv.text
+    sent = await client.post(
+        f"/api/conversations/{conv.json()['id']}/messages",
+        json={"content": "计算"},
+    )
+    assert sent.status_code in (200, 201, 202), sent.text
+    run = await _wait_run_status(sent.json()["run_id"], {"done", "error"})
+    assert run is not None
+    assert run.status == "done", run.error_msg
+
+    async with SessionLocal() as db:
+        steps = await run_repo.list_steps(db, run.id)
+    assert len(steps) == 2
+    rendered = (steps[1].input_json or {}).get("input", "")
+    assert "分数：7" in rendered
+    assert '"score": 7' in rendered
 
 
 # ------------------------------------------------------------------ 管理端

@@ -19,6 +19,9 @@ casbin>=1.43,<2
 argon2-cffi>=25.1
 
 # OIDC 验签、discovery 与 Fernet client-secret 解密。
+# V4.17：Agent JSON 输出的 Schema 语法校验与实例校验。
+# 远程 $ref 会被主动拒绝，校验过程不访问外部网络。
+jsonschema>=4.23
 httpx>=0.27
 PyJWT[crypto]>=2.9
 cryptography>=42.0

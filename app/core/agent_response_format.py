@@ -20,6 +20,12 @@ import json
 import re
 from typing import Any
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.validators import validator_for
+
+from app.core.json_shape import check_json_shape
+
 # 合法的输出格式取值。只有这两种：文本与 JSON。
 RESPONSE_FORMAT_TEXT = "text"
 RESPONSE_FORMAT_JSON = "json"
@@ -200,6 +206,153 @@ def parse_json_response(text: str) -> tuple[Any, str]:
     return None, last_error or "不是合法 JSON"
 
 
+def _validator_class(schema: dict[str, Any]):
+    """按 ``$schema`` 选择校验器；未声明版本时使用 Draft 2020-12。"""
+    return validator_for(schema, default=Draft202012Validator)
+
+
+def _reject_external_refs(node: Any) -> None:
+    """拒绝依赖外部文档的 ``$ref``。
+
+    JSON Schema 的远程引用会在运行时引入网络访问与 SSRF 风险，而当前部署没有
+    给它配置可信的 ``$ref`` 注册表。配置期直接拒绝，比运行时看到一个可能被
+    阻断的远程请求更容易排查。``#/$defs/...`` 这类同文档引用不受影响。
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in {"$ref", "$dynamicRef", "$recursiveRef"}:
+                if not isinstance(value, str) or not value.startswith("#"):
+                    raise ValueError("invalid_response_schema")
+            _reject_external_refs(value)
+    elif isinstance(node, list):
+        for item in node:
+            _reject_external_refs(item)
+
+
+def ensure_valid_json_schema(schema: dict | None) -> dict | None:
+    """校验 JSON Schema 本身是否可被 jsonschema 使用。
+
+    先复用 :func:`check_json_shape` 的深度/规模守卫，再校验 Schema 的语法与
+    关键字约束（例如 ``type`` 必须是合法类型名）。写路径校验一次，运行期才
+    不会因为管理员写错的 Schema 把模型输出误判成失败。
+
+    Args:
+        schema: JSON Schema 对象；``None`` 表示不限定结构。
+
+    Returns:
+        原样返回 ``schema``，方便直接作为字段校验器的返回值。
+
+    Raises:
+        ValueError: 不是 JSON Schema 对象、含外部 ``$ref``，或 Schema 语法无效。
+            错误码固定为 ``invalid_response_schema``，供管理端映射到字段。
+    """
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        raise ValueError("invalid_response_schema")
+    try:
+        schema = check_json_shape(schema)
+    except ValueError as exc:
+        raise ValueError("invalid_response_schema") from exc
+    try:
+        _reject_external_refs(schema)
+        _validator_class(schema).check_schema(schema)
+    except (SchemaError, TypeError) as exc:
+        raise ValueError("invalid_response_schema") from exc
+    return schema
+
+
+def _format_schema_path(parts: list[Any]) -> str:
+    """把校验错误路径格式化成 ``$.answer`` / ``$.items[0]``。"""
+    path = "$"
+    for part in parts:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        elif isinstance(part, str) and part.isidentifier():
+            path += f".{part}"
+        else:
+            path += f"[{json.dumps(str(part), ensure_ascii=False)}]"
+    return path
+
+
+def _summarize_validation_error(error: ValidationError) -> str:
+    """把 jsonschema 错误压缩成不含模型原始值的短说明。
+
+    ``ValidationError.message`` 常把实例值直接拼进去（例如
+    ``'用户输入片段' is not of type 'string'``）。这段文本会进入
+    ``run.error_msg`` 并被接口回显，所以这里只保留路径、关键字和 Schema
+    声明的约束，不把模型输出的具体值带出去。
+    """
+    keyword = str(error.validator or "")
+    expected = error.validator_value
+    if keyword == "required":
+        if isinstance(error.instance, dict) and isinstance(expected, list):
+            missing = [str(key) for key in expected if key not in error.instance]
+            if missing:
+                return f"缺少必填字段：{'、'.join(missing)}"
+        return "缺少必填字段"
+    if keyword == "type":
+        return f"类型必须是 {expected}"
+    if keyword == "enum":
+        return "取值不在允许的枚举范围内"
+    if keyword == "format":
+        return f"格式不符合 {expected}"
+    if keyword in {
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "multipleOf",
+        "const",
+        "contains",
+        "dependentRequired",
+    }:
+        return f"不满足 {keyword}={expected}"
+    if keyword == "additionalProperties":
+        return "包含 Schema 未允许的字段"
+    if keyword in {"anyOf", "oneOf", "allOf", "not"}:
+        return f"不满足 {keyword} 约束"
+    return f"不满足 {keyword or 'Schema'} 约束"
+
+
+def validate_json_response(value: Any, schema: dict | None = None) -> str:
+    """按 JSON Schema 校验模型输出。
+
+    Args:
+        value: :func:`parse_json_response` 解析出的 JSON 值。
+        schema: Agent 配置的 JSON Schema；``None`` 表示只要求合法 JSON。
+
+    Returns:
+        空串表示通过；否则返回不含模型原始值的错误说明，调用方可以把它交给
+        :class:`~app.core.errors.ResponseFormatError` 触发节点重试。
+    """
+    if not schema:
+        return ""
+    try:
+        validator_cls = _validator_class(schema)
+        validator = validator_cls(
+            schema,
+            format_checker=getattr(validator_cls, "FORMAT_CHECKER", None),
+        )
+        error = next(validator.iter_errors(value), None)
+    except (SchemaError, TypeError):
+        return "JSON Schema 配置无效"
+    except Exception:  # referencing 的不可解析引用等配置问题
+        return "JSON Schema 中存在无法解析的引用"
+    if error is None:
+        return ""
+    path = _format_schema_path(list(error.absolute_path))
+    return f"路径 {path}：{_summarize_validation_error(error)}"
+
+
 def parse_response_schema(raw: Any) -> dict | None:
     """把表单里的 JSON Schema 文本解析成对象。
 
@@ -215,7 +368,7 @@ def parse_response_schema(raw: Any) -> dict | None:
     if raw is None:
         return None
     if isinstance(raw, dict):
-        return raw
+        return ensure_valid_json_schema(raw)
     text = str(raw).strip()
     if not text:
         return None
@@ -225,4 +378,4 @@ def parse_response_schema(raw: Any) -> dict | None:
         raise ValueError("invalid_response_schema") from exc
     if not isinstance(parsed, dict):
         raise ValueError("invalid_response_schema")
-    return parsed
+    return ensure_valid_json_schema(parsed)

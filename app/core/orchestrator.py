@@ -38,6 +38,7 @@ from app.core.agent_response_format import (
     build_response_format_messages,
     is_json_response,
     parse_json_response,
+    validate_json_response,
 )
 from app.core.agent_runtime import agent_skill_mode, apply_agent_overrides
 from app.core.agent_runner import AgentResult, AgentRunner, _client_factory
@@ -268,6 +269,7 @@ class Orchestrator:
                 {
                     "context": context,
                     "upstream": {},
+                    "upstream_json": {},
                     "usage": {"prompt_tokens": 0, "completion_tokens": 0},
                 },
                 checkpoint_config(run_id, recursion_limit(definition)),
@@ -657,9 +659,20 @@ class Orchestrator:
                         parsed, reason = parse_json_response(result.text)
                         if reason:
                             raise ResponseFormatError(reason)
+                        # V4.17：配置了 Schema 就做服务端实例校验。不合 Schema
+                        # 同样走节点重试；重试耗尽后把可读的原因写进 run.error_msg。
+                        schema_reason = validate_json_response(
+                            parsed, getattr(agent, "response_schema", None)
+                        )
+                        if schema_reason:
+                            raise ResponseFormatError(schema_reason, schema_error=True)
+                        result.response_format = "json"
+                        result.json_value = parsed
                         output["responseFormat"] = "json"
                         output["json"] = parsed
                     else:
+                        result.response_format = "text"
+                        result.json_value = None
                         output["responseFormat"] = "text"
                     await self._finish_step(
                         run_id,

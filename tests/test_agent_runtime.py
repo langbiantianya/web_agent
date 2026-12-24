@@ -150,6 +150,12 @@ def test_workflow_node_accepts_agent_overrides() -> None:
     assert dumped["nodes"][0]["agentOverrides"]["temperature"] == 0.1
 
 
+def test_agent_overrides_rejects_invalid_response_schema() -> None:
+    """节点级 responseSchema 与 Agent 级共用同一份 Schema 语法校验。"""
+    with pytest.raises(ValidationError):
+        AgentOverrides(responseSchema={"type": "not-a-json-type"})
+
+
 def test_approval_node_rejects_agent_overrides() -> None:
     """审批节点不调模型，带 agentOverrides 是配置错误。"""
     with pytest.raises(ValidationError):
