@@ -45,6 +45,14 @@ def _pin_schema(connection: Connection) -> None:
     if connection.dialect.name != "postgresql":
         return
     connection.execute(text("SET search_path TO public"))
+    # **执行完必须提交**：``SET`` 也是一条 SQL，SQLAlchemy 2.0 会因此在这条
+    # 连接上隐式开启事务（autobegin）。带着这个开着的事务去 ``configure``，
+    # alembic 会把连接判成「已在外部事务里」（``_in_external_transaction``），
+    # 于是不再自己开/提交事务——每条 ``Running upgrade ...`` 照常打印、最后
+    # 还打印「迁移完成」，整轮迁移却在连接关闭时被悄悄回滚，库里一张表都没有。
+    # ``SET``（非 ``LOCAL``）在提交后对本会话继续生效，提交既不丢 ``search_path``，
+    # 又把事务交回给 alembic 的 ``transaction_per_migration``。
+    connection.commit()
 
 
 def _configure(connection: Connection) -> None:

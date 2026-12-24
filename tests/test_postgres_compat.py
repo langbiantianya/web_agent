@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -292,3 +293,63 @@ def test_pg_timezone_env_name_maps_to_the_setting(monkeypatch):
     monkeypatch.setenv("DB_PG_TIMEZONE", "Asia/Shanghai")
     s = Settings(_env_file=None)
     assert s.db_pg_timezone == "Asia/Shanghai"
+
+# ---------------------------------------------------------------------------
+# 迁移时的 search_path 钉法与事务归属（部署实测回归）
+# ---------------------------------------------------------------------------
+
+
+def _load_pin_schema():
+    """把 ``alembic/env.py`` 里的 ``_pin_schema`` 单独抠出来执行。
+
+    整份 ``env.py`` 依赖 alembic 运行时上下文（``context.config``），测试里
+    不能直接 import；这里只取这一个纯函数，够验证它的 SQL 与事务行为。
+    """
+    source = (ROOT / "alembic" / "env.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    func = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_pin_schema"
+    )
+    module = ast.Module(body=[func], type_ignores=[])
+    namespace: dict[str, object] = {"text": sa.text, "Connection": object}
+    exec(compile(module, "alembic/env.py", "exec"), namespace)
+    return namespace["_pin_schema"]
+
+
+class _RecordingConnection:
+    """只记调用顺序的假连接：验证 execute 与 commit 的先后。"""
+
+    def __init__(self, dialect: str = "postgresql") -> None:
+        self.dialect = type("_Dialect", (), {"name": dialect})()
+        self.calls: list[str] = []
+
+    def execute(self, statement) -> None:
+        self.calls.append(f"execute:{statement}")
+
+    def commit(self) -> None:
+        self.calls.append("commit")
+
+
+def test_pin_schema_commits_right_after_set_search_path():
+    """``SET search_path`` 之后必须 ``commit()``，否则整轮迁移会被回滚。
+
+    SQLAlchemy 2.0 里一条 ``SET`` 就足以让连接 autobegin；alembic 看到连接
+    「已在外部事务里」就不再自己开/提交事务，连接关闭时全部回滚——日志
+    一路 ``Running upgrade ...`` 加「迁移完成」，库里却一张表都没有（实测）。
+    """
+    pin_schema = _load_pin_schema()
+    conn = _RecordingConnection()
+    pin_schema(conn)
+    assert conn.calls == ["execute:SET search_path TO public", "commit"], (
+        "SET 之后不提交，alembic 会把整轮迁移当成外部事务、一条都不落库"
+    )
+
+
+def test_pin_schema_leaves_other_dialects_alone():
+    """SQLite / MySQL 上没有 search_path，不该发 SET，也不该 commit。"""
+    pin_schema = _load_pin_schema()
+    conn = _RecordingConnection("sqlite")
+    pin_schema(conn)
+    assert conn.calls == []
