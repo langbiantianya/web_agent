@@ -422,23 +422,19 @@ export interface AccessWorkspacePayload {
 	tree: AccessTreeGroup[];
 	/** 没被任何页面 / 组件要求的可绑权限（角色树里的「其他权限」分组）。 */
 	otherPermissions: AccessTreeLeaf[];
-	/** 全部角色（不分页；前端本地筛选）。 */
+	/** 全部角色（不分页；前端本地筛选）。角色不分域名，也没有后选组。 */
 	roles: RoleItem[];
 	permissionOptions: PermissionOption[];
 	tenantOptions: string[];
-	domains: string[];
-	/** 每个域名下的全部角色编码。 */
-	rolesByDomain: Record<string, string[]>;
 	bindings: {
 		pages: Record<string, PermissionBinding[]>;
 		components: Record<string, PermissionBinding[]>;
 	};
 }
 
-/** 一个 Casbin 角色在某个域名下的投影。 */
+/** 一个 Casbin 角色的投影（V4.20 起角色不分域名）。 */
 export interface RoleItem {
 	code: string;
-	domain: string;
 	permissions: string[];
 	parents: string[];
 	memberCount: number;

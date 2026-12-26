@@ -73,7 +73,6 @@ async def test_role_crud_round_trip() -> None:
                 headers=_headers(client),
                 json={
                     "code": role_code,
-                    "domain": "tenant:*",
                     "permissions": ["agent.read"],
                 },
             )
@@ -81,13 +80,16 @@ async def test_role_crud_round_trip() -> None:
 
         listed = await client.get("/admin/api/access/roles")
         assert listed.status_code == 200, listed.text
-        assert any(row["code"] == code for row in listed.json()["items"])
-        assert "tenant:*" in listed.json()["domains"]
+        listing = listed.json()
+        assert any(row["code"] == code for row in listing["items"])
+        # V4.20：角色不分域名——返回里不再带 domain，也没有域名分组。
+        assert all("domain" not in row for row in listing["items"])
+        assert "domains" not in listing and "rolesByDomain" not in listing
 
         updated = await client.put(
             f"/admin/api/access/roles/{code}",
             headers=_headers(client),
-            json={"domain": "tenant:*", "permissions": ["agent.read", "agent.write"]},
+            json={"permissions": ["agent.read", "agent.write"]},
         )
         assert updated.status_code == 200, updated.text
         assert updated.json()["item"]["permissions"] == ["agent.read", "agent.write"]
@@ -95,16 +97,51 @@ async def test_role_crud_round_trip() -> None:
         inherited = await client.put(
             f"/admin/api/access/roles/{code}/inheritance",
             headers=_headers(client),
-            json={"domain": "tenant:*", "parents": [parent]},
+            json={"parents": [parent]},
         )
         assert inherited.status_code == 200, inherited.text
         assert inherited.json()["item"]["parents"] == [parent]
 
         removed = await client.delete(
-            f"/admin/api/access/roles/{code}?domain=tenant:*",
+            f"/admin/api/access/roles/{code}",
             headers=_headers(client),
         )
         assert removed.status_code == 200, removed.text
+    finally:
+        await client.aclose()
+
+
+async def test_role_is_global_and_ignores_domain_field() -> None:
+    """V4.20：角色不分域名。请求里带了 domain 也被忽略，策略一律落在 tenant:*。"""
+    import sqlalchemy as sa
+
+    from app.models.admin_control import CasbinRule
+
+    client = await _client()
+    code = f"role_{uuid.uuid4().hex[:8]}"
+    try:
+        created = await client.post(
+            "/admin/api/access/roles",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "domain": "tenant:default",
+                "permissions": ["agent.read"],
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert "domain" not in created.json()["item"]
+
+        async with AdminSessionLocal() as db:
+            domains = list(
+                await db.scalars(
+                    sa.select(CasbinRule.v1).where(
+                        CasbinRule.ptype == "p",
+                        CasbinRule.v0 == f"role:{code}",
+                    )
+                )
+            )
+        assert domains == ["tenant:*"]
     finally:
         await client.aclose()
 
@@ -116,7 +153,6 @@ async def test_role_rejects_duplicate_and_cycle() -> None:
     try:
         payload = {
             "code": code,
-            "domain": "tenant:*",
             "permissions": ["agent.read"],
         }
         first = await client.post(
@@ -133,12 +169,12 @@ async def test_role_rejects_duplicate_and_cycle() -> None:
         await client.put(
             f"/admin/api/access/roles/{code}/inheritance",
             headers=_headers(client),
-            json={"domain": "tenant:*", "parents": [code]},
+            json={"parents": [code]},
         )
         cycle = await client.put(
             f"/admin/api/access/roles/{code}/inheritance",
             headers=_headers(client),
-            json={"domain": "tenant:*", "parents": [code]},
+            json={"parents": [code]},
         )
         assert cycle.status_code == 400, cycle.text
         assert cycle.json()["code"] == "invalid_input"
@@ -158,7 +194,6 @@ async def test_role_delete_reports_in_use() -> None:
                 headers=_headers(client),
                 json={
                     "code": role_code,
-                    "domain": "tenant:*",
                     "permissions": ["agent.read"],
                 },
             )
@@ -166,10 +201,10 @@ async def test_role_delete_reports_in_use() -> None:
         await client.put(
             f"/admin/api/access/roles/{child}/inheritance",
             headers=_headers(client),
-            json={"domain": "tenant:*", "parents": [code]},
+            json={"parents": [code]},
         )
         removed = await client.delete(
-            f"/admin/api/access/roles/{code}?domain=tenant:*",
+            f"/admin/api/access/roles/{code}",
             headers=_headers(client),
         )
         assert removed.status_code == 409, removed.text
@@ -203,8 +238,7 @@ async def test_mapping_crud_round_trip() -> None:
             headers=_headers(client),
             json={
                 "code": role_code,
-                "domain": "tenant:default",
-                "permissions": ["agent.read"],
+                    "permissions": ["agent.read"],
             },
         )
         assert created_role.status_code == 201, created_role.text

@@ -46,7 +46,7 @@
 ## SSG 是怎么搭的
 
 - `vite.config.ts`：`adapter-static` 输出到 `build/`——
-  - 预渲染 HTML 壳：`index.html`、`login.html`、`agents.html`、`access/components.html`…；
+  - 预渲染 HTML 壳：`index.html`、`login.html`、`agents.html`、`access.html`、`access/mappings.html`…；
   - 带内容哈希的资源：`_app/immutable/**`；
   - 回退页 `200.html`（`fallback`）：动态路由 `/admin/workflows/{code}` 与
     未预渲染的路径都回它，由浏览器里的 SvelteKit 路由决定渲染哪一页；
@@ -130,7 +130,7 @@ src/
 │   ├── login/                                # 登录页（OAuth / 超管密码 / 忘记密码）
 │   ├── agents/ skills/ mcp/ llm/ workflows/  # 资源页（各自 +page.ts 拉数据）
 │   ├── workflows/[code]/                     # 画布页（DOM 由 workflow-editor.js 渲染）
-│   └── access/pages|components|roles|mappings/, platform-admins/, preferences/, audit/
+│   └── access/ (roles + mappings), platform-admins/, preferences/, audit/
 └── static/
     ├── workflow-editor-core.js  # 画布纯逻辑（无 DOM 依赖）
     └── workflow-editor.js       # 画布 DOM/SVG 渲染与交互（校验/保存直调 /admin/api）

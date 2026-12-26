@@ -17,9 +17,12 @@ CRITICAL_PAGES = {
 
 TENANT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 ROLE_CODE_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
-ROLE_DOMAIN_RE = re.compile(
-    r"^(?:\*|tenant:\*|tenant:[A-Za-z0-9][A-Za-z0-9._:-]{0,63})$"
-)
+
+#: 角色定义（Casbin 的 p 规则与角色继承的 g 规则）统一存放的域名。
+#: ``tenant:*`` 经 keyMatch2 匹配任意租户——内置角色一直用它，所以它对
+#: 全部租户生效。V4.20 起权限管理不再让管理员选域名：**角色不分域名**，
+#: 一律是全局角色（按租户划分角色定义的那套选项已删除）。
+ROLE_DOMAIN = "tenant:*"
 
 # 内置角色被 OAuth 映射和默认策略引用；允许改权限，但不允许删除。
 BUILTIN_ROLES = frozenset({"viewer", "operator", "tenant_admin"})
@@ -121,10 +124,9 @@ def permission_groups(
 
 @dataclass(frozen=True)
 class RoleSummary:
-    """角色在某个域名下的策略摘要。"""
+    """一个角色的策略摘要（V4.20 起角色不分域名）。"""
 
     code: str
-    domain: str
     permissions: tuple[tuple[str, str], ...]
     parents: tuple[str, ...]
     member_count: int
@@ -152,60 +154,66 @@ def role_summary_rows(
     *,
     mapping_counts: dict[str, int] | None = None,
 ) -> list[RoleSummary]:
-    """把 Casbin p/g 规则投影为角色、权限、继承和引用计数。"""
-    permissions: dict[tuple[str, str], set[tuple[str, str]]] = {}
-    parents: dict[tuple[str, str], set[str]] = {}
-    members: dict[tuple[str, str], int] = {}
+    """把 Casbin p/g 规则投影为角色、权限、继承和引用计数。
+
+    **按角色编码聚合，不看域名**（V4.20）：同一个 ``role:<code>`` 的 p 规则
+    落在那一个域都并进同一个角色。迁移 ``0026`` 已经把存量角色定义统一归到
+    ``ROLE_DOMAIN``；这里按 code 聚合，只是让读侧对没跑迁移的旧数据也自洽。
+
+    ``g`` 规则有两种，按主体区分：``role:x → role:y`` 是角色继承，记进
+    ``parents``；``user:x → role:y`` 是成员（按租户域授予的），只计数。
+    """
+    permissions: dict[str, set[tuple[str, str]]] = {}
+    parents: dict[str, set[str]] = {}
+    members: dict[str, int] = {}
     mappings = mapping_counts or {}
     for rule in rules:
         subject = rule.v0 or ""
         if rule.ptype == "p" and subject.startswith("role:"):
-            key = (subject.removeprefix("role:"), rule.v1 or "tenant:*")
-            permissions.setdefault(key, set()).add(
+            code = subject.removeprefix("role:")
+            permissions.setdefault(code, set()).add(
                 (rule.v2 or "", rule.v3 or "")
             )
         elif rule.ptype == "g" and subject.startswith("role:"):
-            key = (subject.removeprefix("role:"), rule.v2 or "tenant:*")
+            code = subject.removeprefix("role:")
             parent = (rule.v1 or "").removeprefix("role:")
             if parent:
-                parents.setdefault(key, set()).add(parent)
+                parents.setdefault(code, set()).add(parent)
         elif rule.ptype == "g" and subject.startswith("user:"):
-            parent = (rule.v1 or "").removeprefix("role:")
-            key = (parent, rule.v2 or "tenant:*")
-            if parent:
-                members[key] = members.get(key, 0) + 1
-    keys = set(permissions) | set(parents) | set(members)
-    child_counts: dict[tuple[str, str], int] = {}
-    for (_, domain), role_parents in parents.items():
+            role = (rule.v1 or "").removeprefix("role:")
+            if role:
+                members[role] = members.get(role, 0) + 1
+    codes = set(permissions) | set(parents) | set(members)
+    child_counts: dict[str, int] = {}
+    for role_parents in parents.values():
         for parent in role_parents:
-            key = (parent, domain)
-            child_counts[key] = child_counts.get(key, 0) + 1
+            child_counts[parent] = child_counts.get(parent, 0) + 1
     return [
         RoleSummary(
             code=code,
-            domain=domain,
-            permissions=tuple(sorted(permissions.get((code, domain), set()))),
-            parents=tuple(sorted(parents.get((code, domain), set()))),
-            member_count=members.get((code, domain), 0),
+            permissions=tuple(sorted(permissions.get(code, set()))),
+            parents=tuple(sorted(parents.get(code, set()))),
+            member_count=members.get(code, 0),
             mapping_count=mappings.get(code, 0),
-            child_count=child_counts.get((code, domain), 0),
+            child_count=child_counts.get(code, 0),
         )
-        for code, domain in sorted(keys)
+        for code in sorted(codes)
     ]
 
 
 def creates_role_cycle(
     role_code: str,
-    domain: str,
     parents: list[str],
     all_rules: list[CasbinRule],
 ) -> bool:
-    """判断继承变更是否形成环；域名不匹配的边不参与。"""
+    """判断继承变更是否形成环。
+
+    只看角色之间的 ``g`` 规则（``role:`` 开头）——``user:`` 开头的成员规则
+    不参与角色继承图。V4.20 起角色不分域名，所以不再需要按域名过滤边。
+    """
     graph: dict[str, set[str]] = {role_code: set(parents)}
     for rule in all_rules:
         if rule.ptype != "g" or not (rule.v0 or "").startswith("role:"):
-            continue
-        if (rule.v2 or "tenant:*") != domain:
             continue
         child = (rule.v0 or "").removeprefix("role:")
         parent = (rule.v1 or "").removeprefix("role:")
@@ -230,11 +238,6 @@ def creates_role_cycle(
     return visit(role_code)
 
 
-def role_domains(roles: list[RoleSummary]) -> list[str]:
-    """返回角色页面使用的域名列表。"""
-    return sorted({role.domain for role in roles})
-
-
 __all__ = [
     "BUILTIN_ROLES",
     "CRITICAL_PAGES",
@@ -242,7 +245,7 @@ __all__ = [
     "PERMISSION_DESCRIPTIONS",
     "PLATFORM_ONLY_PERMISSIONS",
     "ROLE_CODE_RE",
-    "ROLE_DOMAIN_RE",
+    "ROLE_DOMAIN",
     "RoleSummary",
     "TENANT_ID_RE",
     "creates_role_cycle",
@@ -250,6 +253,5 @@ __all__ = [
     "parse_permission_values",
     "permission_groups",
     "permission_id",
-    "role_domains",
     "role_summary_rows",
 ]

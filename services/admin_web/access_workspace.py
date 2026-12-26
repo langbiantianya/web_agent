@@ -42,7 +42,6 @@ from services.admin_web.access_policy import (
     CRITICAL_PAGES,
     PERMISSION_DESCRIPTIONS,
     permission_id,
-    role_domains,
     role_summary_rows,
 )
 from services.admin_web.rbac import casbin_service
@@ -250,17 +249,17 @@ async def workspace_payload(db: Any, principal: Any) -> dict[str, Any]:
     summaries = role_summary_rows(
         rules, mapping_counts=await mapping_counts(db, principal)
     )
-    domains = role_domains(summaries)
     return {
         "tree": [
             {"key": group, "label": group, "pages": pages}
             for group, pages in groups.items()
         ],
         "otherPermissions": _leaves(sorted(other), bindable_ids),
+        # 角色不分域名（V4.20）：每个角色只有编码、权限、继承与引用计数，
+        # 不再带 `domain`；页面也不再需要 `domains` / `rolesByDomain`。
         "roles": [
             {
                 "code": role.code,
-                "domain": role.domain,
                 "permissions": [permission_id(item) for item in role.permissions],
                 "parents": list(role.parents),
                 "memberCount": role.member_count,
@@ -275,10 +274,5 @@ async def workspace_payload(db: Any, principal: Any) -> dict[str, Any]:
         "tenantOptions": await available_tenants(
             db, principal, [*page_rows, *component_rows]
         ),
-        "domains": domains,
-        "rolesByDomain": {
-            domain: sorted({role.code for role in summaries if role.domain == domain})
-            for domain in domains
-        },
         "bindings": {"pages": page_bindings, "components": component_bindings},
     }

@@ -688,9 +688,9 @@ export async function saveAccessBindings(input: {
 	});
 }
 
-/** 创建角色。 */
+/** 创建角色（角色不分域名，一律全局）。 */
 export async function createRole(
-	input: { code: string; domain: string; permissions: string[] }
+	input: { code: string; permissions: string[] }
 ): Promise<RoleItem> {
 	const result = await adminFetch<{ item: RoleItem }>('/admin/api/access/roles', {
 		method: 'POST',
@@ -702,7 +702,7 @@ export async function createRole(
 /** 替换角色的权限集合。 */
 export async function updateRole(
 	roleCode: string,
-	input: { domain: string; permissions: string[] }
+	input: { permissions: string[] }
 ): Promise<RoleItem> {
 	const result = await adminFetch<{ item: RoleItem }>(
 		`/admin/api/access/roles/${encodeURIComponent(roleCode)}`,
@@ -717,7 +717,7 @@ export async function updateRole(
 /** 替换角色的父角色。 */
 export async function updateRoleInheritance(
 	roleCode: string,
-	input: { domain: string; parents: string[] }
+	input: { parents: string[] }
 ): Promise<RoleItem> {
 	const result = await adminFetch<{ item: RoleItem }>(
 		`/admin/api/access/roles/${encodeURIComponent(roleCode)}/inheritance`,
@@ -730,14 +730,10 @@ export async function updateRoleInheritance(
 }
 
 /** 删除角色。 */
-export async function deleteRole(
-	roleCode: string,
-	domain: string
-): Promise<void> {
-	await adminFetch(
-		`/admin/api/access/roles/${encodeURIComponent(roleCode)}?domain=${encodeURIComponent(domain)}`,
-		{ method: 'DELETE' }
-	);
+export async function deleteRole(roleCode: string): Promise<void> {
+	await adminFetch(`/admin/api/access/roles/${encodeURIComponent(roleCode)}`, {
+		method: 'DELETE'
+	});
 }
 
 /** 读取 OAuth 角色映射。 */

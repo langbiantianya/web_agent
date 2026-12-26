@@ -247,7 +247,6 @@ export type MessageKey =
 	| 'common.permissions'
 	| 'common.recommended'
 	| 'common.description'
-	| 'common.domain'
 	| 'common.parents'
 	| 'common.members'
 	| 'common.references'
@@ -273,10 +272,8 @@ export type MessageKey =
 	| 'access.workspace.otherPermissions'
 	| 'access.workspace.roles.heading'
 	| 'access.workspace.roles.search'
-	| 'access.workspace.roles.domainAll'
 	| 'access.workspace.roles.create'
 	| 'access.workspace.roles.code'
-	| 'access.workspace.roles.domain'
 	| 'access.workspace.roles.createSubmit'
 	| 'access.workspace.roles.copyFrom'
 	| 'access.workspace.roles.members'
@@ -609,7 +606,6 @@ const EN: Record<MessageKey, string> = {
 	'common.permissions': 'Permissions',
 	'common.recommended': 'Recommended',
 	'common.description': 'Description',
-	'common.domain': 'Domain',
 	'common.parents': 'Inherits',
 	'common.members': 'Members',
 	'common.references': 'References',
@@ -636,10 +632,8 @@ const EN: Record<MessageKey, string> = {
 	'access.workspace.otherPermissions': 'Other permissions',
 	'access.workspace.roles.heading': 'Roles',
 	'access.workspace.roles.search': 'Search role code',
-	'access.workspace.roles.domainAll': 'All domains',
 	'access.workspace.roles.create': 'New role',
 	'access.workspace.roles.code': 'Role code',
-	'access.workspace.roles.domain': 'Domain',
 	'access.workspace.roles.createSubmit': 'Create',
 	'access.workspace.roles.copyFrom': 'Copy permissions from',
 	'access.workspace.roles.members': '{count} member(s)',
@@ -653,7 +647,7 @@ const EN: Record<MessageKey, string> = {
 	'access.workspace.editor.delete': 'Delete role',
 	'access.workspace.editor.locked':
 		'Kept as-is because the current administrator cannot edit them: {permissions}',
-	'access.workspace.editor.noParents': 'No other role in this domain',
+	'access.workspace.editor.noParents': 'No other role to inherit from',
 	'access.workspace.bindings.scope': 'Scope',
 	'access.workspace.bindings.hint':
 		'Tick the permissions a page or component requires. In a tenant scope, clearing every permission removes the override and falls back to the global requirement.',
@@ -972,7 +966,6 @@ const ZH_CN: Record<MessageKey, string> = {
 	'common.permissions': '权限',
 	'common.recommended': '推荐权限',
 	'common.description': '描述',
-	'common.domain': '域名',
 	'common.parents': '继承',
 	'common.members': '成员数',
 	'common.references': '引用数',
@@ -999,10 +992,8 @@ const ZH_CN: Record<MessageKey, string> = {
 	'access.workspace.otherPermissions': '其他权限',
 	'access.workspace.roles.heading': '角色',
 	'access.workspace.roles.search': '搜索角色编码',
-	'access.workspace.roles.domainAll': '全部域名',
 	'access.workspace.roles.create': '新建角色',
 	'access.workspace.roles.code': '角色编码',
-	'access.workspace.roles.domain': '域名',
 	'access.workspace.roles.createSubmit': '创建',
 	'access.workspace.roles.copyFrom': '复制权限自',
 	'access.workspace.roles.members': '{count} 个成员',
@@ -1015,7 +1006,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'access.workspace.editor.saveInheritance': '保存继承',
 	'access.workspace.editor.delete': '删除角色',
 	'access.workspace.editor.locked': '以下权限当前账号无权修改，保存时保持原样：{permissions}',
-	'access.workspace.editor.noParents': '同域名下没有其它角色',
+	'access.workspace.editor.noParents': '没有其它角色可供继承',
 	'access.workspace.bindings.scope': '生效范围',
 	'access.workspace.bindings.hint':
 		'勾选页面 / 组件需要的权限；租户范围下全部取消 = 删掉覆盖、回落全局默认。',

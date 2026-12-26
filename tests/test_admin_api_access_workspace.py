@@ -112,9 +112,11 @@ async def test_workspace_projects_tree_roles_and_bindings() -> None:
 
         assert payload["roles"], "角色列表不能为空"
         role = payload["roles"][0]
-        assert {"code", "domain", "permissions", "parents", "canDelete"} <= set(role)
+        assert {"code", "permissions", "parents", "canDelete"} <= set(role)
         assert "pages" in payload["bindings"] and "components" in payload["bindings"]
-        assert payload["domains"]
+        # V4.20：角色不分域名——载荷里不再有 domain / domains / rolesByDomain。
+        assert "domain" not in role
+        assert "domains" not in payload and "rolesByDomain" not in payload
     finally:
         await client.aclose()
 

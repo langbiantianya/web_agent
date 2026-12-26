@@ -15,7 +15,6 @@ from services.admin_web.access_api import permission_catalog
 from services.admin_web.access_policy import (
     KNOWN_PERMISSIONS,
     permission_id,
-    role_domains,
     role_summary_rows,
 )
 from services.admin_web.api_support import (
@@ -56,9 +55,7 @@ def register(app: Any) -> None:
             summaries = role_summary_rows(
                 rules, mapping_counts=await mapping_counts(db, principal)
             )
-            params = parse_list_params(
-                request, allowed_sorts=("code", "domain")
-            )
+            params = parse_list_params(request, allowed_sorts=("code",))
             keyword = params.q.casefold()
             items = [
                 role
@@ -68,15 +65,12 @@ def register(app: Any) -> None:
                 in " ".join(
                     (
                         role.code,
-                        role.domain,
                         *(permission_id(item) for item in role.permissions),
                     )
                 ).casefold()
             ]
-            if params.sort == "code":
-                items.sort(key=lambda role: role.code)
-            elif params.sort == "domain":
-                items.sort(key=lambda role: (role.domain, role.code))
+            # 角色不分域名（V4.20）：没了 `domain` 排序键，只剩 `code`。
+            items.sort(key=lambda role: role.code)
             total = len(items)
             start = params.offset
             page_items = items[start:start + params.size]
@@ -85,7 +79,6 @@ def register(app: Any) -> None:
                     "items": [
                         {
                             "code": role.code,
-                            "domain": role.domain,
                             "permissions": [
                                 permission_id(item) for item in role.permissions
                             ],
@@ -106,19 +99,8 @@ def register(app: Any) -> None:
                         "size": params.size,
                     },
                     "permissionOptions": permission_catalog(sorted(KNOWN_PERMISSIONS)),
-                    "domains": role_domains(summaries),
-                    # 继承关系要挑「同域名下的其它角色」，这里给的是**全量**
-                    # 角色编码（不受列表分页影响），前端直接拿它做候选。
-                    "rolesByDomain": {
-                        domain: sorted(
-                            {
-                                role.code
-                                for role in summaries
-                                if role.domain == domain
-                            }
-                        )
-                        for domain in role_domains(summaries)
-                    },
+                    # 继承关系的候选是「所有其它角色」：角色不再按域名分组（V4.20），
+                    # 前端直接从 `items` 里挑，不再单独给一份分组映射。
                 }
             )
         finally:

@@ -36,11 +36,9 @@
 	/** 两个视图：给角色授权（角色 × 权限树）/ 配页面与组件的所需权限。 */
 	let tab = $state<'roles' | 'bindings'>('roles');
 	let search = $state('');
-	let domainFilter = $state('');
-	let selectedKey = $state('');
+	let selectedCode = $state('');
 	let roleDraft = $state<Set<string>>(new Set());
 	let parentsDraft = $state<string[]>([]);
-	let createDomain = $state('');
 	let createSource = $state('');
 	let bindingScope = $state('');
 	let bindingSelection = $state<BindingSelection>({});
@@ -49,45 +47,25 @@
 
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
-	function roleKey(role: { code: string; domain: string }): string {
-		return `${role.domain}|${role.code}`;
-	}
-
 	const filteredRoles = $derived.by(() => {
 		const needle = search.trim().toLowerCase();
 		return payload.roles.filter(
-			(role) =>
-				(domainFilter === '' || role.domain === domainFilter) &&
-				(needle === '' ||
-					role.code.toLowerCase().includes(needle) ||
-					role.domain.toLowerCase().includes(needle))
+			(role) => needle === '' || role.code.toLowerCase().includes(needle)
 		);
 	});
 
 	const selectedRole = $derived(
-		payload.roles.find((role) => roleKey(role) === selectedKey) ?? null
+		payload.roles.find((role) => role.code === selectedCode) ?? null
 	);
 
-	const domainFilterOptions = $derived(payload.domains);
+	/** 新建角色时「复制权限自」的候选：全部现有角色（角色不分域名）。 */
+	const createSources = $derived(payload.roles);
 
-	/** 可选域名：平台超级管理员能写任意域，其余管理员只有本租户域。 */
-	const domainOptions = $derived.by(() => {
-		if (!isSuperAdmin) return [`tenant:${session?.principal.tenantId ?? ''}`];
-		const known = payload.domains;
-		const extra = ['tenant:*', '*'].filter((domain) => !known.includes(domain));
-		return [...known, ...extra];
-	});
-
-	/** 新建角色时「复制权限自」的候选：同一域名下已有的角色。 */
-	const createSources = $derived.by(() => {
-		const inDomain = payload.roles.filter((role) => role.domain === createDomain);
-		return inDomain.length > 0 ? inDomain : payload.roles;
-	});
-
+	/** 继承候选：除自己以外的全部角色。 */
 	const parentCandidates = $derived(
-		(payload.rolesByDomain[selectedRole?.domain ?? ''] ?? []).filter(
-			(code) => code !== selectedRole?.code
-		)
+		payload.roles
+			.map((role) => role.code)
+			.filter((code) => code !== selectedRole?.code)
 	);
 
 	const roleTree = $derived(
@@ -145,16 +123,16 @@
 
 	$effect(() => {
 		// 数据刷新（含保存后的 invalidateAll）：保证选中项仍然存在。
-		// 用 untrack 读 selectedKey：否则「刚建好的角色还没进 payload 就先被
+		// 用 untrack 读 selectedCode：否则「刚建好的角色还没进 payload 就先被
 		// 选中」会在同一次 tick 里被这条 effect 判成失效、又弹回第一个角色。
 		const roles = payload.roles;
-		const current = untrack(() => selectedKey);
+		const current = untrack(() => selectedCode);
 		if (roles.length === 0) {
-			selectedKey = '';
+			selectedCode = '';
 			return;
 		}
-		if (!roles.some((role) => roleKey(role) === current)) {
-			selectedKey = roleKey(roles[0]);
+		if (!roles.some((role) => role.code === current)) {
+			selectedCode = roles[0].code;
 		}
 	});
 
@@ -163,12 +141,6 @@
 		const role = selectedRole;
 		roleDraft = new Set(role ? role.permissions : []);
 		parentsDraft = role ? [...role.parents] : [];
-	});
-
-	$effect(() => {
-		if (domainOptions.length > 0 && !domainOptions.includes(createDomain)) {
-			createDomain = domainOptions[0];
-		}
 	});
 
 	$effect(() => {
@@ -209,8 +181,8 @@
 		}
 	}
 
-	function selectRole(role: { code: string; domain: string }): void {
-		selectedKey = roleKey(role);
+	function selectRole(role: { code: string }): void {
+		selectedCode = role.code;
 		formState = null;
 	}
 
@@ -237,29 +209,21 @@
 	async function savePermissions(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
-		await run(() =>
-			updateRole(role.code, {
-				domain: role.domain,
-				permissions: [...roleDraft].sort()
-			})
-		);
+		await run(() => updateRole(role.code, { permissions: [...roleDraft].sort() }));
 	}
 
 	async function saveInheritance(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
 		await run(() =>
-			updateRoleInheritance(role.code, {
-				domain: role.domain,
-				parents: [...parentsDraft].sort()
-			})
+			updateRoleInheritance(role.code, { parents: [...parentsDraft].sort() })
 		);
 	}
 
 	async function removeRole(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
-		await run(() => deleteRole(role.code, role.domain));
+		await run(() => deleteRole(role.code));
 	}
 
 	async function saveBindings(): Promise<void> {
@@ -278,16 +242,13 @@
 		const form = event.currentTarget;
 		if (!(form instanceof HTMLFormElement)) return;
 		const fd = new FormData(form);
-		const source = payload.roles.find(
-			(role) => role.code === createSource && role.domain === createDomain
-		) ?? payload.roles.find((role) => role.code === createSource);
+		const source = payload.roles.find((role) => role.code === createSource);
 		await run(async () => {
 			const created = await createRole({
 				code: fieldText(fd, 'code').trim(),
-				domain: createDomain,
 				permissions: source ? [...source.permissions] : []
 			});
-			selectedKey = roleKey(created);
+			selectedCode = created.code;
 			tab = 'roles';
 		});
 	}
@@ -342,41 +303,35 @@
 			<div class="flex flex-col gap-4">
 				<Panel title={t(locale, 'access.workspace.roles.heading')}>
 					<div class="flex flex-col gap-3">
-						<div class="flex flex-wrap gap-2">
-							<input
-								class="min-w-0 flex-1 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-								type="search"
-								placeholder={t(locale, 'access.workspace.roles.search')}
-								aria-label={t(locale, 'access.workspace.roles.search')}
-								bind:value={search}
-							/>
-							<select
-								class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-								aria-label={t(locale, 'common.domain')}
-								bind:value={domainFilter}
-							>
-								<option value="">{t(locale, 'access.workspace.roles.domainAll')}</option>
-								{#each domainFilterOptions as domain (domain)}
-									<option value={domain}>{domain}</option>
-								{/each}
-							</select>
-						</div>
+						<input
+							class="min-w-0 rounded-card border border-line bg-surface px-3 py-2 text-sm"
+							type="search"
+							placeholder={t(locale, 'access.workspace.roles.search')}
+							aria-label={t(locale, 'access.workspace.roles.search')}
+							bind:value={search}
+						/>
 
 						<ul class="flex max-h-[420px] flex-col gap-1 overflow-y-auto" data-testid="role-list">
-							{#each filteredRoles as role (roleKey(role))}
+							{#each filteredRoles as role (role.code)}
 								<li>
 									<button
 										type="button"
-										class="w-full rounded-card border px-3 py-2 text-left text-sm {roleKey(role) ===
-										selectedKey
+										class="w-full rounded-card border px-3 py-2 text-left text-sm {role.code ===
+										selectedCode
 											? 'border-accent bg-surface-2'
 											: 'border-line bg-surface'}"
-										aria-pressed={roleKey(role) === selectedKey}
+										aria-pressed={role.code === selectedCode}
 										onclick={() => selectRole(role)}
 									>
 										<span class="flex flex-wrap items-center gap-2">
 											<span class="font-mono text-xs font-semibold">{role.code}</span>
-											<span class="font-mono text-[11px] text-ink-muted">{role.domain}</span>
+											{#if role.builtin}
+												<span
+													class="rounded-card border border-line px-1.5 text-[10px] uppercase tracking-wide text-ink-muted"
+												>
+													{t(locale, 'common.builtin')}
+												</span>
+											{/if}
 										</span>
 										<span class="mt-1 block text-[11px] text-ink-muted">
 											{t(locale, 'access.workspace.roles.members', { count: role.memberCount })} ·
@@ -402,23 +357,12 @@
 							error={fieldErrors.code}
 						/>
 						<label class="flex flex-col gap-1 text-sm">
-							<span class="font-medium">{t(locale, 'access.workspace.roles.domain')}</span>
-							<select
-								class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-								bind:value={createDomain}
-							>
-								{#each domainOptions as domain (domain)}
-									<option value={domain}>{domain}</option>
-								{/each}
-							</select>
-						</label>
-						<label class="flex flex-col gap-1 text-sm">
 							<span class="font-medium">{t(locale, 'access.workspace.roles.copyFrom')}</span>
 							<select
 								class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
 								bind:value={createSource}
 							>
-								{#each createSources as role (roleKey(role))}
+								{#each createSources as role (role.code)}
 									<option value={role.code}>{role.code}</option>
 								{/each}
 							</select>
@@ -439,9 +383,6 @@
 					<div class="flex flex-col gap-4">
 						<header class="flex flex-wrap items-center gap-2">
 							<h2 class="font-mono text-lg font-semibold">{selectedRole.code}</h2>
-							<span class="rounded-card border border-line px-2 py-0.5 font-mono text-xs text-ink-muted">
-								{selectedRole.domain}
-							</span>
 							{#if selectedRole.builtin}
 								<span class="rounded-card border border-line px-2 py-0.5 text-xs text-ink-muted">
 									{t(locale, 'common.builtin')}

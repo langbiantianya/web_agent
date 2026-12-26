@@ -21,6 +21,7 @@ from services.admin_web.access_policy import (
     KNOWN_PERMISSIONS,
     PERMISSION_DESCRIPTIONS,
     PLATFORM_ONLY_PERMISSIONS,
+    ROLE_DOMAIN,
     TENANT_ID_RE,
     parse_permission_values,
     permission_id,
@@ -228,14 +229,17 @@ def provider_visible(principal: Any, provider: OAuthProvider) -> bool:
     )
 
 
-async def role_exists(db, role_code: str, domain: str) -> bool:
-    """判断角色是否至少有一条权限策略。"""
+async def role_exists(db, role_code: str) -> bool:
+    """判断角色是否至少有一条权限策略。
+
+    V4.20 起角色不分域名：角色定义一律存在 ``ROLE_DOMAIN``（``tenant:*``）。
+    """
     return (
         await db.scalar(
             sa.select(CasbinRule.id).where(
                 CasbinRule.ptype == "p",
                 CasbinRule.v0 == f"role:{role_code}",
-                CasbinRule.v1 == domain,
+                CasbinRule.v1 == ROLE_DOMAIN,
             )
         )
         is not None
