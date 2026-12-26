@@ -16,10 +16,11 @@ from typing import Any
 
 from app.core.agent_response_format import parse_response_format, parse_response_schema
 from app.core.skill_names import SkillConfigError, normalize_skill_codes
-from app.core.tools import normalize_tool_names
+from app.core.tools import ToolConfigError, normalize_tool_names
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
 from app.repo.mcp_repo import mcp_tool_repo
 from app.repo.skill_repo import skill_repo
+from app.repo.tool_setting_repo import tool_setting_repo
 from app.repo.workflow_repo import workflow_repo
 
 
@@ -92,7 +93,14 @@ async def resolve_agent_values(
         mcp_names = await mcp_tool_repo.qualified_names(
             db, tenant_id=tenant_id, only_enabled=True
         )
-        values["tools"] = normalize_tool_names(body.get("tools"), mcp_names)
+        # 「工具配置」里停用的工具不能再绑给智能体（V4.22）。
+        disabled = await tool_setting_repo.disabled_names(db)
+        try:
+            values["tools"] = normalize_tool_names(
+                body.get("tools"), mcp_names, disabled=disabled
+            )
+        except ToolConfigError as exc:
+            raise ValueError("invalid_tool_binding") from exc
 
     if wanted("workflowCode"):
         # 编排工作流：必须指向已存在的工作流；空串/None = 解绑。

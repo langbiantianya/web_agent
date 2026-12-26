@@ -14,7 +14,7 @@ from ludic.web import Request
 
 from app.repo.agent_repo import agent_repo
 from app.repo.llm_endpoint_repo import llm_endpoint_repo
-from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
+from app.repo.mcp_repo import mcp_server_repo
 from app.repo.skill_repo import skill_repo
 from app.repo.workflow_repo import workflow_repo
 from services.admin_web.routes import api_agents_write
@@ -27,6 +27,7 @@ from services.admin_web.api_support import (
     tenant_of,
 )
 from services.admin_web.listing import parse_list_params, search_term
+from services.admin_web.tool_catalog import compact_options, tool_catalog
 
 PAGE_CODE = "agents"
 COMPONENT_CODE = "agent_editor"
@@ -80,8 +81,15 @@ def register(app: Any) -> None:
                             }
                             for row in await llm_endpoint_repo.list(db, limit=500)
                         ],
+                        # 技能下拉：带上启用 / 发布状态，前端把停用或草稿的
+                        # 技能标成不可选（保存期只接受启用且已发布的技能）。
                         "skills": [
-                            {"code": row.code, "name": row.name}
+                            {
+                                "code": row.code,
+                                "name": row.name,
+                                "enabled": bool(row.enabled),
+                                "status": row.status,
+                            }
                             for row in await skill_repo.list(
                                 db, limit=1000, tenant_id=tenant_id
                             )
@@ -92,8 +100,10 @@ def register(app: Any) -> None:
                                 db, limit=1000, tenant_id=tenant_id
                             )
                         ],
-                        "mcpTools": list(
-                            await mcp_tool_repo.list_all(db, tenant_id=tenant_id)
+                        # 工具下拉：内置 + MCP 的完整目录（V4.22），带
+                        # 「智能体可用」开关与来源；不再只列 MCP 工具。
+                        "tools": compact_options(
+                            await tool_catalog(db, tenant_id)
                         ),
                         # 编排工作流候选（V4.14）：智能体可以绑定一条默认编排，
                         # 由它决定这个智能体「怎么跑」而不只是「说什么」。

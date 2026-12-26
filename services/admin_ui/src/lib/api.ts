@@ -40,6 +40,8 @@ import type {
 	RoleItem,
 	SkillInput,
 	SkillListPayload,
+	ToolCatalogItem,
+	ToolListPayload,
 	WorkflowEditorAgent,
 	WorkflowInput,
 	WorkflowListPayload,
@@ -267,6 +269,23 @@ export async function deleteAgent(
 		method: 'DELETE',
 	});
 	return result.undoId ?? null;
+}
+
+/** 读取工具目录（内置 + MCP）与「智能体可用」开关（V4.22）。 */
+export async function loadTools(): Promise<ToolListPayload> {
+	return await adminFetch<ToolListPayload>('/admin/api/tools');
+}
+
+/** 切换某个工具的「智能体可用」开关（V4.22）。 */
+export async function toggleTool(
+	name: string,
+	enabled: boolean
+): Promise<ToolCatalogItem> {
+	const result = await adminFetch<{ item: ToolCatalogItem }>(
+		`/admin/api/tools/${encodeURIComponent(name)}/toggle`,
+		{ method: 'POST', body: JSON.stringify({ enabled }) }
+	);
+	return result.item;
 }
 
 /** 读取 LLM 端点列表。 */

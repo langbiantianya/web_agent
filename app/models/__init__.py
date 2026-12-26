@@ -43,6 +43,7 @@ from app.models.run_approval import RunApproval, RunApprovalVote
 from app.models.run_event import RunEvent
 from app.models.skill import Skill, SkillResource, SkillRevision, SkillRevisionResource
 from app.models.tool_call_audit import ToolCallAudit
+from app.models.tool_setting import ToolSetting
 from app.models.user import AppUser, UserIdentity, UserSession
 from app.models.workflow import Workflow
 
@@ -88,6 +89,7 @@ __all__ = [
     "SuperAdminPasswordReset",
     "SuperAdminSession",
     "ToolCallAudit",
+    "ToolSetting",
     "AppUser",
     "UserIdentity",
     "UserSession",

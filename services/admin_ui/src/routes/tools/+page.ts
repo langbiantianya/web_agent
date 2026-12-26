@@ -1,0 +1,7 @@
+import type { PageLoad } from './$types';
+import { loadTools } from '#lib/api';
+import { pageData } from '#lib/load';
+
+export const load: PageLoad = async () => ({
+	payload: await pageData(() => loadTools())
+});

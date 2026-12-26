@@ -105,6 +105,10 @@ def _business_field_errors(exc: ValueError) -> dict[str, str]:
             "skills",
             "One or more selected skills no longer exist.",
         ),
+        "invalid_tool_binding": (
+            "tools",
+            "One or more selected tools are disabled or unavailable. Refresh and pick again.",
+        ),
         "invalid_response_format": (
             "response_format",
             "Choose either plain text or JSON.",

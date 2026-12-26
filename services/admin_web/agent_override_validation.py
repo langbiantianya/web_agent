@@ -13,6 +13,7 @@ from app.core.skill_names import SkillConfigError, normalize_skill_codes
 from app.core.tools import ToolConfigError, normalize_tool_names
 from app.repo.mcp_repo import mcp_tool_repo
 from app.repo.skill_repo import skill_repo
+from app.repo.tool_setting_repo import tool_setting_repo
 
 
 async def override_errors(
@@ -34,6 +35,7 @@ async def override_errors(
         return []
 
     mcp_names: set[str] | None = None
+    disabled_tools: set[str] | None = None
     skill_codes: set[str] | None = None
     errors: list[dict[str, Any]] = []
     english = locale == "en"
@@ -44,8 +46,12 @@ async def override_errors(
                 mcp_names = await mcp_tool_repo.qualified_names(
                     db, tenant_id=tenant_id, only_enabled=True
                 )
+            if disabled_tools is None:
+                disabled_tools = await tool_setting_repo.disabled_names(db)
             try:
-                normalize_tool_names(raw.get("tools"), mcp_names)
+                normalize_tool_names(
+                    raw.get("tools"), mcp_names, disabled=disabled_tools
+                )
             except ToolConfigError as exc:
                 errors.append(
                     _error(

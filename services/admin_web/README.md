@@ -85,7 +85,8 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 
 资源域的管理面 API 按域拆成独立模块（`routes/api_agents.py`、
 `routes/api_agents_write.py`、`routes/api_llm.py`、`routes/api_skills.py`、
-`routes/api_mcp.py`、`routes/api_mcp_write.py`、`routes/api_workflows.py`），
+`routes/api_tools.py`、`routes/api_mcp.py`、`routes/api_mcp_write.py`、
+`routes/api_workflows.py`），
 访问控制域另有一组（`routes/api_access.py`、`api_access_components.py`、
 `api_access_roles.py`、`api_access_roles_write.py`、`api_access_mappings.py`、
 `api_platform_admins.py`、`api_preferences.py`、`api_audit.py`、
@@ -108,7 +109,8 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 失败一律是 JSON：`{"code": "<机器码>", "message": "<给人看的话>",
 "fieldErrors": {...}}`。机器码稳定（`unauthorized` / `invalid_csrf` /
 `not_found` / `duplicate` / `missing` / `invalid_input` / `agent_in_use` /
-`endpoint_in_use` / `in_use` / `workflow_in_use`），前端据此决定提示、重试还是
+`endpoint_in_use` / `in_use` / `workflow_in_use` / `tool_in_use` /
+`tool_unavailable`），前端据此决定提示、重试还是
 跳登录页，**不去解析文案**。
 
 **画布的数据端点**（画布 DOM 与交互在 SvelteKit 里）：
@@ -126,7 +128,7 @@ Agent 编辑权。
 
 **路由注册顺序是行为的一部分。** Starlette 首个匹配 path 的路由胜出，所以
 顺序固化在 `routes/__init__.py` 的 `register_all` 里，并由
-`tests/snapshots/admin/routes.json`（70 条路由条目 / 48 个唯一路径）保序比对。
+`tests/snapshots/admin/routes.json`（75 条路由条目 / 52 个唯一路径）保序比对。
 往 `register_all` 里加域时，插在正确的位置比追加到末尾更重要。
 
 **回归保护有两层：**
@@ -217,6 +219,15 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 - `/admin/workflows/{code}`：Workflow 画布编排器（拖拽节点、连线、条件边、
   属性检查器、实时校验、撤销重做、自动布局）。
 - `/admin/agents`：租户内 Agent、模型、提示词、工具与 Skill 绑定，以及输出格式（文本/JSON）与可选 JSON Schema。
+  表单（V4.22）按「基本信息 / 系统提示词 / 模型与参数 / 能力绑定 / 输出 / 运行状态」
+  六节排布，每个输入旁的 `?` 悬浮显示字段说明与填写示例（`HelpTip.svelte`）；
+  工具与技能从已有配置里下拉多选（`MultiSelect.svelte`，候选项来自 `options.tools` /
+  `options.skills`），停用或未发布的候选项置灰并标出原因。
+- `/admin/tools`：工具配置（V4.22）。列出内置工具（`app.core.tools.TOOL_REGISTRY`）
+  与 MCP 工具快照（`tool_catalog.py`），切换每个工具是否「对智能体开放」
+  （`tool_setting` 表，没有行 = 默认启用）。停用仍被智能体引用的工具会 409
+  `tool_in_use`；所属 MCP 服务器已停用的工具不能单独启用（409 `tool_unavailable`）。
+  **工具本身不在这里定义**——配置里不能写执行逻辑的底线不变（见 `app/core/tools.py`）。
 - `/admin/skills`：技能草稿/发布状态、正文修订和归档。
 - `/admin/mcp`：MCP 连接、启停、删除和工具目录刷新。
 - `/admin/llm`：LLM 接口优先级、默认模型、启停和只写 API Key；页面说明统一走

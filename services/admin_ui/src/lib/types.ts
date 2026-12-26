@@ -79,13 +79,56 @@ export interface AdminAgent {
 	updatedAt: string | null;
 }
 
+/** Agent 表单里的「工具」下拉候选项（内置 + MCP，V4.22）。 */
+export interface ToolOption {
+	/** 工具名：内置名（calc）或 MCP 限定名（mcp__server__tool）。 */
+	name: string;
+	description: string;
+	source: 'builtin' | 'mcp';
+	serverCode: string | null;
+	serverName: string | null;
+	/** 在「工具配置」页对智能体开放？ */
+	enabled: boolean;
+	/** 来源当前可用？MCP 工具要求所属服务器已启用。 */
+	available: boolean;
+}
+
+/** Agent 表单里的「技能」下拉候选项。 */
+export interface SkillOption {
+	code: string;
+	name: string;
+	enabled: boolean;
+	/** published | draft */
+	status: string;
+}
+
 /** Agent 表单需要的候选项。 */
 export interface AgentOptions {
 	llmEndpoints: { code: string; name: string; model: string; enabled: boolean }[];
-	skills: { code: string; name: string }[];
+	skills: SkillOption[];
 	mcpServers: { code: string; name: string }[];
-	mcpTools: string[];
+	tools: ToolOption[];
 	workflows: { code: string; name: string; enabled: boolean }[];
+}
+
+/** 「工具配置」页的一条工具（内置注册表或 MCP 快照，V4.22）。 */
+export interface ToolCatalogItem {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+	source: 'builtin' | 'mcp';
+	serverCode: string | null;
+	serverName: string | null;
+	enabled: boolean;
+	available: boolean;
+	/** 仍绑定了这个工具的智能体 code。 */
+	usedBy: string[];
+}
+
+/** 工具目录响应（`GET /admin/api/tools`）。 */
+export interface ToolListPayload {
+	items: ToolCatalogItem[];
+	total: number;
 }
 
 /** 列表分页参数。 */

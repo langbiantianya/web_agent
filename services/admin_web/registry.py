@@ -116,6 +116,30 @@ PAGE_SPECS: tuple[PageSpec, ...] = (
         ),
     ),
     PageSpec(
+        code="tools",
+        route="/admin/tools",
+        title="Tools",
+        nav_group="Resources",
+        nav_order=115,
+        permissions=(("agent", "read"),),
+        components=(
+            ComponentSpec(
+                "tool_table",
+                "tools.table",
+                "Tool catalog",
+                "data_table",
+                (("agent", "read"),),
+            ),
+            ComponentSpec(
+                "tool_toggle",
+                "tools.toggle",
+                "Agent tool availability",
+                "action",
+                (("agent", "write"),),
+            ),
+        ),
+    ),
+    PageSpec(
         code="skills",
         route="/admin/skills",
         title="Skills",

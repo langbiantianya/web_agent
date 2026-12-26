@@ -490,7 +490,10 @@ def get_tool(name: str) -> ToolSpec | None:
 
 
 def normalize_tool_names(
-    raw: Any, known_mcp: set[str] | None = None
+    raw: Any,
+    known_mcp: set[str] | None = None,
+    *,
+    disabled: set[str] | None = None,
 ) -> list[str] | None:
     """把 agent 的 ``tools`` 配置规整成「已注册的工具名」列表。
 
@@ -501,12 +504,14 @@ def normalize_tool_names(
         raw: 原始配置值。
         known_mcp: 已发现的 MCP 限定名集合。``None`` 表示「没有可用的 MCP 工具」
             （没查库，或一台都没发现）——此时任何 ``mcp__`` 名字都会被拒。
+        disabled: 在「工具配置」页被停用的工具名集合（``tool_setting``）。
+            停用的工具即使还在注册表里也不能再绑给智能体。
 
     Returns:
         去重后的工具名列表；没有工具时返回 ``None``。
 
     Raises:
-        ToolConfigError: 配置不是工具名，或工具名未注册。
+        ToolConfigError: 配置不是工具名，或工具名未注册 / 已被停用。
     """
     if raw is None:
         return None
@@ -525,6 +530,10 @@ def normalize_tool_names(
         name = item.strip()
         if not name:
             continue
+        if disabled and name in disabled:
+            raise ToolConfigError(
+                f"工具「{name}」已在「工具配置」里停用，先在那边启用它再选。"
+            )
         if is_mcp_name(name):
             # MCP 限定名要到 ``mcp_tool`` 快照里查（§21.8）。服务器从未连过时
             # 快照是空的 → 400，并提示先刷新目录——宁可让配置保存失败并给出

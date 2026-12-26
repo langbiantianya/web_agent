@@ -209,6 +209,21 @@
   },
   {
     "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "name": "api_tools_list",
+    "path": "/admin/api/tools"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "name": "api_tools_toggle",
+    "path": "/admin/api/tools/{name}/toggle"
+  },
+  {
+    "methods": [
       "POST"
     ],
     "name": "api_mcp_create",

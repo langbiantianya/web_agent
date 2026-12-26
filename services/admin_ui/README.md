@@ -122,14 +122,16 @@ src/
 │   ├── llm-models.ts          # 默认模型选项（获取到的模型列表 + 当前值，纯函数）
 │   ├── access-tree.ts         # 权限树三态与联动（纯函数，vitest 直接钉住）
 │   ├── workflow-editor.css    # 画布样式
-│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field / LlmModelField / AccessTree / TriCheckbox …）
+│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field / SelectField / MultiSelect / HelpTip / LlmModelField / AccessTree / TriCheckbox …）
 ├── routes/
 │   ├── +layout.ts             # 读 locale Cookie、装载会话、写 CSRF 内存令牌
 │   ├── +layout.svelte         # 壳层（侧栏 + 顶栏）；登录页 bare 布局
 │   ├── +error.svelte          # 全局错误页
 │   ├── +page.ts / +page.svelte               # 概览
 │   ├── login/                                # 登录页（OAuth / 超管密码 / 忘记密码）
-│   ├── agents/ skills/ mcp/ llm/ workflows/  # 资源页（各自 +page.ts 拉数据）
+│   ├── agents/                               # 资源页：列表 + AgentForm.svelte（新建/编辑共用，V4.22）
+│   ├── tools/                                # 工具配置页（V4.22）：工具目录 + 智能体可用开关
+│   ├── skills/ mcp/ llm/ workflows/          # 资源页（各自 +page.ts 拉数据）
 │   ├── workflows/[code]/                     # 画布页（DOM 由 workflow-editor.js 渲染）
 │   └── access/ (roles + mappings), platform-admins/, preferences/, audit/
 └── static/
@@ -160,6 +162,36 @@ src/
     页面用 `lib/i18n.ts` 的 `probeErrorText()` 本地化，不把上游正文直接吐给用户。
   - 审计只记 `llm.probe`，不写 Key、不写上游响应正文。
 
+## 智能体表单与工具配置（V4.22）
+
+`/admin/agents` 的新建与编辑共用 `src/routes/agents/AgentForm.svelte`，旧页面里两套
+内联表单 + 「高级设置」折叠的做法已去掉：
+
+- **六节布局**：基本信息 / 系统提示词 / 模型与参数 / 能力绑定 / 输出 / 运行状态；
+  新建与编辑结构一致，字段全部可见。
+- **`?` 悬浮说明**（`src/lib/components/HelpTip.svelte`）：每个输入标题旁一个圆形 `?`，
+  指针悬浮或键盘聚焦时弹出「字段说明 + 填写示例」；纯 CSS（`group-hover/help` /
+  `group-focus-within/help`）实现，说明与示例都在 `i18n.ts` 的 `agents.help.*` /
+  `agents.example.*` 里（中英成对）。
+- **下拉多选**（`src/lib/components/MultiSelect.svelte`）：工具与技能不再是原生
+  `<select multiple>`，而是「已选 chips + 带搜索的下拉面板」；候选项只来自已有配置
+  （`options.skills` / `options.tools`），按分组展示、不可选的置灰并标原因
+  （技能未启用/草稿、工具被停用、所属 MCP 服务器停用），底部带跳转到对应管理页的链接。
+  选中值写进同名隐藏 input，提交协议不变（页面里照旧 `fieldList(fd, name)`）。
+- **下拉单选**（`src/lib/components/SelectField.svelte`）：模型配置 / 技能加载方式 /
+  编排工作流 / 输出格式四个下拉共用同一形状（标题 + `?` + 原生 `select` + 错误）。
+
+`/admin/tools`「工具配置」页决定哪些工具**对智能体可见**：
+
+- 数据来自 `GET /admin/api/tools`（`types.ts` 的 `ToolCatalogItem`），按「内置工具 /
+  MCP 工具」两块展示：名字、描述、参数 Schema（`<details>` 折叠）、来源、引用它的
+  智能体、是否对智能体开放；
+- 切换开关走 `POST /admin/api/tools/{name}/toggle`（`api.ts` 的 `toggleTool`），
+  成功后 `invalidateAll()` 重新拉目录；后端 409（仍被引用 / MCP 服务器停用）的
+  文案显示在页面顶部横幅；
+- 工具本身不在这里定义（内置工具在 `app/core/tools.py`，MCP 工具在「MCP 服务器」页
+  刷新出的快照里），页面只改 `tool_setting` 里的开关——没有行 = 默认启用。
+
 ## 删除后能撤销
 
 Agent、模型配置、MCP 服务器、工作流与平台超级管理员的删除是**硬删除**，但
@@ -172,6 +204,7 @@ Agent、模型配置、MCP 服务器、工作流与平台超级管理员的删�
 - [V4.10：后台前端迁移到 SvelteKit](../../app/design/v4.10-sveltekit-admin-ui.md)（页面迁入 SvelteKit、管理面 JSON API 契约）
 - [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md)（静态站点、后端校验归位）
 - [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md)（权限树页面与智能体页的编排工作流字段）
+- [V4.10 § 智能体表单与工具配置](../../app/design/v4.10-sveltekit-admin-ui.md#智能体表单与工具配置v422)（V4.22：六节表单、`?` 说明浮层、工具/技能下拉多选、`/admin/tools` 工具配置页）
 - [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md)（智能体运行时参数、工作流节点覆盖编辑框）
 - [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md)（新建工作流的模板选择器）
 - [services/admin_web/README.md](../admin_web/README.md)：API、鉴权与静态分发

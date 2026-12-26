@@ -74,6 +74,7 @@ export type MessageKey =
 	| 'nav.platformAdmins'
 	| 'nav.preferences'
 	| 'nav.audit'
+	| 'nav.tools'
 	| 'shell.language'
 	| 'shell.signOut'
 	| 'dashboard.title'
@@ -380,7 +381,92 @@ export type MessageKey =
 	| 'llm.probe.error.no_models'
 	| 'llm.probe.error.model_required'
 	| 'llm.probe.error.invalid_base_url'
-	| 'llm.probe.error.unknown';
+	| 'llm.probe.error.unknown'
+	| 'common.help'
+	| 'common.select'
+	| 'common.selectedCount'
+	| 'common.noMatch'
+	| 'common.remove'
+	| 'common.unavailableValue'
+	| 'agents.section.basic'
+	| 'agents.section.basicHint'
+	| 'agents.section.prompt'
+	| 'agents.section.promptHint'
+	| 'agents.section.model'
+	| 'agents.section.modelHint'
+	| 'agents.section.capabilities'
+	| 'agents.section.capabilitiesHint'
+	| 'agents.section.output'
+	| 'agents.section.outputHint'
+	| 'agents.section.runtime'
+	| 'agents.section.runtimeHint'
+	| 'agents.help.name'
+	| 'agents.example.name'
+	| 'agents.help.description'
+	| 'agents.example.description'
+	| 'agents.help.systemPrompt'
+	| 'agents.example.systemPrompt'
+	| 'agents.help.endpoint'
+	| 'agents.example.endpoint'
+	| 'agents.help.model'
+	| 'agents.example.model'
+	| 'agents.help.temperature'
+	| 'agents.example.temperature'
+	| 'agents.help.maxTokens'
+	| 'agents.example.maxTokens'
+	| 'agents.help.maxToolRounds'
+	| 'agents.example.maxToolRounds'
+	| 'agents.help.skillMode'
+	| 'agents.example.skillMode'
+	| 'agents.help.skills'
+	| 'agents.example.skills'
+	| 'agents.help.tools'
+	| 'agents.example.tools'
+	| 'agents.help.workflow'
+	| 'agents.example.workflow'
+	| 'agents.help.responseFormat'
+	| 'agents.example.responseFormat'
+	| 'agents.help.responseSchema'
+	| 'agents.example.responseSchema'
+	| 'agents.help.enabled'
+	| 'agents.example.enabled'
+	| 'agents.code.auto'
+	| 'agents.tool.groupBuiltin'
+	| 'agents.tool.groupMcp'
+	| 'agents.tool.disabledBadge'
+	| 'agents.tool.serverDisabledBadge'
+	| 'agents.skill.disabledBadge'
+	| 'agents.skill.draftBadge'
+	| 'agents.link.tools'
+	| 'agents.link.skills'
+	| 'agents.skills.empty'
+	| 'agents.tools.empty'
+	| 'tools.title'
+	| 'tools.description'
+	| 'tools.summary'
+	| 'tools.filter.placeholder'
+	| 'tools.group.builtin'
+	| 'tools.group.mcp'
+	| 'tools.column.tool'
+	| 'tools.column.source'
+	| 'tools.column.availability'
+	| 'tools.column.usedBy'
+	| 'tools.source.builtin'
+	| 'tools.source.mcpServer'
+	| 'tools.state.available'
+	| 'tools.state.disabled'
+	| 'tools.state.serverDisabled'
+	| 'tools.action.enable'
+	| 'tools.action.disable'
+	| 'tools.action.enableBlocked'
+	| 'tools.inUseHint'
+	| 'tools.params.none'
+	| 'tools.params.count'
+	| 'tools.params.toggle'
+	| 'tools.mcp.empty'
+	| 'tools.link.mcp'
+	| 'tools.help.availability'
+	| 'tools.noMatch';
 
 const EN: Record<MessageKey, string> = {
 	'app.title': 'web_agent',
@@ -434,6 +520,7 @@ const EN: Record<MessageKey, string> = {
 	'nav.platformAdmins': 'Platform super admins',
 	'nav.preferences': 'Preferences',
 	'nav.audit': 'Tool audit',
+	'nav.tools': 'Tools',
 	'shell.language': 'Language',
 	'shell.signOut': 'Sign out',
 	'dashboard.title': 'Overview',
@@ -749,6 +836,92 @@ const EN: Record<MessageKey, string> = {
 	'llm.probe.error.model_required': 'Fill in a model name first.',
 	'llm.probe.error.invalid_base_url': 'The base URL is not a valid http(s) URL.',
 	'llm.probe.error.unknown': 'The probe failed.',
+
+	'common.help': 'Field help',
+	'common.select': 'Select…',
+	'common.selectedCount': '{count} selected',
+	'common.noMatch': 'No matching options',
+	'common.remove': 'Remove',
+	'common.unavailableValue': 'Currently unavailable — remove it or enable it first',
+	'agents.section.basic': 'Basics',
+	'agents.section.basicHint': 'Who this agent is. The code is generated from the name automatically.',
+	'agents.section.prompt': 'System prompt',
+	'agents.section.promptHint': 'Instructions the model always sees first: role, tone and boundaries.',
+	'agents.section.model': 'Model and parameters',
+	'agents.section.modelHint': 'Which model to call and how freely it may answer.',
+	'agents.section.capabilities': 'Capabilities',
+	'agents.section.capabilitiesHint': 'What this agent can do: an orchestration workflow, skills and tools. Pick from what already exists.',
+	'agents.section.output': 'Output',
+	'agents.section.outputHint': 'The shape of the reply returned to callers.',
+	'agents.section.runtime': 'Status',
+	'agents.section.runtimeHint': 'Whether new conversations may use this agent.',
+	'agents.help.name': 'Display name shown in the admin table and the console.',
+	'agents.example.name': 'e.g. Order lookup assistant',
+	'agents.help.description': 'A short note for administrators. It is not sent to the model.',
+	'agents.example.description': 'e.g. Answers questions about orders and shipments.',
+	'agents.help.systemPrompt': 'The role, tone and limits of this agent. It is sent at the start of every conversation.',
+	'agents.example.systemPrompt': 'e.g. You are a support assistant for an online store. Answer in the user\\\'s language and never invent order details.',
+	'agents.help.endpoint': 'Which model configuration this agent calls. Manage them on the Model configurations page.',
+	'agents.example.endpoint': 'e.g. MiniMax M3.1 Flash (MiniMax-M3.1-Flash)',
+	'agents.help.model': 'Model ID to use. Leave empty to inherit the default model of the selected model configuration.',
+	'agents.example.model': 'e.g. MiniMax-M3.1-Flash',
+	'agents.help.temperature': 'Randomness of replies. Lower is steadier, higher is more creative; 0.7 is a common starting point.',
+	'agents.example.temperature': 'e.g. 0.2 for factual answers, 0.7 for chat',
+	'agents.help.maxTokens': 'Upper bound on the length of a single model reply, in tokens.',
+	'agents.example.maxTokens': 'e.g. 2048',
+	'agents.help.maxToolRounds': 'How many times a node may call the model when tools are involved. Leave empty to use the global default.',
+	'agents.example.maxToolRounds': 'e.g. 6',
+	'agents.help.skillMode': 'Progressive lists skill names and descriptions first and loads the full text on demand; eager injects every skill text up front.',
+	'agents.example.skillMode': 'e.g. Progressive when there are many skills',
+	'agents.help.skills': 'Skills this agent may use. Only enabled and published skills can be picked; manage them on the Skills page.',
+	'agents.example.skills': 'e.g. web-search, data-analysis',
+	'agents.help.tools': 'Tools this agent may call. Only tools enabled on the Tool configuration page can be picked; built-in and MCP tools are listed together.',
+	'agents.example.tools': 'e.g. calc, now, mcp__weather__forecast',
+	'agents.help.workflow': 'Orchestration workflow executed when this agent is the conversation entry. A workflow node can still reference the agent by code.',
+	'agents.example.workflow': 'e.g. Customer support flow',
+	'agents.help.responseFormat': 'Plain text returns free-form replies; JSON asks the model to answer with a JSON value.',
+	'agents.example.responseFormat': 'e.g. JSON when downstream code parses the reply',
+	'agents.help.responseSchema': 'Optional JSON Schema for the reply structure. Leave empty to accept any JSON; only used when the output format is JSON.',
+	'agents.example.responseSchema': '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}',
+	'agents.help.enabled': 'Disabled agents are skipped when choosing an entry for new conversations; existing references stay intact.',
+	'agents.example.enabled': 'e.g. turn it off while the prompt is still a draft',
+	'agents.code.auto': 'The agent code is generated from the name (e.g. order-assistant) and stays fixed after creation.',
+	'agents.tool.groupBuiltin': 'Built-in tools',
+	'agents.tool.groupMcp': 'MCP tools',
+	'agents.tool.disabledBadge': 'Disabled for agents',
+	'agents.tool.serverDisabledBadge': 'MCP server disabled',
+	'agents.skill.disabledBadge': 'Disabled',
+	'agents.skill.draftBadge': 'Draft',
+	'agents.link.tools': 'Manage tools on the Tool configuration page',
+	'agents.link.skills': 'Manage skills on the Skills page',
+	'agents.skills.empty': 'No skills yet.',
+	'agents.tools.empty': 'No tools in the catalog yet.',
+	'tools.title': 'Tool configuration',
+	'tools.description': 'Choose which tools agents may use. Tools themselves come from the built-in registry and MCP server catalogs; this page only switches whether agents can select them.',
+	'tools.summary': '{enabled} of {total} tools available to agents',
+	'tools.filter.placeholder': 'Filter tools by name or description',
+	'tools.group.builtin': 'Built-in tools',
+	'tools.group.mcp': 'MCP tools',
+	'tools.column.tool': 'Tool',
+	'tools.column.source': 'Source',
+	'tools.column.availability': 'Available to agents',
+	'tools.column.usedBy': 'Used by agents',
+	'tools.source.builtin': 'Built-in',
+	'tools.source.mcpServer': 'MCP · {server}',
+	'tools.state.available': 'Available',
+	'tools.state.disabled': 'Disabled',
+	'tools.state.serverDisabled': 'MCP server disabled',
+	'tools.action.enable': 'Enable',
+	'tools.action.disable': 'Disable',
+	'tools.action.enableBlocked': 'Enable the MCP server on the MCP servers page first',
+	'tools.inUseHint': 'Referenced by agents; remove the binding from those agents before disabling.',
+	'tools.params.none': 'No parameters',
+	'tools.params.count': '{count} parameters',
+	'tools.params.toggle': 'View parameter schema',
+	'tools.mcp.empty': 'No MCP tools discovered yet. Add or refresh a server on the MCP servers page.',
+	'tools.link.mcp': 'Go to MCP servers',
+	'tools.help.availability': 'When a tool is disabled here, agents cannot select it any more and saving an agent that still binds it fails.',
+	'tools.noMatch': 'No tools match the current filter.',
 };
 
 const ZH_CN: Record<MessageKey, string> = {
@@ -803,6 +976,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'nav.platformAdmins': '平台超级管理员',
 	'nav.preferences': '偏好设置',
 	'nav.audit': '工具审计',
+	'nav.tools': '工具配置',
 	'shell.language': '语言',
 	'shell.signOut': '退出登录',
 	'dashboard.title': '概览',
@@ -1114,6 +1288,92 @@ const ZH_CN: Record<MessageKey, string> = {
 	'llm.probe.error.model_required': '请先填写模型名。',
 	'llm.probe.error.invalid_base_url': '基础 URL 不是合法的 http(s) 地址。',
 	'llm.probe.error.unknown': '探测失败。',
+
+	'common.help': '字段说明',
+	'common.select': '请选择…',
+	'common.selectedCount': '已选 {count} 项',
+	'common.noMatch': '没有匹配的选项',
+	'common.remove': '移除',
+	'common.unavailableValue': '当前不可选，请先移除或在对应页面启用',
+	'agents.section.basic': '基本信息',
+	'agents.section.basicHint': '这个智能体是谁；编码会按名称自动生成。',
+	'agents.section.prompt': '系统提示词',
+	'agents.section.promptHint': '模型每次都会先看到的指令，用来定义角色、语气与边界。',
+	'agents.section.model': '模型与参数',
+	'agents.section.modelHint': '调用哪个模型，以及回答的发挥空间。',
+	'agents.section.capabilities': '能力绑定',
+	'agents.section.capabilitiesHint': '这个智能体能做什么：编排工作流、技能与工具，都从已有配置里选。',
+	'agents.section.output': '输出',
+	'agents.section.outputHint': '返回给调用方的回复形状。',
+	'agents.section.runtime': '运行状态',
+	'agents.section.runtimeHint': '新会话是否可以使用这个智能体。',
+	'agents.help.name': '在管理端列表与控制台里显示的名称。',
+	'agents.example.name': '例如：订单查询助手',
+	'agents.help.description': '给管理员看的简短备注，不会发给模型。',
+	'agents.example.description': '例如：回答订单与物流相关问题。',
+	'agents.help.systemPrompt': '定义智能体的角色、语气与边界，每次对话都会放在最前面发给模型。',
+	'agents.example.systemPrompt': '例如：你是网店客服助手，用用户的语言回答，不要编造订单信息。',
+	'agents.help.endpoint': '这个智能体调用哪一项模型配置；可在「模型配置」页维护。',
+	'agents.example.endpoint': '例如：MiniMax M3.1 Flash（MiniMax-M3.1-Flash）',
+	'agents.help.model': '要使用的模型 ID；留空则沿用所选模型配置的默认模型。',
+	'agents.example.model': '例如：MiniMax-M3.1-Flash',
+	'agents.help.temperature': '回复的随机程度：越低越稳定，越高越有创造性，常用起点是 0.7。',
+	'agents.example.temperature': '例如：查资料用 0.2，闲聊用 0.7',
+	'agents.help.maxTokens': '单次模型回复的长度上限（以 token 计）。',
+	'agents.example.maxTokens': '例如：2048',
+	'agents.help.maxToolRounds': '涉及工具调用时，单个节点最多调用模型的次数；留空则沿用全局默认。',
+	'agents.example.maxToolRounds': '例如：6',
+	'agents.help.skillMode': '渐进披露只先给模型技能名称与描述，需要时再读正文；整篇注入会在一开始就放入全部技能正文。',
+	'agents.example.skillMode': '例如：技能较多时选「渐进披露」',
+	'agents.help.skills': '这个智能体可以使用的技能；只有已启用且已发布的技能可选，在「技能」页维护。',
+	'agents.example.skills': '例如：web-search、data-analysis',
+	'agents.help.tools': '这个智能体可以调用的工具；只有「工具配置」页里对智能体启用的工具可选，内置工具与 MCP 工具都在这里。',
+	'agents.example.tools': '例如：calc、now、mcp__weather__forecast',
+	'agents.help.workflow': '以这个智能体为入口开会话时执行的编排工作流；工作流节点仍可按编码引用它。',
+	'agents.example.workflow': '例如：客服主流程',
+	'agents.help.responseFormat': '纯文本返回自由文本；JSON 要求模型输出一个 JSON 值。',
+	'agents.example.responseFormat': '例如：后续程序要解析回复时选 JSON',
+	'agents.help.responseSchema': '可选的 JSON Schema，用来限定回复结构；留空表示任意 JSON，仅在输出格式为 JSON 时生效。',
+	'agents.example.responseSchema': '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}',
+	'agents.help.enabled': '停用后，新会话不会把它作为入口；已有引用不受影响。',
+	'agents.example.enabled': '例如：提示词还没定稿时可以先停用',
+	'agents.code.auto': '智能体编码会按名称自动生成（例如 order-assistant），创建后不再变更。',
+	'agents.tool.groupBuiltin': '内置工具',
+	'agents.tool.groupMcp': 'MCP 工具',
+	'agents.tool.disabledBadge': '已对智能体停用',
+	'agents.tool.serverDisabledBadge': 'MCP 服务器已停用',
+	'agents.skill.disabledBadge': '已停用',
+	'agents.skill.draftBadge': '草稿',
+	'agents.link.tools': '前往「工具配置」页管理工具',
+	'agents.link.skills': '前往「技能」页管理技能',
+	'agents.skills.empty': '还没有技能。',
+	'agents.tools.empty': '工具目录还是空的。',
+	'tools.title': '工具配置',
+	'tools.description': '配置智能体可以使用哪些工具。工具本身来自内置注册表与 MCP 服务器目录，这里只控制「智能体是否可选」。',
+	'tools.summary': '共 {total} 个工具，其中 {enabled} 个对智能体开放',
+	'tools.filter.placeholder': '按名称或描述筛选工具',
+	'tools.group.builtin': '内置工具',
+	'tools.group.mcp': 'MCP 工具',
+	'tools.column.tool': '工具',
+	'tools.column.source': '来源',
+	'tools.column.availability': '智能体可用',
+	'tools.column.usedBy': '引用它的智能体',
+	'tools.source.builtin': '内置',
+	'tools.source.mcpServer': 'MCP · {server}',
+	'tools.state.available': '已开放',
+	'tools.state.disabled': '已停用',
+	'tools.state.serverDisabled': '所属 MCP 服务器已停用',
+	'tools.action.enable': '启用',
+	'tools.action.disable': '停用',
+	'tools.action.enableBlocked': '请先到「MCP 服务器」页启用所属服务器',
+	'tools.inUseHint': '仍被智能体引用，先在那些智能体里解除绑定才能停用。',
+	'tools.params.none': '无参数',
+	'tools.params.count': '{count} 个参数',
+	'tools.params.toggle': '查看参数 Schema',
+	'tools.mcp.empty': '还没有发现任何 MCP 工具；先到「MCP 服务器」页添加或刷新服务器。',
+	'tools.link.mcp': '前往 MCP 服务器',
+	'tools.help.availability': '停用后，智能体表单里不能再选这个工具；仍绑定它的智能体保存时会被后端拒绝。',
+	'tools.noMatch': '没有符合筛选条件的工具。',
 };
 
 /** 各语言的词典。 */
@@ -1192,6 +1452,7 @@ const PAGE_KEYS: Record<string, MessageKey> = {
 	'access_mappings': 'nav.access.mappings',
 	workflows: 'nav.workflows',
 	agents: 'nav.agents',
+	tools: 'nav.tools',
 	skills: 'nav.skills',
 	mcp: 'nav.mcp',
 	llm: 'nav.llm',

@@ -35,6 +35,7 @@ ROUTE_MODULES = (
     "api_llm",
     "api_llm_probe",
     "api_skills",
+    "api_tools",
     "api_mcp",
     "api_mcp_write",
     "api_workflows",
