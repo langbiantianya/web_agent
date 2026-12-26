@@ -18,6 +18,8 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	/** 新建成功后自增，用来 `{#key}` 重建新建表单、清掉上一次填的值。 */
+	let createEpoch = $state(0);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	/** 工作流 code → 名称，列表里显示人读的名字。 */
 	const workflowNames = $derived(
@@ -80,6 +82,7 @@
 				const code = fieldText(fd, 'code').trim();
 				const input = readInput(fd);
 				await createAgent(code ? { ...input, code } : input);
+				createEpoch += 1;
 			} else if (action === 'update') {
 				await updateAgent(fieldText(fd, 'code').trim(), readInput(fd));
 			} else if (action === 'toggle') {
@@ -241,7 +244,9 @@
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
 			<form class="flex flex-col gap-4" method="POST" action="?/create">
-				<AgentForm {locale} mode="create" options={payload.options} errors={fieldErrors} />
+				{#key createEpoch}
+					<AgentForm {locale} mode="create" options={payload.options} errors={fieldErrors} />
+				{/key}
 				<div class="flex gap-2">
 					<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
 						{t(locale, 'common.create')}
