@@ -39,8 +39,8 @@ MCP / 会话），分库等于管理界面写进去的东西客户端读不到�
 
 管理域的判定用**前缀规则 + 显式名单**：``admin_`` / ``super_admin_`` 前缀
 覆盖后台身份、会话、审计、页面与组件定义；``casbin_rule`` /
-``oauth_role_mapping`` / ``authz_policy_version`` 是授权表，没有前缀，
-单独列出来。
+``oauth_role_mapping`` / ``authz_policy_version`` 是授权表、``tool_setting``
+是管理端专属配置表，没有前缀，单独列出来。
 
 ## 为什么要「按表精确操作」
 
@@ -79,12 +79,16 @@ logger = logging.getLogger(__name__)
 #: 管理域表的前缀规则。命中即视为「只有管理账号能碰」。
 ADMIN_TABLE_PREFIXES: tuple[str, ...] = ("admin_", "super_admin_")
 
-#: 管理域表里没有前缀规则的（授权表）。
+#: 管理域表里没有前缀规则的（授权表 + 仅在管理面使用的配置表）。
 ADMIN_DOMAIN_EXTRA_TABLES: frozenset[str] = frozenset(
     {
         "casbin_rule",
         "oauth_role_mapping",
         "authz_policy_version",
+        # V4.22：工具配置页的「智能体可用」开关。客户端运行时只执行 Agent
+        # 已绑定的工具，不需要读这张表；停用的工具在管理面保存 Agent 时就会被
+        # 挡下（``agent_api.resolve_agent_values``）。
+        "tool_setting",
     }
 )
 

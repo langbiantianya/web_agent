@@ -98,6 +98,8 @@ def test_admin_domain_covers_authorization_tables():
         assert is_admin_domain_table(table) is True
     assert "casbin_rule" in ADMIN_DOMAIN_EXTRA_TABLES
     assert "oauth_role_mapping" in ADMIN_DOMAIN_EXTRA_TABLES
+    # 管理端专属配置表（无 admin_ 前缀）也要显式登记，免得被按客户端域放行。
+    assert "tool_setting" in ADMIN_DOMAIN_EXTRA_TABLES
 
 
 def test_client_tables_are_not_admin_domain():
