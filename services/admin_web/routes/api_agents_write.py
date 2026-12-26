@@ -81,9 +81,9 @@ def register(app: Any) -> None:
                 if not endpoints:
                     raise ApiError(
                         "invalid_input",
-                        "请先配置一个启用的 LLM 端点",
+                        "请先配置一个启用的模型配置",
                         status_code=400,
-                        field_errors={"llmEndpointCode": "请先配置一个启用的 LLM 端点"},
+                        field_errors={"llmEndpointCode": "请先配置一个启用的模型配置"},
                     )
                 body["llmEndpointCode"] = endpoints[0].code
             try:

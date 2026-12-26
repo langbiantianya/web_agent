@@ -173,7 +173,7 @@ PAGE_SPECS: tuple[PageSpec, ...] = (
     PageSpec(
         code="llm",
         route="/admin/llm",
-        title="LLM endpoints",
+        title="Model configurations",
         nav_group="Resources",
         nav_order=140,
         permissions=(("llm", "read"),),
@@ -181,14 +181,14 @@ PAGE_SPECS: tuple[PageSpec, ...] = (
             ComponentSpec(
                 "llm_table",
                 "llm.table",
-                "LLM endpoint list",
+                "Model configuration list",
                 "data_table",
                 (("llm", "read"),),
             ),
             ComponentSpec(
                 "llm_editor",
                 "llm.editor",
-                "LLM endpoint editor",
+                "Model configuration editor",
                 "editor",
                 (("llm", "write"),),
             ),

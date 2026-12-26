@@ -48,7 +48,7 @@ async def _resolve_target(db: Any, body: dict[str, Any]) -> tuple[str, str, str,
     if code:
         row = await llm_endpoint_repo.get_by_code(db, code)
         if row is None:
-            raise ApiError("missing", "LLM 端点不存在", status_code=404)
+            raise ApiError("missing", "模型配置不存在", status_code=404)
         base_url = base_url or row.base_url
         model = model or (row.model or "")
         api_key = api_key or decrypt(row.api_key_cipher)

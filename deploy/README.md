@@ -142,7 +142,7 @@ Origin，所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-u
 ## 生产拓扑：PostgreSQL 单一数据源 + 双账号
 
 管理端与客户端**共用一个 PostgreSQL 库，但用两个不同账号**。这不是「分库」——
-分库会让管理端写进去的 Agent / Workflow / LLM 端点在客户端读不到，管理界面
+分库会让管理端写进去的 Agent / Workflow / 模型配置在客户端读不到，管理界面
 等于白做。
 
 | 账号 | 变量 | 权限 | 职责 |

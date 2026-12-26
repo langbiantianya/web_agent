@@ -70,7 +70,7 @@ PERMISSION_DESCRIPTIONS = {
     "agent": "Agent configuration and connections",
     "skill": "Skill drafts, publishing and archives",
     "mcp": "MCP servers, tools and catalog refresh",
-    "llm": "LLM endpoints and write-only credentials",
+    "llm": "Model configurations and write-only credentials",
     "audit": "Tool-call audit records",
     "admin_user": "OAuth administrator identities",
     "casbin": "Roles, policy rules and OAuth mappings",

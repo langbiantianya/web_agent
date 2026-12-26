@@ -119,9 +119,9 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 - `PUT /admin/api/workflows/{code}`——带 `definition` 时校验并保存整张图
   （坐标、label、inputTemplate 原样落库；校验不过回 400 + 逐条错误）。
 
-**删除是硬删除，但可以撤销。** Agent、LLM 端点、MCP 服务器、工作流与平台
+**删除是硬删除，但可以撤销。** Agent、模型配置、MCP 服务器、工作流与平台
 超级管理员在删除前会留快照，删除响应带回 `undoId`；`POST /admin/api/undo/
-{entry_id}` 按**资源类型**判定写权限后原样恢复——撤销一个 LLM 端点不该要求
+{entry_id}` 按**资源类型**判定写权限后原样恢复——撤销一个模型配置不该要求
 Agent 编辑权。
 
 **路由注册顺序是行为的一部分。** Starlette 首个匹配 path 的路由胜出，所以

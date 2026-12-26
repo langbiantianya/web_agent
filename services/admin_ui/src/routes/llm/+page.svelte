@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Field from '../../lib/components/Field.svelte';
+	import LlmModelField from '../../lib/components/LlmModelField.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { probeErrorText, t, type Locale } from '#lib/i18n';
 	import { LLM_PRESETS, applyLlmPreset } from '#lib/llm-presets';
+	import { defaultModelAfterFetch, mergeProbeModels } from '#lib/llm-models';
 	import {
 		AdminApiError,
 		createLlmEndpoint,
@@ -16,7 +18,7 @@
 	} from '#lib/api';
 	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
-	import type { LlmInput, LlmProbeInput } from '#lib/types';
+	import type { LlmInput, LlmProbeInput, LlmProbeResult } from '#lib/types';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -49,6 +51,12 @@
 	let presetValue = $state('');
 	let createForm = $state<HTMLFormElement | undefined>(undefined);
 	let editForm = $state<HTMLFormElement | undefined>(undefined);
+	/** 默认模型：下拉选择与手动输入共用同一个值。 */
+	let createModel = $state('');
+	let editModel = $state('');
+	/** 手动输入：获取到模型列表后仍要填列表外的模型名时，从下拉切回文本输入。 */
+	let createModelManual = $state(false);
+	let editModelManual = $state(false);
 
 	/** 选中服务商预设：只填编码 / 名称 / 接口地址，不碰 API Key 与模型。 */
 	function onPresetChange(event: Event) {
@@ -87,31 +95,49 @@
 		message: string;
 	}
 
-	let probe = $state<ProbeState>({
-		status: 'idle',
-		mode: 'models',
-		ok: false,
-		models: [],
-		model: '',
-		latencyMs: 0,
-		limited: false,
-		errorCode: '',
-		message: ''
+	function blankProbe(): ProbeState {
+		return {
+			status: 'idle',
+			mode: 'models',
+			ok: false,
+			models: [],
+			model: '',
+			latencyMs: 0,
+			limited: false,
+			errorCode: '',
+			message: ''
+		};
+	}
+
+	// 新建与编辑各存一份探测结果：「获取模型列表」「测试连接」两边互不串台，
+	// 拿到模型列表后也只影响正在操作的那张表单的默认模型选项。
+	let createProbe = $state<ProbeState>(blankProbe());
+	let editProbe = $state<ProbeState>(blankProbe());
+
+	/** 打开 / 切换 / 关闭编辑表单时，重置编辑区的默认模型与探测结果。 */
+	$effect(() => {
+		const target = editing;
+		editProbe = blankProbe();
+		editModel = target?.model ?? '';
+		editModelManual = false;
 	});
 
-	const probeText = $derived.by(() => {
-		if (probe.status === 'idle') return '';
-		if (probe.status === 'busy') return t(locale, 'llm.probe.busy');
-		if (probe.ok) {
-			return probe.mode === 'test'
-				? t(locale, 'llm.probe.passed', { latency: probe.latencyMs, model: probe.model || 'ok' })
-				: t(locale, 'llm.probe.modelsFound', { count: probe.models.length });
+	function probeTextFor(state: ProbeState): string {
+		if (state.status === 'idle') return '';
+		if (state.status === 'busy') return t(locale, 'llm.probe.busy');
+		if (state.ok) {
+			return state.mode === 'test'
+				? t(locale, 'llm.probe.passed', { latency: state.latencyMs, model: state.model || 'ok' })
+				: t(locale, 'llm.probe.modelsFound', { count: state.models.length });
 		}
-		const reason = probeErrorText(locale, probe.errorCode, probe.message);
-		return probe.limited
+		const reason = probeErrorText(locale, state.errorCode, state.message);
+		return state.limited
 			? t(locale, 'llm.probe.limited', { reason })
 			: t(locale, 'llm.probe.failed', { reason });
-	});
+	}
+
+	const createProbeText = $derived(probeTextFor(createProbe));
+	const editProbeText = $derived(probeTextFor(editProbe));
 
 	/**
 	 * 从表单读当前输入的探测目标（编辑态 apiKey 留空 = 沿用库里已存密钥）。
@@ -131,41 +157,58 @@
 		};
 	}
 
+	/**
+	 * 拿到模型列表后：默认模型为空就落到列表第一个，字段切回下拉选择。
+	 * 已经填过的模型名保留不动（不在列表里时由下拉补成「当前」选项）。
+	 */
+	function applyFetchedModels(kind: 'create' | 'edit', models: string[]) {
+		if (kind === 'create') {
+			createModel = defaultModelAfterFetch(models, createModel);
+			createModelManual = false;
+		} else {
+			editModel = defaultModelAfterFetch(models, editModel);
+			editModelManual = false;
+		}
+	}
+
 	/** 直调 Python 探测 API（带会话 CSRF）；失败分类由后端返回，页面负责本地化。 */
-	async function runProbe(
-		mode: 'models' | 'test',
-		form: HTMLFormElement | undefined,
-		existing: boolean
-	) {
-		const target = readProbeTarget(form, existing);
+	async function runProbe(kind: 'create' | 'edit', mode: 'models' | 'test') {
+		const form = kind === 'create' ? createForm : editForm;
+		const target = readProbeTarget(form, kind === 'edit');
 		if (!target) return;
-		probe = { ...probe, status: 'busy', mode, ok: false, errorCode: '', message: '' };
+		const current = kind === 'create' ? createProbe : editProbe;
+		const assign = (next: ProbeState) => {
+			if (kind === 'create') createProbe = next;
+			else editProbe = next;
+		};
+		assign({ ...current, status: 'busy', mode, ok: false, errorCode: '', message: '' });
+		let result: LlmProbeResult;
 		try {
-			const result = await probeLlmEndpoint({ ...target, mode });
-			probe = {
-				status: 'done',
-				mode,
-				ok: result.ok === true,
-				models: Array.isArray(result.models) ? result.models : [],
-				model: String(result.model ?? ''),
-				latencyMs: Number(result.latencyMs ?? 0),
-				limited: result.limited === true,
-				errorCode: String(result.errorCode ?? ''),
-				message: String(result.message ?? '')
-			};
+			result = await probeLlmEndpoint({ ...target, mode });
 		} catch (cause) {
-			probe = {
-				status: 'done',
-				mode,
+			result = {
 				ok: false,
-				models: [],
-				model: '',
-				latencyMs: 0,
-				limited: false,
 				errorCode: cause instanceof AdminApiError ? cause.code : 'network',
 				message: cause instanceof AdminApiError ? cause.message : ''
 			};
 		}
+		const models = mergeProbeModels(
+			mode,
+			current.models,
+			Array.isArray(result.models) ? result.models : []
+		);
+		assign({
+			status: 'done',
+			mode,
+			ok: result.ok === true,
+			models,
+			model: String(result.model ?? ''),
+			latencyMs: Number(result.latencyMs ?? 0),
+			limited: result.limited === true,
+			errorCode: String(result.errorCode ?? ''),
+			message: String(result.message ?? '')
+		});
+		if (result.ok === true && models.length > 0) applyFetchedModels(kind, models);
 	}
 
 	async function onSubmit(event: SubmitEvent) {
@@ -223,7 +266,6 @@
 			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
 			method="POST"
 			action="?/undo"
-
 		>
 			<input type="hidden" name="undoId" value={data.undoId} />
 			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
@@ -316,7 +358,6 @@
 				class="flex flex-col gap-3"
 				method="POST"
 				action="?/update"
-
 				bind:this={editForm}
 			>
 				<input type="hidden" name="code" value={editing.code} />
@@ -336,10 +377,13 @@
 					/>
 				</div>
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<Field
-						label={t(locale, 'llm.field.model')}
+					<LlmModelField
+						id="llm-edit-model"
 						name="model"
-						value={editing.model}
+						{locale}
+						bind:value={editModel}
+						models={editProbe.models}
+						bind:manual={editModelManual}
 						error={fieldErrors.model}
 					/>
 					<Field
@@ -365,27 +409,30 @@
 					<button
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
-						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('models', editForm, true)}
+						disabled={editProbe.status === 'busy'}
+						onclick={() => runProbe('edit', 'models')}
 					>
 						{t(locale, 'llm.probe.models')}
 					</button>
 					<button
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
-						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('test', editForm, true)}
+						disabled={editProbe.status === 'busy'}
+						onclick={() => runProbe('edit', 'test')}
 					>
 						{t(locale, 'llm.probe.test')}
 					</button>
-					{#if probeText}
+					{#if editProbeText}
 						<span
 							class={[
 								'text-sm',
-								{ 'text-danger': probe.status === 'done' && !probe.ok, 'text-ink-muted': probe.status === 'busy' || probe.ok }
+								{
+									'text-danger': editProbe.status === 'done' && !editProbe.ok,
+									'text-ink-muted': editProbe.status === 'busy' || editProbe.ok
+								}
 							]}
 							role="status"
-							aria-live="polite">{probeText}</span
+							aria-live="polite">{editProbeText}</span
 						>
 					{/if}
 				</div>
@@ -408,7 +455,6 @@
 				class="flex flex-col gap-3"
 				method="POST"
 				action="?/create"
-
 				bind:this={createForm}
 			>
 				<label class="flex flex-col gap-1 text-sm">
@@ -441,10 +487,13 @@
 					/>
 				</div>
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<Field
-						label={t(locale, 'llm.field.model')}
+					<LlmModelField
+						id="llm-create-model"
 						name="model"
-						list="llm-model-options"
+						{locale}
+						bind:value={createModel}
+						models={createProbe.models}
+						bind:manual={createModelManual}
 						error={fieldErrors.model}
 					/>
 					<Field
@@ -479,36 +528,34 @@
 						</label>
 					</div>
 				</details>
-				<datalist id="llm-model-options">
-					{#each probe.models as modelId (modelId)}
-						<option value={modelId}></option>
-					{/each}
-				</datalist>
 				<div class="flex flex-wrap items-center gap-2">
 					<button
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
-						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('models', createForm, false)}
+						disabled={createProbe.status === 'busy'}
+						onclick={() => runProbe('create', 'models')}
 					>
 						{t(locale, 'llm.probe.models')}
 					</button>
 					<button
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						type="button"
-						disabled={probe.status === 'busy'}
-						onclick={() => runProbe('test', createForm, false)}
+						disabled={createProbe.status === 'busy'}
+						onclick={() => runProbe('create', 'test')}
 					>
 						{t(locale, 'llm.probe.test')}
 					</button>
-					{#if probeText}
+					{#if createProbeText}
 						<span
 							class={[
 								'text-sm',
-								{ 'text-danger': probe.status === 'done' && !probe.ok, 'text-ink-muted': probe.status === 'busy' || probe.ok }
+								{
+									'text-danger': createProbe.status === 'done' && !createProbe.ok,
+									'text-ink-muted': createProbe.status === 'busy' || createProbe.ok
+								}
 							]}
 							role="status"
-							aria-live="polite">{probeText}</span
+							aria-live="polite">{createProbeText}</span
 						>
 					{/if}
 				</div>

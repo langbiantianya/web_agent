@@ -131,7 +131,7 @@ def register(app: Any) -> None:
         try:
             row = await llm_endpoint_repo.get_by_code(db, code)
             if row is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             bindings = await agent_repo.llm_endpoint_binding_map(db)
             return json_response(
                 {
@@ -180,7 +180,7 @@ def register(app: Any) -> None:
                 ) from exc
             if await llm_endpoint_repo.get_by_code(db, payload.code):
                 raise ApiError(
-                    "duplicate", "该 LLM 端点 code 已存在", status_code=409
+                    "duplicate", "该模型配置的编码已存在", status_code=409
                 )
             row = await llm_endpoint_repo.create(
                 db,
@@ -215,7 +215,7 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             if await llm_endpoint_repo.get_by_code(db, code) is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             fields: dict[str, Any] = {}
             for key, column in (
                 ("name", "name"),
@@ -246,7 +246,7 @@ def register(app: Any) -> None:
                 updates["api_key_cipher"] = encrypt(api_key)
             row = await llm_endpoint_repo.update(db, code, updates)
             if row is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             await audit_principal_action(
                 db,
                 principal,
@@ -271,18 +271,18 @@ def register(app: Any) -> None:
             body = await read_json_body(request)
             enabled = bool(body.get("enabled"))
             if await llm_endpoint_repo.get_by_code(db, code) is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             if not enabled and await agent_repo.count_for_llm_endpoint(db, code):
                 raise ApiError(
                     "endpoint_in_use",
-                    "该连接仍被 Agent 引用，不能停用",
+                    "该模型配置仍被智能体引用，不能停用",
                     status_code=409,
                 )
             row = await llm_endpoint_repo.update(
                 db, code, {"enabled": 1 if enabled else 0}
             )
             if row is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             await audit_principal_action(
                 db,
                 principal,
@@ -306,16 +306,16 @@ def register(app: Any) -> None:
         )
         try:
             if await llm_endpoint_repo.get_by_code(db, code) is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             if await agent_repo.count_for_llm_endpoint(db, code):
                 raise ApiError(
                     "endpoint_in_use",
-                    "该连接仍被 Agent 引用，不能删除",
+                    "该模型配置仍被智能体引用，不能删除",
                     status_code=409,
                 )
             existing = await llm_endpoint_repo.get_by_code(db, code)
             if existing is None:
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             # 删除前留快照：误删能在撤销窗口内原样恢复。
             entry = await record_deletion(
                 db,
@@ -325,7 +325,7 @@ def register(app: Any) -> None:
                 actor_username=principal.username,
             )
             if not await llm_endpoint_repo.delete(db, code):
-                raise ApiError("missing", "LLM 端点不存在", status_code=404)
+                raise ApiError("missing", "模型配置不存在", status_code=404)
             await audit_principal_action(
                 db,
                 principal,

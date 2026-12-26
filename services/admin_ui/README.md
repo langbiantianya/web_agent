@@ -25,7 +25,7 @@
 - 会话 Cookie 的签发与校验；CSRF 三方校验（Cookie + 头 + Session 摘要）；
 - Casbin 页面/组件级权限判定；审计写入、通知发送、超级管理员口令轮换；
 - 字段校验、跨表引用检查、JSON Schema 与工作流图定义校验、数值范围、
-  LLM 端点探测。
+  模型配置探测。
 
 浏览器**直接同源调用** `/admin/api/*`（`src/lib/api.ts`）：
 
@@ -99,7 +99,7 @@ npm run dev
 
 ```bash
 npm run check   # svelte-kit sync + svelte-check
-npm run test    # vitest（paths / i18n / LLM 预设 / 画布 DOM 契约 / 权限树）
+npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树）
 npm run build   # 生产构建（SSG）
 ```
 
@@ -119,9 +119,10 @@ src/
 │   ├── paths.ts               # /admin 前缀与 appPath / pythonPath
 │   ├── types.ts               # 与 /admin/api/* 对齐的类型
 │   ├── llm-presets.ts         # LLM 服务商预设
-│   ├── permission-tree.ts     # 权限树三态与联动（纯函数，vitest 直接钉住）
+│   ├── llm-models.ts          # 默认模型选项（获取到的模型列表 + 当前值，纯函数）
+│   ├── access-tree.ts         # 权限树三态与联动（纯函数，vitest 直接钉住）
 │   ├── workflow-editor.css    # 画布样式
-│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field / PermissionTree / TriCheckbox …）
+│   └── components/            # 壳层与通用组件（Sidebar / Topbar / Panel / Field / LlmModelField / AccessTree / TriCheckbox …）
 ├── routes/
 │   ├── +layout.ts             # 读 locale Cookie、装载会话、写 CSRF 内存令牌
 │   ├── +layout.svelte         # 壳层（侧栏 + 顶栏）；登录页 bare 布局
@@ -136,16 +137,24 @@ src/
     └── workflow-editor.js       # 画布 DOM/SVG 渲染与交互（校验/保存直调 /admin/api）
 ```
 
-## LLM 端点：服务商预设与探测
+## 模型配置：默认模型、服务商预设与探测
+
+`/admin/llm` 页（菜单与标题叫「模型配置」）管 OpenAI 兼容的模型配置：接口
+地址、默认模型、API Key 与优先级。
 
 - **服务商预设**（`src/lib/llm-presets.ts`）：DeepSeek、阿里百炼。选中只预填
   `code` / `name` / `baseUrl`——**不填 Key 与模型**，避免把「预设」写成「凭据」。
-  创建表单里的预设下拉框走的是 `lib/components/Field.svelte` 的 `list`
-  （原生 `<datalist>`）。
+- **默认模型**（`src/lib/components/LlmModelField.svelte`）：
+  - 还没拿到模型列表时是文本输入（可手填模型名），带 `datalist` 候选；
+  - 点「获取模型列表」拿到列表后换成下拉选择：默认选中已填的模型，没填过就
+    落到列表第一个；手填过的模型名不在列表里时保留成「当前」选项，不会被冲掉；
+  - 列表里没有想要的模型就点「手动输入」切回文本输入，随时可以「从列表选择」切回来；
+  - 选项合并与默认取值的纯逻辑在 `src/lib/llm-models.ts`（`tests/llm-models.test.ts` 守门）。
 - **探测**（浏览器 `POST /admin/api/llm/probe`）：
-  - `mode: "models"` 拉取模型列表（给模型输入框做 datalist 候选）；
+  - `mode: "models"` 拉取模型列表；
   - `mode: "test"` 测试连接。上游返回 402 / 429 时先探一次模型列表确认 Key
     与地址可用，再以 `limited` 标记返回（「能连上，只是当前额度受限」）。
+  - 新建与编辑两份表单各自保存探测结果，互不串台。
   - 编辑态 Key 留空 = 沿用库里已存的密钥（由 Python 解密），不回显也不回传。
   - 失败只回稳定的 `errorCode`（`http_401` / `network` / `timeout` …），
     页面用 `lib/i18n.ts` 的 `probeErrorText()` 本地化，不把上游正文直接吐给用户。
@@ -153,10 +162,10 @@ src/
 
 ## 删除后能撤销
 
-Agent、LLM 端点、MCP 服务器、工作流与平台超级管理员的删除是**硬删除**，但
+Agent、模型配置、MCP 服务器、工作流与平台超级管理员的删除是**硬删除**，但
 删除前会留快照：删除响应带回 `undoId`，前端把它放进 `?undo=<id>` 并显示
 「撤销删除」条。撤销端点是 `POST /admin/api/undo/{entry_id}`，它按**资源
-类型**判定写权限——撤销一个 LLM 端点不该要求 Agent 编辑权。
+类型**判定写权限——撤销一个模型配置不该要求 Agent 编辑权。
 
 ## 相关文档
 
