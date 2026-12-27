@@ -23,10 +23,14 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
     tenant_of,
 )
-from services.admin_web.audit import audit_principal_action
+from services.admin_web.audit import (
+    audit_principal_action,
+    audit_principal_action_detached,
+)
 from services.admin_web.form_errors import field_errors
 
 PAGE_CODE = "oauth_providers"
@@ -146,7 +150,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            rows = await oauth_provider_repo.list(db, tenant_of(principal))
+            rows = await oauth_provider_repo.list(db, tenant_of(principal, request))
             return json_response(
                 {
                     "items": [provider_payload(row) for row in rows],
@@ -174,7 +178,7 @@ def register(app: Any) -> None:
                     status_code=400,
                     field_errors=_field_errors(exc),
                 ) from exc
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             if await oauth_provider_repo.get(db, payload.code, tenant_id):
                 raise ApiError(
                     "duplicate", "该供应商 code 已存在", status_code=409
@@ -216,7 +220,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             row = await oauth_provider_repo.get(db, code, tenant_id)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
@@ -263,11 +267,11 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             row = await oauth_provider_repo.get(db, code, tenant_id)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
-            enabled = bool(body.get("enabled", True))
+            enabled = parse_enabled(body)
             await oauth_provider_repo.update(db, row, enabled=int(enabled))
             await audit_principal_action(
                 db,
@@ -291,7 +295,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             row = await oauth_provider_repo.get(db, code, tenant_id)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
@@ -299,6 +303,16 @@ def register(app: Any) -> None:
                 await oauth_provider_repo.delete(db, row)
             except sa.exc.IntegrityError as exc:
                 await db.rollback()
+                # 审查 I16：失败路径业务事务已回滚，用独立会话补写被拒绝事件。
+                await audit_principal_action_detached(
+                    principal,
+                    action="oauth_provider.delete",
+                    target_type="oauth_provider",
+                    target_id=code,
+                    outcome="denied",
+                    tenant_id=tenant_id,
+                    detail={"code": "in_use"},
+                )
                 raise ApiError(
                     "in_use", "该供应商已被引用，无法删除", status_code=409
                 ) from exc

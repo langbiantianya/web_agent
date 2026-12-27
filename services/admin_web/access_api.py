@@ -15,6 +15,11 @@ from typing import Any
 import sqlalchemy as sa
 
 from app.config.settings import settings
+from app.core.admin_access import (
+    TENANT_ID_RE,
+    TenantScopeError,
+    resolve_tenant_scope,
+)
 from app.models.admin_control import CasbinRule, OAuthRoleMapping
 from app.models.oauth import OAuthProvider
 from services.admin_web.access_policy import (
@@ -22,7 +27,6 @@ from services.admin_web.access_policy import (
     PERMISSION_DESCRIPTIONS,
     PLATFORM_ONLY_PERMISSIONS,
     ROLE_DOMAIN,
-    TENANT_ID_RE,
     parse_permission_values,
     permission_id,
 )
@@ -87,26 +91,19 @@ def resolve_tenant(principal: Any, raw: Any) -> str | None:
     平台超级管理员可以写全局（``None``）或任一租户；租户管理员只能写自己
     的租户，传了别人的租户一律拒绝。
 
-    抛出的 :class:`ApiError` 区分两种失败：**租户名不合法**是 400，
+    口径统一在 :func:`app.core.admin_access.resolve_tenant_scope`（审查 I13），
+    这里只把失败翻译成 JSON API 的 :class:`ApiError`：**租户名不合法**是 400，
     **越权写别人租户**是 403——前者是请求写错了，后者是被拒绝了。
     """
-    text = str(raw or "").strip()
-    if principal.is_platform_super_admin:
-        if not text:
-            return None
-        if not TENANT_ID_RE.fullmatch(text):
-            raise ApiError(
-                "invalid_input",
-                "租户标识不合法",
-                status_code=400,
-                field_errors={"tenantId": "租户标识不合法"},
-            )
-        return text
-    if not principal.tenant_id:
-        raise ApiError("forbidden", "当前管理员没有租户范围", status_code=403)
-    if text and text != principal.tenant_id:
-        raise ApiError("forbidden", "不能修改其他租户的界面策略", status_code=403)
-    return principal.tenant_id
+    try:
+        return resolve_tenant_scope(principal, raw, allow_global=True)
+    except TenantScopeError as exc:
+        raise ApiError(
+            exc.code,
+            exc.message,
+            status_code=exc.status_code,
+            field_errors={exc.field: exc.message} if exc.field else None,
+        ) from exc
 
 
 # ---------------------------------------------------------------------------

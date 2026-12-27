@@ -47,6 +47,10 @@ class _BoomRedis:
         """必失败。"""
         return await self._boom("set")
 
+    async def get(self, *a, **kw):
+        """必失败。"""
+        return await self._boom("get")
+
     async def expire(self, *a, **kw):
         """必失败。"""
         return await self._boom("expire")
@@ -80,13 +84,19 @@ class _FlakyRedis:
         self.fail_times = fail_times
         self.keys: dict[str, str] = {}
 
-    async def set(self, key, value, ex=None, **kw):
-        """前 ``fail_times`` 次失败，之后写入成功。"""
+    async def set(self, key, value, ex=None, nx=False, **kw):
+        """前 ``fail_times`` 次失败，之后写入成功（支持 SET NX）。"""
         if self.fail_times > 0:
             self.fail_times -= 1
             raise ConnectionError("模拟 Redis 抖动")
+        if nx and key in self.keys:
+            return False
         self.keys[key] = value
         return True
+
+    async def get(self, key, **kw):
+        """读取键值（不存在返回 None）。"""
+        return self.keys.get(key)
 
     async def expire(self, key, ttl, **kw):
         """键存在返回 1，不存在返回 0（与 Redis 语义一致）。"""
@@ -164,6 +174,189 @@ async def test_renew_recreates_missing_owner_key():
     redis.fail_times = 0  # Redis 恢复
     await lease.renew(9003)  # 续期应把键补起来
     assert redis.keys, "Redis 恢复后续期没把归属键补上"
+    await lease.release(9003)
+
+
+class _CasRedis:
+    """带 Lua CAS 语义的内存 Redis 替身（审查 I18）。
+
+    只实现租约用到的最小命令集；``eval`` 按脚本里的关键字模拟两段 Lua 的
+    compare-and-expire / compare-and-delete 语义，用来验证 Python 侧传参与
+    归属判断。
+    """
+
+    def __init__(self) -> None:
+        """初始化键值与 TTL。"""
+        self.values: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def set(self, key, value, ex=None, nx=False, **kw):
+        """支持 ``SET NX EX``。"""
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        if ex is not None:
+            self.ttls[key] = int(ex)
+        return True
+
+    async def get(self, key, **kw):
+        """读取键值。"""
+        return self.values.get(key)
+
+    async def expire(self, key, ttl, **kw):
+        """已有键时更新 TTL，不存在返回 0。"""
+        if key not in self.values:
+            return 0
+        self.ttls[key] = int(ttl)
+        return 1
+
+    async def delete(self, key, **kw):
+        """删除键。"""
+        return 1 if self.values.pop(key, None) is not None else 0
+
+    async def eval(self, script, numkeys, *args):
+        """模拟租约占用的两段 Lua 脚本。"""
+        key, owner = args[0], args[1]
+        current = self.values.get(key)
+        if "del" in script:
+            if current == owner:
+                self.values.pop(key, None)
+                self.ttls.pop(key, None)
+                return 1
+            return 0
+        ttl = int(args[2])
+        if current == owner:
+            self.ttls[key] = ttl
+            return 1
+        if current is None:
+            self.values[key] = owner
+            self.ttls[key] = ttl
+            return 1
+        return 0
+
+
+async def test_claim_does_not_take_over_other_instances_lease(monkeypatch):
+    """B 实例不能抢走 A 实例仍持有的租约（SET NX 语义）。"""
+    import app.core.redis_client as redis_client_mod
+    from app.core.redis_client import run_owner_key
+
+    redis = _CasRedis()
+    key = run_owner_key(9201)
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-a")
+    lease_a = RedisLease(client=redis)
+    assert await lease_a.claim(9201) is True
+    assert redis.values[key] == "inst-a"
+
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-b")
+    lease_b = RedisLease(client=redis)
+    assert await lease_b.claim(9201) is False
+    assert redis.values[key] == "inst-a", "B 覆盖了 A 的租约键"
+    assert 9201 not in lease_b._renewers  # noqa: SLF001
+
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-a")
+    await lease_a.release(9201)
+    assert key not in redis.values
+
+
+async def test_renew_cas_does_not_extend_or_revive_other_lease(monkeypatch):
+    """续期是 CAS：别人的键不续 TTL；键缺失时用 NX 补建而不是覆盖。"""
+    import app.core.redis_client as redis_client_mod
+    from app.core.redis_client import run_owner_key
+
+    redis = _CasRedis()
+    key = run_owner_key(9202)
+    redis.values[key] = "inst-b"
+    redis.ttls[key] = 7
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-a")
+    lease = RedisLease(client=redis)
+
+    assert await lease.renew(9202) is False
+    assert redis.values[key] == "inst-b"
+    assert redis.ttls[key] == 7, "续期动了别人租约的 TTL"
+
+    # 键缺失（曾降级运行）时，自己的续期应把键补起来。
+    assert await lease.renew(9203) is True
+    assert redis.values[run_owner_key(9203)] == "inst-a"
+
+
+async def test_release_only_deletes_own_lease(monkeypatch):
+    """释放用 compare-and-delete：不能删掉别的实例已接管的键。"""
+    import app.core.redis_client as redis_client_mod
+    from app.core.redis_client import run_owner_key
+
+    redis = _CasRedis()
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-a")
+    lease = RedisLease(client=redis)
+
+    other_key = run_owner_key(9204)
+    redis.values[other_key] = "inst-b"
+    redis.ttls[other_key] = 7
+    await lease.release(9204)
+    assert redis.values[other_key] == "inst-b"
+    assert redis.ttls[other_key] == 7
+
+    own_key = run_owner_key(9205)
+    redis.values[own_key] = "inst-a"
+    await lease.release(9205)
+    assert own_key not in redis.values
+
+
+async def test_renew_loop_stops_after_losing_ownership(monkeypatch):
+    """归属丢失后续期循环自行退出，不再反复续别人的键。"""
+    import types
+
+    import app.core.lease as lease_mod
+    import app.core.redis_client as redis_client_mod
+    from app.core.redis_client import run_owner_key
+
+    redis = _CasRedis()
+    redis.values[run_owner_key(9207)] = "inst-b"
+    monkeypatch.setattr(redis_client_mod, "instance_id", lambda: "inst-a")
+    real_sleep = asyncio.sleep
+
+    async def _fast_sleep(_seconds):
+        await real_sleep(0)
+
+    monkeypatch.setattr(
+        lease_mod,
+        "asyncio",
+        types.SimpleNamespace(
+            sleep=_fast_sleep, CancelledError=asyncio.CancelledError
+        ),
+    )
+    lease = RedisLease(client=redis)
+    # 若循环没退出，wait_for 会超时失败。
+    await asyncio.wait_for(lease._renew_loop(9207), timeout=1.0)  # noqa: SLF001
+
+
+async def test_hub_claim_returns_false_without_watching_when_lease_denied():
+    """租约被拒时 RunHub.claim 返回 False 且不订阅取消频道。"""
+
+    class _DenyLease(_NoopLease):
+        """claim 永远被其他实例拒绝的假租约。"""
+
+        def __init__(self) -> None:
+            self.watched = False
+
+        async def claim(self, run_id: int) -> bool:
+            """拒绝接管。"""
+            return False
+
+        async def watch_cancel(self, run_id: int, on_cancel):
+            """记录是否被调用。"""
+            self.watched = True
+            return None
+
+    lease = _DenyLease()
+    hub = RunHub(bus=InMemoryBackend(), lease=lease)
+    state = hub.register(9206, start_seq=0)
+    assert await hub.claim(9206) is False
+    assert lease.watched is False
+    # 让出时只清理本地状态并关闭 EventWriter，不 finalize 远端。
+    await hub.discard(9206)
+    assert hub.is_active(9206) is False
+    assert state.writer is not None
+    assert state.writer._task.done()  # noqa: SLF001
 
 
 # ------------------------------------------------------------------- 事件流

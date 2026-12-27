@@ -10,11 +10,15 @@ SvelteKit 也按这套形状读错误。抽成模块后，两边注册的是**�
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.errors import AppError
+
+logger = logging.getLogger(__name__)
 
 
 def safe_errors(exc: RequestValidationError) -> list[dict]:
@@ -75,6 +79,21 @@ def register_error_handlers(app) -> None:
                 "message": "请求参数校验失败",
                 "data": {"errors": safe_errors(exc)},
             },
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
+        """未捕获异常 → 统一 500 响应体（审查 I17）。
+
+        模块契约要求客户端与管理服务共用 ``{code, message}`` 形状，但 FastAPI
+        默认对未捕获异常返回 ``{"detail": "Internal Server Error"}``。这里补上
+        兜底：日志里留完整异常便于排障，响应体只返回稳定错误码与通用文案，
+        **不泄漏堆栈或异常内容**。
+        """
+        logger.error("未捕获异常：%s", exc, exc_info=exc)
+        return JSONResponse(
+            status_code=500,
+            content={"code": "internal_error", "message": "服务内部错误"},
         )
 
 

@@ -65,7 +65,7 @@ def register(app: Any) -> None:
                     actor_kind=principal.kind,
                     actor_id=principal.principal_id,
                     actor_username=principal.username,
-                    tenant_id=tenant_of(principal),
+                    tenant_id=tenant_of(principal, request),
                 )
             except UndoNotAvailable as exc:
                 raise ApiError(

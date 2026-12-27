@@ -23,6 +23,7 @@ from fastapi import APIRouter, Body, File, Header, Query, Response, UploadFile
 
 from app.api.deps import DbSession
 from app.api.admin_deps import SkillReadDep, SkillWriteDep
+from app.core.admin_access import default_tenant
 from app.core.admin_auth import AdminPrincipal
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.skill_import import (
@@ -199,8 +200,16 @@ async def _used_by_map(db, tenant_id: str = "default") -> dict[str, list[str]]:
 
 
 def _tenant_of(admin: AdminPrincipal | None) -> str:
-    """公开读使用默认租户，管理员读使用其绑定租户。"""
-    return admin.tenant_id if admin is not None else "default"
+    """公开读使用默认租户，管理员读使用其绑定租户。
+
+    管理员的租户范围已由 ``app.api.admin_deps`` 统一经
+    :func:`app.core.admin_access.resolve_tenant_scope` 解析并写入
+    ``principal.tenant_id``（平台超管按 ``X-Tenant-ID`` 生效、缺省落默认租户），
+    这里直接读取解析结果，不能再对超管重新按「未指定」回落成默认租户。
+    """
+    if admin is None:
+        return default_tenant()
+    return admin.tenant_id or default_tenant()
 
 
 def _operator_name(admin: AdminPrincipal) -> str:

@@ -34,7 +34,10 @@ from services.admin_web.api_support import (
     json_response,
     read_json_body,
 )
-from services.admin_web.audit import audit_principal_action
+from services.admin_web.audit import (
+    audit_principal_action,
+    audit_principal_action_detached,
+)
 from services.admin_web.deletion import record_deletion
 from services.admin_web.listing import parse_list_params
 from services.admin_web.security import normalize_super_admin_username
@@ -220,6 +223,16 @@ def register(app: Any) -> None:
                 await db.commit()
             except sa.exc.IntegrityError as exc:
                 await db.rollback()
+                # 审查 I16：业务回滚会把同事务的审计一起抹掉，被拒绝的删除
+                # 必须用独立会话补写，保证审计里查得到这次失败事件。
+                await audit_principal_action_detached(
+                    principal,
+                    action="platform_admin.account.delete",
+                    target_type="super_admin_account",
+                    target_id=str(account_id),
+                    outcome="denied",
+                    detail={"code": "in_use"},
+                )
                 raise ApiError("in_use", "账号仍被引用，不能删除", status_code=409) from exc
             return json_response({"ok": True, "undoId": entry.id})
         finally:

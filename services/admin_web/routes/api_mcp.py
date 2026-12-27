@@ -45,7 +45,7 @@ def register(app: Any) -> None:
             write=False,
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -92,7 +92,7 @@ def register(app: Any) -> None:
             write=False,
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             row = await mcp_server_repo.get_by_code(db, code, tenant_id)
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)

@@ -98,7 +98,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -141,7 +141,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             row = await skill_repo.get_by_code(db, code, tenant_id)
             if row is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
@@ -161,7 +161,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             code = str(body.get("code") or "").strip()
             if not code:
                 # V4.18：不填 code 就按名称生成一个（技能名 = code）。
@@ -223,7 +223,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await skill_repo.get_by_code(db, code, tenant_id)
             if existing is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
@@ -312,7 +312,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             bindings = await agent_repo.skill_binding_map(db, tenant_id)
             if code in bindings:
                 raise ApiError(

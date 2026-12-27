@@ -45,7 +45,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -130,7 +130,7 @@ def register(app: Any) -> None:
         )
         try:
             row = await agent_repo.get_by_code(
-                db, code, tenant_id=tenant_of(principal)
+                db, code, tenant_id=tenant_of(principal, request)
             )
             if row is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)

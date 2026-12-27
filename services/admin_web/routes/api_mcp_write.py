@@ -23,6 +23,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
     tenant_of,
 )
@@ -67,7 +68,7 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             transport = str(body.get("transport") or "http")
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             code = str(body.get("code") or "").strip()
             if not code:
                 # V4.18：不填 code 就按名称生成一个。
@@ -130,7 +131,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
@@ -200,11 +201,11 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
-            enabled = bool(body.get("enabled"))
+            enabled = parse_enabled(body)
             if (
                 existing.enabled
                 and not enabled
@@ -249,7 +250,7 @@ def register(app: Any) -> None:
             write=True,
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             server = await mcp_server_repo.get_by_code(db, code, tenant_id)
             if server is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
@@ -288,7 +289,7 @@ def register(app: Any) -> None:
             write=True,
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)

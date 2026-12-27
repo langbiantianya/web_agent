@@ -26,6 +26,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
     tenant_of,
 )
@@ -71,7 +72,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             # V4.18：不指定端点就落到「优先级最高的启用端点」，模型名也由端点
             # 兜底——新建 Agent 不必先去别的页面抄一遍端点 code。
             if not str(body.get("llmEndpointCode") or "").strip():
@@ -154,7 +155,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
@@ -199,12 +200,12 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             body = await read_json_body(request)
-            next_enabled = bool(body.get("enabled"))
+            next_enabled = parse_enabled(body)
             if (
                 existing.enabled
                 and not next_enabled
@@ -242,7 +243,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)

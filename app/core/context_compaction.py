@@ -157,6 +157,12 @@ async def compact_if_needed(
     if summary_agent is None or not settings.context_compact_enabled:
         return summary, upto_id
 
+    # 审查 I19：以库里的最新摘要/水位为准（调用方传入的是计划阶段的快照，
+    # 并发压缩可能已经推进过水位）。
+    latest = await conversation_repo.get_summary_state(db, conversation_id)
+    if latest is not None:
+        summary, upto_id = latest
+
     messages = await message_repo.list_after(db, conversation_id, upto_id or 0)
     if not messages:
         return summary, upto_id
@@ -179,6 +185,10 @@ async def compact_if_needed(
     if not old_messages or not kept:
         return summary, upto_id
 
+    # 审查 I19：_summarize 里是完整的 LLM 调用，可能耗时数秒。必须先结束前面
+    # 只读查询开启的事务/归还连接，不能开着事务调模型（长会话下会占满连接池）。
+    await db.commit()
+
     try:
         new_summary = await _summarize(
             summary_agent,
@@ -197,11 +207,20 @@ async def compact_if_needed(
         return summary, upto_id
 
     new_upto = int(old_messages[-1].id)
-    conv = await conversation_repo.get_by_id(db, conversation_id)
-    if conv is not None:
-        conv.context_summary = new_summary
-        conv.context_summary_upto_id = new_upto
-        await db.commit()
+    written = await conversation_repo.update_context_summary_cas(
+        db, conversation_id, summary=new_summary, upto_id=new_upto
+    )
+    if not written:
+        # 并发压缩已写入更高水位：不覆盖、不回退，返回库里的最新状态。
+        latest = await conversation_repo.get_summary_state(db, conversation_id)
+        logger.info(
+            "run %s 的摘要水位写回被并发更新覆盖（new_upto=%s），保留更高水位",
+            run_id,
+            new_upto,
+        )
+        if latest is not None:
+            return latest
+        return summary, upto_id
     return new_summary, new_upto
 
 

@@ -18,8 +18,8 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    tenant_of,
 )
-from services.admin_web.common import tenant_id_of
 from services.admin_web.listing import parse_list_params
 
 PAGE_CODE = "audit"
@@ -84,7 +84,7 @@ def register(app: Any) -> None:
             ok = _normalize_ok(request.query_params.get("ok"))
             rows, total = await tool_audit_repo.list(
                 db,
-                tenant_id=tenant_id_of(principal),
+                tenant_id=tenant_of(principal, request),
                 run_id=run_id,
                 tool_name=tool_name or None,
                 source=source,

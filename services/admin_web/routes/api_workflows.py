@@ -21,6 +21,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
     tenant_of,
 )
@@ -85,7 +86,7 @@ def register(app: Any) -> None:
                                 db,
                                 only_enabled=True,
                                 limit=500,
-                                tenant_id=tenant_of(principal),
+                                tenant_id=tenant_of(principal, request),
                             )
                         ],
                         # V4.16：常用 Agent 工作流模板。前端只拿展示信息，
@@ -140,7 +141,7 @@ def register(app: Any) -> None:
                 db,
                 only_enabled=True,
                 limit=500,
-                tenant_id=tenant_of(principal),
+                tenant_id=tenant_of(principal, request),
             )
             return json_response(
                 {
@@ -173,7 +174,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             payload, error = await prepare_workflow_create(
                 db, JsonForm(body), tenant_id=tenant_id
             )
@@ -240,7 +241,7 @@ def register(app: Any) -> None:
                             "definition": body.get("definition"),
                         }
                     ),
-                    tenant_id=tenant_of(principal) or "default",
+                    tenant_id=tenant_of(principal, request) or "default",
                     locale=locale,
                 )
                 if payload is None:
@@ -290,7 +291,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            enabled = bool(body.get("enabled"))
+            enabled = parse_enabled(body)
             if not enabled:
                 await ensure_workflow_not_orchestration(db, code, disabling=True)
             row = await workflow_repo.update(

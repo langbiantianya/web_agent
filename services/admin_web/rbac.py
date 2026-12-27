@@ -3,7 +3,8 @@
 from app.core.admin_authz import (
     CASBIN_MODEL,
     DEFAULT_POLICIES,
-    ROLE_IMPLICATION,
+    DEFAULT_ROLE_INHERITANCE,
+    ROLE_DOMAIN,
     CasbinService,
     RoleMappingRow,
     casbin_service,
@@ -12,7 +13,8 @@ from app.core.admin_authz import (
 __all__ = [
     "CASBIN_MODEL",
     "DEFAULT_POLICIES",
-    "ROLE_IMPLICATION",
+    "DEFAULT_ROLE_INHERITANCE",
+    "ROLE_DOMAIN",
     "CasbinService",
     "RoleMappingRow",
     "casbin_service",

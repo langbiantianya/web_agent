@@ -20,9 +20,11 @@ from typing import Any
 from ludic.web import Request
 from starlette.responses import JSONResponse
 
+from app.core.admin_access import TenantScopeError
 from app.core.admin_auth import request_csrf_cookie
 from services.admin_web.accounts import verify_session_csrf
 from services.admin_web.common import (
+    as_bool,
     can_access_resource,
     origin_ok,
     tenant_id_of,
@@ -165,6 +167,44 @@ async def verify_api_csrf(db, request: Request, principal) -> bool:
     return await verify_session_csrf(db, principal, token)
 
 
-def tenant_of(principal) -> str | None:
-    """取主体所属租户。"""
-    return tenant_id_of(principal)
+def parse_enabled(body: dict[str, Any]) -> bool:
+    """解析启停端点的 ``enabled`` 字段（审查 I15）。
+
+    所有启停端点共用这一份口径：
+
+    - **必须显式传 ``enabled``**，缺省直接 400——不能靠缺省值把资源静默停用；
+    - 取值统一交给 :func:`services.admin_web.common.as_bool`，JSON 里的
+      ``"false"`` / ``"0"`` / ``0`` 都表示停用，不再被 truthiness 当成启用。
+    """
+    if "enabled" not in body:
+        raise ApiError(
+            "invalid_input",
+            "缺少 enabled 字段",
+            status_code=400,
+            field_errors={"enabled": "必须显式传 true 或 false"},
+        )
+    return as_bool(body.get("enabled"))
+
+
+def tenant_of(principal, request: Request | None = None) -> str:
+    """当前请求作用的租户（管理面资源域**唯一**入口，审查 I13）。
+
+    平台超级管理员不再被锁死在默认租户：请求可以带 ``?tenantId=`` 指定目标
+    租户（缺省仍是默认租户）；租户管理员只能操作自己租户，显式指定别的租户
+    一律 403，而不是被静默忽略。
+
+    解析口径统一在 :func:`app.core.admin_access.resolve_tenant_scope`——访问
+    控制域（``access_api.resolve_tenant``）与遗留 FastAPI 层调的是同一份。
+    """
+    raw = None
+    if request is not None:
+        raw = request.query_params.get("tenantId")
+    try:
+        return tenant_id_of(principal, raw)
+    except TenantScopeError as exc:
+        raise ApiError(
+            exc.code,
+            exc.message,
+            status_code=exc.status_code,
+            field_errors={exc.field: exc.message} if exc.field else None,
+        ) from exc

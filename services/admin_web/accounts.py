@@ -289,20 +289,34 @@ async def reset_super_admin_password(
     if account is None:
         raise LoginError("super_admin_not_found")
     now = utcnow()
+    cooldown = settings.super_admin_reset_cooldown_seconds
+    # 冷却按**时间窗**判定，不看上一行的 status：每次重置结束都会把行改成
+    # ``activated`` / ``failed``，按 ``status == "pending"`` 去查永远查不到，
+    # 匿名攻击者可以连续把超管踢下线（审查 I12）。
     latest = await db.scalar(
         sa.select(SuperAdminPasswordReset)
-        .where(
-            SuperAdminPasswordReset.account_id == account.id,
-            SuperAdminPasswordReset.status == "pending",
-        )
+        .where(SuperAdminPasswordReset.account_id == account.id)
         .order_by(SuperAdminPasswordReset.id.desc())
     )
     if (
         latest is not None
-        and (now - _naive(latest.requested_at)).total_seconds()
-        < settings.super_admin_reset_cooldown_seconds
+        and cooldown > 0
+        and (now - _naive(latest.requested_at)).total_seconds() < cooldown
     ):
         raise LoginError("reset_rate_limited")
+    # 同一来源 IP 的滑窗限频：即使攻击者轮换用户名，也不能把通知通道刷爆。
+    if requested_ip_hash and cooldown > 0:
+        recent_from_ip = await db.scalar(
+            sa.select(sa.func.count())
+            .select_from(SuperAdminPasswordReset)
+            .where(
+                SuperAdminPasswordReset.requested_ip_hash == requested_ip_hash,
+                SuperAdminPasswordReset.requested_at
+                > now - timedelta(seconds=cooldown),
+            )
+        )
+        if (recent_from_ip or 0) >= max(1, settings.super_admin_reset_ip_limit):
+            raise LoginError("reset_rate_limited")
 
     password = generate_password()
     reset = SuperAdminPasswordReset(
@@ -318,12 +332,19 @@ async def reset_super_admin_password(
     await db.commit()
     await db.refresh(reset)
 
-    delivery = await password_sender(
-        username=account.username,
-        email=account.email,
-        phone=account.phone,
-        password=password,
-    )
+    try:
+        delivery = await password_sender(
+            username=account.username,
+            email=account.email,
+            phone=account.phone,
+            password=password,
+        )
+    except Exception:
+        # 通知器抛异常时把行收尾成 failed，而不是留一行永远 pending 的记录。
+        reset.status = "failed"
+        reset.failure_code = "notification_error"
+        await db.commit()
+        raise
     reset.email_status = delivery.email_status
     reset.sms_status = delivery.sms_status
     if not delivery.delivered:

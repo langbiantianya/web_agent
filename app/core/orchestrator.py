@@ -227,7 +227,12 @@ class Orchestrator:
             # 先抢归属租约再开跑：租约是「别人不会误杀这个 run」的唯一凭据，
             # 必须早于任何生成动作建立，否则别的实例在它之前启动过一次
             # recover_stale_runs 就会把这条 run 标成 error。
-            await self.hub.claim(run_id)
+            if not await self.hub.claim(run_id):
+                # 审查 I18：租约已被其他实例持有，本实例立即让出——不能碰
+                # run 状态、不能 finalize（那会释放/收尾别人的 run）。
+                logger.warning("run %s 的归属租约已被其他实例持有，本实例放弃执行", run_id)
+                await self.hub.discard(run_id)
+                return
             if not await run_repo_mark_running(run_id):
                 # run 已到终态（多半是用户在建好之后立刻点了停止）。
                 # 终态不可覆盖：不再开跑，直接收尾。
@@ -500,7 +505,11 @@ class Orchestrator:
 
         # seq 计数器从暂停处续接
         self.hub.register(run_id, start_seq=plan["start_seq"])
-        await self.hub.claim(run_id)
+        if not await self.hub.claim(run_id):
+            # 审查 I18：租约被其他实例持有，放弃恢复且不触碰对方的状态/租约。
+            logger.warning("run %s 的归属租约已被其他实例持有，本实例放弃恢复", run_id)
+            await self.hub.discard(run_id)
+            return
         if not await run_repo_mark_running(run_id):
             # run 已到终态（多半是用户在审批等待期间点了停止）。终态不可覆盖：
             # 不能把它复活成 running 继续烧 token。

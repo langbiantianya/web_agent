@@ -23,6 +23,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
 )
 from services.admin_web.audit import audit_principal_action
@@ -269,7 +270,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            enabled = bool(body.get("enabled"))
+            enabled = parse_enabled(body)
             if await llm_endpoint_repo.get_by_code(db, code) is None:
                 raise ApiError("missing", "模型配置不存在", status_code=404)
             if not enabled and await agent_repo.count_for_llm_endpoint(db, code):

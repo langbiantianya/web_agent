@@ -36,8 +36,13 @@ logger = logging.getLogger(__name__)
 class RunLease(Protocol):
     """run 归属租约 + 取消信号。"""
 
-    async def claim(self, run_id: int) -> None:
-        """声明「本实例接管了这个 run」，并开始续期。"""
+    async def claim(self, run_id: int) -> bool:
+        """声明「本实例接管了这个 run」，并开始续期。
+
+        Returns:
+            True 表示本实例可以执行该 run（含 Redis 不可用时的降级放行）；
+            False 表示租约已被**其他实例**持有，调用方必须放弃执行。
+        """
         ...
 
     async def release(self, run_id: int) -> None:
@@ -72,8 +77,9 @@ class NoopLease:
     换实现就是换一个对象，这正是 ``BusBackend`` / ``EventLog`` 已建立的套路。
     """
 
-    async def claim(self, run_id: int) -> None:
-        """空操作：无跨实例概念。"""
+    async def claim(self, run_id: int) -> bool:
+        """空操作：无跨实例概念，恒允许本实例执行。"""
+        return True
 
     async def release(self, run_id: int) -> None:
         """空操作。"""
@@ -96,6 +102,42 @@ class NoopLease:
         """空操作。"""
 
 
+# 续期必须是 CAS（审查 I18）：只有归属值仍是本实例才延长 TTL；键已缺失
+# （首次 claim 降级没建起来）时用 SET NX 补建，不能覆盖活着的其他主人。
+_RENEW_LUA = """
+local current = redis.call('get', KEYS[1])
+if current == ARGV[1] then
+  return redis.call('expire', KEYS[1], ARGV[2])
+end
+if not current then
+  if redis.call('set', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
+    return 1
+  end
+end
+return 0
+"""
+
+# 释放同样要校验归属：不能把别的实例已经接管的键删掉。
+_RELEASE_LUA = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('del', KEYS[1])
+end
+return 0
+"""
+
+
+def _same_owner(value: object, owner: str) -> bool:
+    """Redis 里读出的值是否等于本实例标识（兼容 bytes / str）。"""
+    if value is None:
+        return False
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            value = bytes(value).decode()
+        except UnicodeDecodeError:
+            return False
+    return str(value) == owner
+
+
 class RedisLease:
     """V2 实现：租约用带 TTL 的 Redis 键，取消走控制频道。
 
@@ -105,6 +147,12 @@ class RedisLease:
       周期性续期。实例被 kill -9 时不再续期，键自然过期，run 自动变成「无主」；
     - ``P:run:<id>:cancel`` 值为 ``1``，用于兜住「取消信号发出去时对方还没订阅」
       这个窗口（见 :meth:`watch_cancel`）。
+
+    归属操作全部是原子的（审查 I18）：
+
+    - ``claim`` 用 ``SET NX``：键已有主时让出，不抢；
+    - ``renew`` 用 Lua CAS：值等于自己才续期，被别人接管则返回 False；
+    - ``release`` 用 Lua compare-and-delete：只删自己的键。
     """
 
     def __init__(self, client=None) -> None:
@@ -125,11 +173,12 @@ class RedisLease:
 
     # -------------------------------------------------------------- 租约
 
-    async def claim(self, run_id: int) -> None:
-        """标记归属并拉起续期循环。
+    async def claim(self, run_id: int) -> bool:
+        """以 ``SET NX`` 标记归属并拉起续期循环（审查 I18）。
 
-        只写一个 ``owner`` 键就够：``is_owned`` 问的是「还有没有主」，而「是谁」
-        只在排障时有用，不必单独再存一份。
+        - 键不存在：原子写入本实例标识并拿到租约；
+        - 键已存在且值就是本实例（重复 claim）：续一次 TTL，幂等复用；
+        - 键已存在且是**别的实例**：返回 False，让出该 run，不覆盖别人的键。
 
         **Redis 抖动不能杀掉这次生成**：实测外部 Redis 瞬时不可达时，``SET`` 会
         抛 ConnectionError，run 在第一个节点都没开始前就夭折了——用户看到的是
@@ -139,16 +188,22 @@ class RedisLease:
         降级的风险只有一条：Redis 恢复前的窗口里没有归属键，别的实例启动恢复
         可能把这条 run 当成无主回收。这比起「直接失败」小得多——失败是必然的，
         降级只是概率性的。
+
+        Returns:
+            True 表示允许本实例执行（拿到租约或降级放行）；False 表示租约
+            已被其他实例持有，调用方不得执行该 run。
         """
         from app.config.settings import settings
         from app.core.redis_client import instance_id, run_owner_key
 
         redis = await self._redis()
         key = run_owner_key(run_id)
+        owner = instance_id()
+        ttl = settings.redis_activity_ttl
+        acquired = False
         for attempt in (1, 2):
             try:
-                await redis.set(key, instance_id(), ex=settings.redis_activity_ttl)
-                break
+                claimed = await redis.set(key, owner, ex=ttl, nx=True)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - Redis 抖动按降级处理
@@ -156,15 +211,45 @@ class RedisLease:
                     logger.warning(
                         "run %s 归属租约写入失败（Redis 不可用），降级为无租约运行", run_id
                     )
+                    acquired = True
                     break
                 logger.warning("run %s 归属租约写入失败，重试一次", run_id)
                 await asyncio.sleep(0.3)
+                continue
+            if claimed:
+                acquired = True
+                break
+            # 键已存在：只有本来就属于本实例才续期复用，否则让出。
+            try:
+                current = await redis.get(key)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - 读不到归属时按「别人持有」处理
+                logger.warning(
+                    "run %s 读取归属租约失败，按其他实例持有处理", run_id, exc_info=True
+                )
+                return False
+            if not _same_owner(current, owner):
+                logger.warning(
+                    "run %s 的归属租约已由其他实例持有，本实例放弃接管", run_id
+                )
+                return False
+            try:
+                await redis.expire(key, ttl)
+            except Exception:  # noqa: BLE001 - 续期失败不影响幂等 claim 的结论
+                logger.warning("run %s 续期已有归属租约失败", run_id, exc_info=True)
+            acquired = True
+            break
+
+        if not acquired:
+            return False
 
         # 续期循环照常拉起：它会在 Redis 恢复后把归属键补回来
         self._renewers[run_id] = asyncio.create_task(
             self._renew_loop(run_id), name=f"lease-renew-{run_id}"
         )
-        logger.info("run %s 归属本实例 %s", run_id, instance_id())
+        logger.info("run %s 归属本实例 %s", run_id, owner)
+        return True
 
     async def _renew_loop(self, run_id: int) -> None:
         """按 TTL 的三分之一周期续期，直到被 release 或进程退出。
@@ -181,31 +266,47 @@ class RedisLease:
         while True:
             await asyncio.sleep(interval)
             try:
-                await self.renew(run_id)
+                still_owned = await self.renew(run_id)
             except asyncio.CancelledError:
                 raise
             except Exception:  # pragma: no cover - Redis 抖动不该杀掉生成
                 logger.exception("run %s 的租约续期失败", run_id)
+                continue
+            if not still_owned:
+                # 租约已被其他实例接管：停止续期、让出，不再碰对方的键。
+                logger.warning("run %s 的租约已被其他实例接管，停止续期并让出", run_id)
+                return
 
-    async def renew(self, run_id: int) -> None:
+    async def renew(self, run_id: int) -> bool:
         """续期一次租约（续期循环之外的按需使用点）。
 
-        用 ``expire`` 而不是 ``set``：键还在时只延 TTL，归属实例的值保持不变，
-        不会把别的实例的归属覆盖掉。但 ``expire`` 对不存在的键是 no-op——首次
-        ``claim`` 撞上 Redis 抖动而降级时，键根本就没建起来，光续期等于空转，
-        这条 run 会一直「无主」，别的实例可能把它当无主的回收掉。
+        **必须是 CAS（审查 I18）**：只有键里的值仍等于本实例标识时才延长 TTL；
+        键已被别的实例接管时返回 False，不续对方的键、也不覆盖对方的值。
+        ``expire`` 对不存在的键是 no-op——首次 ``claim`` 撞上 Redis 抖动而降级
+        时键根本没建起来，所以键缺失时用 ``SET NX`` 补建（不能覆盖活着的
+        主人），待 Redis 恢复后把归属重新立起来。
 
-        所以这里检查 ``expire`` 的返回值：为 0 说明键没了，补一个 ``set`` 把归属
-        重新立起来（Redis 恢复了才补得上，没恢复就继续等下一次）。
+        Returns:
+            True 表示仍持有租约（续期成功或补建成功）；False 表示归属已丢失。
         """
         from app.config.settings import settings
         from app.core.redis_client import instance_id, run_owner_key
 
         key = run_owner_key(run_id)
+        owner = instance_id()
+        ttl = settings.redis_activity_ttl
         redis = await self._redis()
-        refreshed = await redis.expire(key, settings.redis_activity_ttl)
-        if not refreshed:
-            await redis.set(key, instance_id(), ex=settings.redis_activity_ttl)
+        eval_fn = getattr(redis, "eval", None)
+        if callable(eval_fn):
+            result = await eval_fn(_RENEW_LUA, 1, key, owner, ttl)
+            return bool(int(result or 0))
+        # 测试替身可能没有 Lua：用等价命令序列兜底（仅单测使用）。
+        current = await redis.get(key)
+        if _same_owner(current, owner):
+            return bool(await redis.expire(key, ttl))
+        if current is None:
+            return bool(await redis.set(key, owner, ex=ttl, nx=True))
+        return False
 
     async def release(self, run_id: int) -> None:
         """删除归属键并停掉续期、取消监听。
@@ -219,7 +320,7 @@ class RedisLease:
         - 取消监听阻塞在 Redis 的读上，cancel 会打断读、让连接锁状态不一致，
           所以交给 :meth:`unwatch_cancel` 走「置停止标志 → 自行退出」。
         """
-        from app.core.redis_client import run_owner_key
+        from app.core.redis_client import instance_id, run_owner_key
 
         await self.unwatch_cancel(run_id)
 
@@ -231,8 +332,18 @@ class RedisLease:
             except (asyncio.CancelledError, Exception):  # noqa: B014 - 收尾期一律吞掉
                 pass
 
+        key = run_owner_key(run_id)
+        owner = instance_id()
         try:
-            await (await self._redis()).delete(run_owner_key(run_id))
+            redis = await self._redis()
+            eval_fn = getattr(redis, "eval", None)
+            if callable(eval_fn):
+                # compare-and-delete：只删自己的键，不能误删别的实例已接管的键。
+                await eval_fn(_RELEASE_LUA, 1, key, owner)
+            else:
+                current = await redis.get(key)
+                if _same_owner(current, owner):
+                    await redis.delete(key)
         except Exception:  # pragma: no cover
             logger.exception("run %s 的归属键删除失败", run_id)
 

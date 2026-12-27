@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.admin_access import TENANT_ID_RE
+from app.core.admin_authz import ROLE_DOMAIN
 from app.models.admin_control import CasbinRule
 
 
@@ -15,14 +17,7 @@ CRITICAL_PAGES = {
     "platform_admins",
 }
 
-TENANT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 ROLE_CODE_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
-
-#: 角色定义（Casbin 的 p 规则与角色继承的 g 规则）统一存放的域名。
-#: ``tenant:*`` 经 keyMatch2 匹配任意租户——内置角色一直用它，所以它对
-#: 全部租户生效。V4.20 起权限管理不再让管理员选域名：**角色不分域名**，
-#: 一律是全局角色（按租户划分角色定义的那套选项已删除）。
-ROLE_DOMAIN = "tenant:*"
 
 # 内置角色被 OAuth 映射和默认策略引用；允许改权限，但不允许删除。
 BUILTIN_ROLES = frozenset({"viewer", "operator", "tenant_admin"})

@@ -263,19 +263,40 @@ class RunHub:
 
     # -------------------------------------------------------------- 归属租约
 
-    async def claim(self, run_id: int) -> None:
+    async def claim(self, run_id: int) -> bool:
         """声明「本实例接管了这个 run」，并开始监听跨实例取消信号。
 
         由编排器在真正开跑前调用。V2 下这就是别的实例能正确判断
         「这个 run 还有主吗」的唯一依据——没有租约，启动恢复会把别人正在跑的
         run 误判为无主并杀掉。
+
+        Returns:
+            True 表示本实例拿到了租约（或降级放行）；False 表示租约已被
+            其他实例持有，调用方必须放弃执行这条 run（审查 I18）。
         """
-        await self._lease.claim(run_id)
+        owned = await self._lease.claim(run_id)
+        if owned is False:
+            return False
         await self._lease.watch_cancel(run_id, lambda: self._mark_cancelled(run_id))
+        return True
 
     async def release(self, run_id: int) -> None:
         """run 结束后释放租约与取消监听。"""
         await self._lease.release(run_id)
+
+    async def discard(self, run_id: int) -> None:
+        """丢弃本实例对该 run 的本地状态，不触碰远端租约（审查 I18）。
+
+        抢租约失败时使用：本实例不是归属者，不能走 ``finalize``——那会启动
+        终态收尾并把别的实例的租约/事件流收掉。这里只摘掉刚注册的状态并关掉
+        本地 EventWriter，避免留下永远空转的后台落库任务。
+        """
+        state = self._states.pop(run_id, None)
+        if state is not None and state.writer is not None:
+            try:
+                await state.writer.close()
+            except Exception:  # pragma: no cover - 收尾失败不影响让出
+                logger.exception("run %s 丢弃本地状态时关闭 EventWriter 失败", run_id)
 
     def _mark_cancelled(self, run_id: int) -> None:
         """收到跨实例取消信号时置本地标志。

@@ -21,6 +21,8 @@ from app.core.admin_access import (
     can_access_page,
     can_access_resource as _can_access_resource,
     can_show_component,
+    default_tenant,
+    resolve_tenant_scope,
 )
 from app.models.admin_control import (
     AdminSession,
@@ -207,9 +209,15 @@ def unauthorized() -> RedirectResponse:
     return response
 
 
-def tenant_id_of(principal: AdminPrincipal) -> str:
-    """返回后台主体当前操作的租户。"""
-    return principal.tenant_id or settings.auth_default_tenant or "default"
+def tenant_id_of(principal: AdminPrincipal, raw: object = None) -> str:
+    """返回后台主体当前操作的租户。
+
+    统一走 :func:`app.core.admin_access.resolve_tenant_scope`（审查 I13）：
+    平台超级管理员可以显式指定租户（缺省落默认租户），租户管理员只能用自己
+    的租户。越权/非法指定由调用方翻译成自己的错误形状——请求内入口用
+    :func:`services.admin_web.api_support.tenant_of`。
+    """
+    return resolve_tenant_scope(principal, raw) or default_tenant()
 
 
 def as_bool(value: object, default: bool = False) -> bool:

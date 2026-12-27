@@ -109,6 +109,58 @@ class ConversationRepo:
             .with_for_update()
         )
 
+    async def get_summary_state(
+        self, db: AsyncSession, conv_id: int
+    ) -> tuple[str, int] | None:
+        """读取会话的滚动摘要与水位（审查 I19）。
+
+        直接查列而不是 ``get_by_id``：身份映射里可能缓存着旧的 ORM 对象，
+        并发压缩写回后仍会读到脏值。返回 ``(summary, upto_id)``；会话不存在
+        返回 None。
+        """
+        row = (
+            await db.execute(
+                sa.select(
+                    Conversation.context_summary,
+                    Conversation.context_summary_upto_id,
+                ).where(Conversation.id == conv_id)
+            )
+        ).first()
+        if row is None:
+            return None
+        return str(row[0] or ""), int(row[1] or 0)
+
+    async def update_context_summary_cas(
+        self,
+        db: AsyncSession,
+        conv_id: int,
+        *,
+        summary: str,
+        upto_id: int,
+    ) -> bool:
+        """按水位条件写回摘要（审查 I19）。
+
+        只有库里的水位不高于本次新水位（或尚未设置）才更新，避免并发压缩时
+        低水位覆盖高水位导致摘要倒退。返回是否写入成功。
+        """
+        stmt = (
+            sa.update(Conversation)
+            .where(
+                Conversation.id == conv_id,
+                sa.or_(
+                    Conversation.context_summary_upto_id.is_(None),
+                    Conversation.context_summary_upto_id <= upto_id,
+                ),
+            )
+            .values(
+                context_summary=summary,
+                context_summary_upto_id=upto_id,
+            )
+        )
+        result = await db.execute(stmt)
+        await db.commit()
+        return bool(result.rowcount)
+
     async def archive(self, db: AsyncSession, conv_id: int) -> bool:
         """把会话置为 archived（软删除，消息与 run 记录保留）；不存在返回 False。
 

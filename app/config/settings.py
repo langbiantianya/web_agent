@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     super_admin_rotation_days: int = 30
     super_admin_rotation_grace_hours: int = 24
     super_admin_reset_cooldown_seconds: int = 600
+    # 同一来源 IP 在冷却窗口内允许发起的超管密码重置次数（审查 I12）。
+    super_admin_reset_ip_limit: int = 5
     super_admin_password_notify_timeout_seconds: float = 15.0
 
     # 通知渠道只从环境变量读取；空值表示未启用。

@@ -29,6 +29,13 @@ e = some(where (p.eft == allow))
 m = g(r.sub, p.sub, r.dom) && (p.dom == "*" || keyMatch2(r.dom, p.dom)) && (p.obj == "*" || keyMatch2(r.obj, p.obj)) && (p.act == "*" || r.act == p.act)
 """
 
+#: 角色定义（Casbin 的 p 规则与角色继承的 g 规则）统一存放的域名。
+#: ``tenant:*`` 经 keyMatch2 匹配任意租户——内置角色一直用它，所以它对
+#: 全部租户生效。V4.20 起权限管理不再让管理员选域名：**角色不分域名**，
+#: 一律是全局角色（按租户划分角色定义的那套选项已删除）。
+ROLE_DOMAIN = "tenant:*"
+
+
 DEFAULT_POLICIES: tuple[tuple[str, ...], ...] = (
     # OAuth 后台角色的最小权限。
     ("role:viewer", "tenant:*", "admin", "read"),
@@ -50,10 +57,21 @@ DEFAULT_POLICIES: tuple[tuple[str, ...], ...] = (
     ("role:tenant_admin", "tenant:*", "casbin", "mapping_manage"),
 )
 
-ROLE_IMPLICATION: dict[str, set[str]] = {
-    "operator": {"viewer"},
-    "tenant_admin": {"operator", "viewer"},
-}
+#: 内置角色的**初始**继承关系（子角色 → 父角色）。
+#:
+#: 继承是运行时数据：它以 Casbin ``g`` 规则（``role:子 → role:父``，
+#: 域 ``ROLE_DOMAIN``）落在数据库里，管理员可以通过
+#: ``PUT /admin/api/access/roles/{code}/inheritance`` 随时增删。
+#:
+#: 这里只是「新库第一次初始化」时的播种清单（见 :meth:`CasbinService.seed_defaults`）。
+#: **它不再是判定逻辑**：原先有一张写死的 ``ROLE_IMPLICATION`` 表，登录同步时
+#: 把蕴含结果额外补写成用户直接持有的角色，导致管理员撤掉的继承在下一次
+#: OAuth 登录时又复活（审查 I11）。现在继承只认数据库里的 ``g`` 规则。
+DEFAULT_ROLE_INHERITANCE: tuple[tuple[str, str], ...] = (
+    ("operator", "viewer"),
+    ("tenant_admin", "operator"),
+    ("tenant_admin", "viewer"),
+)
 
 
 @dataclass(frozen=True)
@@ -110,6 +128,11 @@ class CasbinService:
                     self._enforcer.add_policy(*values)
                 elif row.ptype == "g":
                     self._enforcer.add_grouping_policy(*values)
+            # ``clear_policy()`` 只清空策略表，**不会重建角色图**——pycasbin 的
+            # 角色管理器里还留着上一次载入的继承边。不重建的话，撤掉的继承
+            # （删掉 role:x → role:y 的 g 规则后递增版本）在本进程内仍然生效，
+            # 直到进程重启（审查 I11 的「立即生效」要求）。
+            self._enforcer.build_role_links()
             self._version = version
 
     async def can(
@@ -139,12 +162,17 @@ class CasbinService:
         tenant_id: str,
         role_codes: list[str],
     ) -> None:
-        """原子替换用户在单个租户域的 Casbin g 规则。"""
+        """原子替换用户在单个租户域的 Casbin g 规则。
+
+        只写**用户直接持有**的角色：角色之间的继承是数据库里的
+        ``role:x → role:y`` ``g`` 规则（由权限管理接口维护），Casbin
+        判定时会自己沿继承链展开。这里再补写父角色就等于用一份写死的
+        继承表覆盖运行时的配置——管理员撤掉的继承会在下一次 OAuth 登录
+        时复活（审查 I11）。
+        """
         subject = f"user:{user_id}"
         domain = f"tenant:{tenant_id}"
-        expanded_roles = set(role_codes)
-        for role in tuple(expanded_roles):
-            expanded_roles.update(ROLE_IMPLICATION.get(role, set()))
+        direct_roles = set(role_codes)
         await db.execute(
             sa.delete(CasbinRule).where(
                 CasbinRule.ptype == "g",
@@ -152,7 +180,7 @@ class CasbinService:
                 CasbinRule.v2 == domain,
             )
         )
-        for role in sorted(expanded_roles):
+        for role in sorted(direct_roles):
             db.add(
                 CasbinRule(
                     ptype="g",
@@ -241,7 +269,7 @@ class CasbinService:
         )
 
     async def seed_defaults(self, db: AsyncSession) -> None:
-        """初始化版本行和内置角色 policy，重复执行安全。"""
+        """初始化版本行、内置角色 policy 与默认角色继承，重复执行安全。"""
         if await db.scalar(sa.select(AuthzPolicyVersion.id)) is None:
             db.add(AuthzPolicyVersion(id=1, version=1))
             await db.flush()
@@ -257,6 +285,17 @@ class CasbinService:
                     v1=values[1],
                     v2=values[2],
                     v3=values[3],
+                )
+            )
+        # 默认角色继承同样只在新库首次播种时写入；已存在的库里由管理员
+        # 通过权限管理接口维护，启动流程不再覆盖（见 DEFAULT_ROLE_INHERITANCE）。
+        for child, parent in DEFAULT_ROLE_INHERITANCE:
+            db.add(
+                CasbinRule(
+                    ptype="g",
+                    v0=f"role:{child}",
+                    v1=f"role:{parent}",
+                    v2=ROLE_DOMAIN,
                 )
             )
         await db.commit()

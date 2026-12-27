@@ -22,6 +22,7 @@ from services.admin_web.api_support import (
     read_json_body,
 )
 from services.admin_web.audit import audit_principal_action
+from services.admin_web.common import as_bool
 from services.admin_web.rbac import casbin_service
 from services.admin_web.access_api import (
     available_role_codes,
@@ -176,17 +177,23 @@ def register(app: Any) -> None:
             provider = await mapping_provider(db, principal, mapping)
             if provider is None:
                 raise ApiError("not_found", "映射不存在", status_code=404)
-            role_code = str(body.get("roleCode") or "").strip()
-            if not await role_exists_for_tenant(db, role_code, provider.tenant_id):
-                raise ApiError(
-                    "invalid_input", "目标角色在该租户下不存在", status_code=400
-                )
             before = {
                 "role_code": mapping.role_code,
                 "enabled": bool(mapping.enabled),
             }
-            mapping.role_code = role_code
-            mapping.enabled = 1 if body.get("enabled") else 0
+            # 部分更新（审查 I14）：没传的字段保持原值，只传 roleCode 不能把
+            # 映射悄悄停用，只传 enabled 也不能把 roleCode 清空导致 400。
+            if "roleCode" in body:
+                role_code = str(body.get("roleCode") or "").strip()
+                if not role_code or not await role_exists_for_tenant(
+                    db, role_code, provider.tenant_id
+                ):
+                    raise ApiError(
+                        "invalid_input", "目标角色在该租户下不存在", status_code=400
+                    )
+                mapping.role_code = role_code
+            if "enabled" in body:
+                mapping.enabled = 1 if as_bool(body.get("enabled")) else 0
             mapping.version = (mapping.version or 1) + 1
             await audit_principal_action(
                 db,

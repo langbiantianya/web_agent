@@ -25,6 +25,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    parse_enabled,
     read_json_body,
     tenant_of,
 )
@@ -55,7 +56,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=TABLE_COMPONENT_CODE, write=False
         )
         try:
-            items = await tool_catalog(db, tenant_of(principal))
+            items = await tool_catalog(db, tenant_of(principal, request))
             return json_response({"items": items, "total": len(items)})
         finally:
             await db.close()
@@ -68,9 +69,9 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=TOGGLE_COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal)
+            tenant_id = tenant_of(principal, request)
             body = await read_json_body(request)
-            enabled = bool(body.get("enabled"))
+            enabled = parse_enabled(body)
             item = await _find_item(db, tenant_id, name)
             if item is None:
                 raise ApiError("missing", "工具不存在", status_code=404)
