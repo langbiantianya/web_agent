@@ -97,6 +97,7 @@ def build_exec_log(
     peak_memory_bytes: int = 0,
     estimated_cost: float = 0.0,
     error_code: str = "",
+    dedup: bool = False,
     level: str = "info",
     ts: str | None = None,
 ) -> str:
@@ -124,6 +125,7 @@ def build_exec_log(
         peak_memory_bytes: cgroup 内存峰值。
         estimated_cost: 按部署费率估算的成本单位。
         error_code: 机器可读的失败码。
+        dedup: 这次是去重命中（返回的是窗口内上次的结果，没有真的再跑一遍）。
         level: 日志级别。
         ts: 时间戳（ISO 8601）；不给就用当前时间。
 
@@ -156,6 +158,9 @@ def build_exec_log(
         "estimated_cost": estimated_cost,
         "error_code": error_code,
     }
+    if dedup:
+        # 只在命中时出现：普通执行保持 §12.2 样本的字段形状。
+        payload["dedup"] = True
     return json.dumps(payload, ensure_ascii=False)
 
 

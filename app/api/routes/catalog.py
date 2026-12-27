@@ -12,10 +12,18 @@ router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 
 
 @router.get("")
-async def catalog(db: DbSession, _user: CurrentUserDep) -> dict:
-    """返回创建会话所需的公开摘要，不暴露提示词或凭据。"""
+async def catalog(db: DbSession, user: CurrentUserDep) -> dict:
+    """返回创建会话所需的公开摘要，不暴露提示词或凭据。
+
+    目录是**租户内**的：Agent 表带 ``tenant_id``，不按租户过滤等于把别的租户
+    的 Agent code / 名称 / 模型回显给任意登录用户，拿到 code 就能拿它建会话
+    （V4.24 修）。工作流表本身没有租户列，天然全局，不受影响。
+    """
+    tenant_id = user.tenant_id
     workflows = await workflow_repo.list(db, only_enabled=False, limit=500, offset=0)
-    agents = await agent_repo.list(db, only_enabled=False, limit=500, offset=0)
+    agents = await agent_repo.list(
+        db, only_enabled=False, limit=500, offset=0, tenant_id=tenant_id
+    )
     return {
         "workflows": [
             {

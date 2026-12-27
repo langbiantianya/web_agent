@@ -52,10 +52,18 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 - 模型请求的内置工具、Skill 资源和 MCP 工具都先经过 `agent.tools` 白名单。
 - `agent.tool_policy` 可进一步控制单个工具是否启用、同名工具并发和超时；禁用工具不会
   出现在模型工具清单中。
+- 同名工具并发是**进程级**口径：闸门在 `tool_gates.py` 的进程级注册表里，按
+  `(tenant_id, tool_name)` 索引，跨节点、跨并行分支共享同一个 `max_concurrency` 上限
+  （不是每节点各一个——`AgentRunner` 是「一次节点执行」的生命周期）。工具超时时会取消
+  本地任务并把取消传回远端（MCP 请求 / studio 调用），但远端是否真的停下不保证，所以
+  回灌文案是「已放弃等待，远端可能仍在执行」。
 - `skill_resource` 从数据库读取技能资源；`skill_exec` 通过 gRPC 调用独立 studio，主进程不执行技能脚本。
 - `run_code`（V4.23）让模型现场写代码（python / bash / node）交给同一个 studio 跑；与 `skill_exec` 同属可选工具，studio 不可用就不注册。
 - MCP 支持 stdio 与 Streamable HTTP，工具名格式为 `mcp__<server>__<tool>`；同时支持
   resources、resource templates、prompts 和工具目录变更通知。
+- MCP 连接失败会把服务器标成不可用（工具不展开），但标记带 TTL
+  （`mcp_unavailable_ttl_sec`）：过期后重新按可用处理，空闲巡检还会定期重探；OAuth 的
+  refresh token 被令牌端点明确拒绝时会清掉缓存并回落 `client_credentials`。
 - 工具失败会作为 `tool_result` 回灌给模型，通常不会直接失败整个 run。
 - 每次工具执行都会经 `tool_audit.py` 独立写入脱敏审计账本；审计失败只记日志，
   不改变工具结果。管理员通过 `/api/tool-audits` 按租户查询，结果默认保留 30 天。
@@ -120,7 +128,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 
 ## 敏感内容前置过滤
 
-`sensitive.py` 在调用 LLM 前执行字符 n-gram 与逻辑回归分类。命中后返回 `422`，不创建 run，也不调用模型。工具输出回灌前也会经过同一过滤边界。
+`sensitive.py` 在调用 LLM 前执行字符 n-gram 与逻辑回归分类。命中后返回 `422`，不创建 run，也不调用模型。工具输出回灌前也会经过同一过滤边界：所有工具的返回文本（含失败说明）统一在 `execute_tool` 的出口过滤一次，判定在线程池里跑，不阻塞事件循环。
 
 ## 源码索引
 
@@ -135,6 +143,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `json_shape.py` | 请求 Schema 与工作流覆盖共用的 JSON 深度/规模守卫 |
 | `workflow_templates.py` | 常用 Agent 工作流模板注册与图定义展开（V4.16） |
 | `tool_policy.py` | 工具启用、并发和超时策略 |
+| `tool_gates.py` | 按 `(tenant_id, tool_name)` 索引的进程级工具并发闸门 |
 | `llm_endpoints.py` | 数据库 LLM 接口优先级与兼容回退 |
 | `tools.py` | 内置工具注册表和动态工具分发 |
 | `tool_audit.py` | 工具参数/结果脱敏、审计落库与保留期清理 |

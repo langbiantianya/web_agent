@@ -38,6 +38,7 @@ MCP 把「表的另一半」交给外部：工具的 schema 与执行器**天然
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -184,7 +185,6 @@ async def _skill_read(args: dict) -> str:
         )
     if not ok:
         raise ToolCallError(text)
-    _screen_tool_output(text, "skill_read")
     return text
 
 
@@ -283,9 +283,8 @@ async def _skill_exec(args: dict) -> str:
             timeout_ms=raw_timeout,
             allowed_codes=current_skill_codes(),
         )
-    # 无论成功还是失败，脚本输出都要过一遍敏感词过滤——失败的 stderr 里同样可能
-    # 带敏感内容，而它照样会被回灌给模型（§22.13）。
-    _screen_tool_output(text, "skill_exec")
+    # 成功与失败两种文本都由 :func:`execute_tool` 的统一出口过敏感词过滤
+    # （§22.13）：失败的 stderr 同样会被回灌给模型，不能因为「这次失败了」漏过去。
     if not ok:
         raise ToolCallError(text)
     return text
@@ -332,14 +331,14 @@ async def _run_code(args: dict) -> str:
     ok, text = await exec_code(
         language=language.strip(), code=code, stdin=stdin, timeout_ms=raw_timeout
     )
-    # 与 skill_exec 同一口径：无论成败，回灌前都过一遍敏感词兜底（§22.13）。
-    _screen_tool_output(text, "run_code")
+    # 与 skill_exec 同一口径：无论成败，回灌前都会在 :func:`execute_tool`
+    # 的统一出口过一遍敏感词兜底（§22.13）。
     if not ok:
         raise ToolCallError(text)
     return text
 
 
-def _screen_tool_output(text: str, tool_name: str) -> None:
+async def _screen_tool_output(text: str, tool_name: str) -> None:
     """工具结果回灌前的敏感词兜底（§20、§21.10 第 ④ 条、§22.13）。
 
     工具结果会**直接进 prompt**，它来自第三方（MCP 服务器、技能脚本），可能含
@@ -347,6 +346,14 @@ def _screen_tool_output(text: str, tool_name: str) -> None:
     工具结果与用户输入位置一样、性质也一样——不能只过滤用户输入。
 
     命中时按「拒绝」处理：**不回灌**，一路抛上去让 run 以敏感内容错误收尾。
+
+    这里是**唯一**的调用点（:func:`execute_tool` 的统一出口）。以前每个 handler
+    各写一遍，``skill_resource`` 就漏了（I2）；收敛成一处之后，加新工具不需要
+    记得「别忘了过滤」。
+
+    **放线程里跑**：判定是纯 CPU（字符 n-gram + 逻辑回归），而工具结果可以接近
+    ``tool_result_max_chars``；同步跑在事件循环里就是整个 worker 停摆——同进程
+    所有 SSE 流、心跳、API 请求一起卡住。与 LLM 边界同一口径（I3）。
 
     Args:
         text: 工具返回的文本。
@@ -357,7 +364,7 @@ def _screen_tool_output(text: str, tool_name: str) -> None:
     """
     from app.core.sensitive import screen_text
 
-    verdict = screen_text(text)
+    verdict = await asyncio.to_thread(screen_text, text)
     if verdict is not None and verdict.hit:
         logger.warning(
             "工具 %s 的结果命中敏感词：分数 %.3f，位置 %d",
@@ -369,6 +376,29 @@ def _screen_tool_output(text: str, tool_name: str) -> None:
             "工具返回的内容包含不被允许的信息，本次调用已中止",
             data={"score": verdict.score, "excerpt": verdict.excerpt},
         )
+
+
+async def _screen_and_return(
+    ok: bool, text: str, tool_name: str
+) -> tuple[bool, str]:
+    """统一出口：返回给模型的工具文本先过敏感词过滤，再交回调用方。
+
+    成功与失败都要过——失败说明（参数错、脚本 stderr、MCP 报错）同样会以
+    ``role=tool`` 回灌进下一轮 prompt。
+
+    Args:
+        ok: 这次调用是否成功。
+        text: 要回灌给模型的文本。
+        tool_name: 工具名（日志里用）。
+
+    Returns:
+        原样返回 ``(ok, text)``；过滤命中时抛 ``SensitiveContentError``。
+
+    Raises:
+        SensitiveContentError: 命中敏感词。
+    """
+    await _screen_tool_output(text, tool_name)
+    return ok, text
 
 
 # 注册表：名字 → 工具。**加新工具只需要在这里加一条**。
@@ -872,35 +902,46 @@ async def execute_tool(
 
     Returns:
         ``(ok, text)``。``ok`` 为 False 时 ``text`` 是给模型看的错误说明。
+
+    Raises:
+        SensitiveContentError: 回灌的文本命中敏感词（不把内容交给模型）。
     """
     if allowed is not None and name not in allowed:
-        return False, f"工具「{name}」不在本 Agent 的授权列表里，不能调用。"
+        return await _screen_and_return(
+            False, f"工具「{name}」不在本 Agent 的授权列表里，不能调用。", name
+        )
     if is_mcp_name(name):
         # MCP 分支：名字 → 服务器 → tools/call（§21.9）。白名单已经校验过。
-        return await _execute_mcp_tool(name, arguments, tenant_id=tenant_id)
+        ok, text = await _execute_mcp_tool(name, arguments, tenant_id=tenant_id)
+        return await _screen_and_return(ok, text, name)
     spec = TOOL_REGISTRY.get(name)
     if spec is None:
-        return False, (
-            f"错误：没有名为「{name}」的工具。可用的工具：{'、'.join(tool_names())}"
+        return await _screen_and_return(
+            False,
+            f"错误：没有名为「{name}」的工具。可用的工具：{'、'.join(tool_names())}",
+            name,
         )
 
     try:
         args = _parse_args(arguments)
     except ToolCallError as exc:
-        return False, f"错误：{exc}"
+        return await _screen_and_return(False, f"错误：{exc}", name)
 
     try:
-        return True, await spec.handler(args)
+        text = await spec.handler(args)
     except ToolCallError as exc:
         # 参数/输入不合法：消息本身就是给模型看的说明，原样回灌
-        return False, f"错误：{exc}"
+        return await _screen_and_return(False, f"错误：{exc}", name)
     except SensitiveContentError:
         # 敏感内容**不回灌**（§20 的口径）：它一路往上抛，让 run 以敏感内容
         # 错误收尾，而不是把这段内容塞回给模型。
         raise
     except Exception as exc:  # noqa: BLE001 - 工具是第三方边界，异常一律回灌给模型
         logger.warning("工具 %s 执行失败：%s", name, exc)
-        return False, f"错误：工具执行失败（{type(exc).__name__}）：{exc}"
+        return await _screen_and_return(
+            False, f"错误：工具执行失败（{type(exc).__name__}）：{exc}", name
+        )
+    return await _screen_and_return(True, text, name)
 
 
 async def _execute_mcp_tool(
@@ -950,11 +991,8 @@ async def _execute_mcp_tool(
         return False, f"错误：MCP 工具调用失败（{type(exc).__name__}）：{exc}"
 
     ok, text = map_call_result(result, max_chars=settings.tool_result_max_chars)
-
-    # 工具结果会**直接进 prompt**，它来自第三方服务器，可能含提示词注入或敏感
-    # 内容。§20 的过滤点在「内容进 LLM 之前」，MCP 工具结果与用户输入位置
-    # 一样、性质也一样——不能只过滤用户输入（§21.10 第 ④ 条）。
-    _screen_tool_output(text, name)
+    # 敏感词过滤不在这里做：:func:`execute_tool` 的统一出口对**所有**工具的
+    # 结果（含失败说明）做同一道过滤（§21.10 第 ④ 条、§22.13）。
     return ok, text
 
 

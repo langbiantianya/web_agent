@@ -102,6 +102,36 @@ def test_request_id_without_context_is_random():
     assert first != second
 
 
+def test_request_id_without_tool_call_id_is_random():
+    """没有 ``tool_call_id`` 时给随机 id（I4）。
+
+    上游 LLM 可能不回 tool call id。此时键退化成「run + 节点 + 脚本」，
+    同一节点的第二次调用必然撞上去重窗口——所以宁可当成两次不同的调用。
+    """
+    token = set_exec_context(StudioExecContext(run_id="7", node_id="n1"))
+    try:
+        first = make_request_id("demo", "scripts/a.py", [])
+        second = make_request_id("demo", "scripts/a.py", [])
+        assert first != second
+    finally:
+        reset_exec_context(token)
+
+
+def test_request_id_includes_content_digest_when_given():
+    """给了正文摘要就拼进键：同 id 下不同正文 → 不同 request_id。"""
+    token = set_exec_context(
+        StudioExecContext(run_id="7", node_id="n1", tool_call_id="call_1")
+    )
+    try:
+        first = make_request_id("(run_code)", "code.py", [], content_digest="aaa")
+        second = make_request_id("(run_code)", "code.py", [], content_digest="bbb")
+        same = make_request_id("(run_code)", "code.py", [], content_digest="aaa")
+        assert first != second
+        assert first == same
+    finally:
+        reset_exec_context(token)
+
+
 def test_reset_restores_previous_context():
     """复位要真的复位——不复位的话下一个节点会继承上一个节点的 tool_call_id，
     于是两次不同的调用算出同一个 id，第二次被 studio 静默吞掉。"""

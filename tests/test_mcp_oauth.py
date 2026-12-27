@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import gc
+from datetime import timedelta
+from uuid import uuid4
+
 import httpx
 import pytest
-from uuid import uuid4
 
 from app.config.db import SessionLocal
 from app.core.crypto import decrypt, encrypt
 from app.core.mcp import oauth
 from app.core.mcp.transport import http_headers
+from app.models.base import utcnow
 from app.repo.mcp_repo import mcp_server_repo
 from tests.conftest import admin_api_app, authenticate_admin
 
@@ -143,6 +147,113 @@ async def test_oauth_requires_token_url_client_and_secret(client):
     )
     assert response.status_code == 400
     assert "oauth_token_url" in response.text
+
+
+async def test_refresh_token_rejection_falls_back_to_client_credentials(
+    client, monkeypatch
+):
+    """refresh_token 被拒绝（invalid_grant）→ 清缓存并回落 client_credentials（I9）。"""
+    code = "oauthfallback"
+    await _create_oauth_server(client, code)
+    async with SessionLocal() as db:
+        server = await mcp_server_repo.get_by_code(db, code)
+        assert server is not None
+        server.oauth_access_token_cipher = encrypt("expired-access")
+        server.oauth_refresh_token_cipher = encrypt("stale-refresh")
+        server.oauth_expires_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+
+        grants: list[str | None] = []
+
+        async def fake_request_token(server_, *, client=None, grant_type=None):  # noqa: ARG001
+            grants.append(grant_type)
+            if grant_type is None:
+                raise oauth._TokenEndpointError(
+                    "OAuth token endpoint 返回 400：invalid_grant"
+                )
+            assert grant_type == "client_credentials"
+            return {"access_token": "fresh-token", "expires_in": 3600}
+
+        monkeypatch.setattr(oauth, "_request_token", fake_request_token)
+        assert await oauth.access_token(server) == "fresh-token"
+        assert grants == [None, "client_credentials"]
+        assert server.oauth_refresh_token_cipher is None
+
+    async with SessionLocal() as check_db:
+        stored = await mcp_server_repo.get_by_code(check_db, code)
+        assert stored is not None
+        assert decrypt(stored.oauth_access_token_cipher) == "fresh-token"
+        # 失效的 refresh token 已从库里清掉，不会再被拿去刷。
+        assert stored.oauth_refresh_token_cipher is None
+
+
+async def test_refresh_token_network_failure_does_not_fall_back_or_clear(
+    client, monkeypatch
+):
+    """token endpoint 不可达（不是拒绝）时不回落、也不清掉 refresh token（I9）。"""
+    code = "oauthnetfail"
+    await _create_oauth_server(client, code)
+    async with SessionLocal() as db:
+        server = await mcp_server_repo.get_by_code(db, code)
+        assert server is not None
+        server.oauth_access_token_cipher = encrypt("expired-access")
+        server.oauth_refresh_token_cipher = encrypt("still-valid-refresh")
+        server.oauth_expires_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+
+        calls: list[str | None] = []
+
+        async def fake_request_token(server_, *, client=None, grant_type=None):  # noqa: ARG001
+            calls.append(grant_type)
+            raise oauth.McpOAuthError("请求 OAuth token 失败：连接被拒绝")
+
+        monkeypatch.setattr(oauth, "_request_token", fake_request_token)
+        with pytest.raises(oauth.McpOAuthError):
+            await oauth.access_token(server)
+        assert calls == [None]
+        assert server.oauth_refresh_token_cipher is not None
+
+
+async def test_refresh_fallback_failure_keeps_refresh_token(client, monkeypatch):
+    """回落 client_credentials 也失败时保留 refresh token，等配置修正后还能用。"""
+    code = "oauthfallbackfail"
+    await _create_oauth_server(client, code)
+    async with SessionLocal() as db:
+        server = await mcp_server_repo.get_by_code(db, code)
+        assert server is not None
+        server.oauth_access_token_cipher = encrypt("expired-access")
+        server.oauth_refresh_token_cipher = encrypt("stale-refresh")
+        server.oauth_expires_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+
+        calls: list[str | None] = []
+
+        async def fake_request_token(server_, *, client=None, grant_type=None):  # noqa: ARG001
+            calls.append(grant_type)
+            if grant_type is None:
+                raise oauth._TokenEndpointError("OAuth token endpoint 返回 400")
+            raise oauth._TokenEndpointError("OAuth token endpoint 返回 401：invalid_client")
+
+        monkeypatch.setattr(oauth, "_request_token", fake_request_token)
+        with pytest.raises(oauth._TokenEndpointError):
+            await oauth.access_token(server)
+        assert calls == [None, "client_credentials"]
+        assert server.oauth_refresh_token_cipher is not None
+
+    async with SessionLocal() as check_db:
+        stored = await mcp_server_repo.get_by_code(check_db, code)
+        assert stored is not None
+        assert decrypt(stored.oauth_refresh_token_cipher) == "stale-refresh"
+
+
+def test_lock_registry_releases_unused_locks():
+    """令牌刷新锁随引用回收，不会每见一台服务器就永久留一条（I9）。"""
+    oauth._LOCKS.clear()  # noqa: SLF001
+    lock = oauth._lock_for("tenant-x", "server-x")
+    assert oauth._lock_for("tenant-x", "server-x") is lock
+    del lock
+    gc.collect()
+    assert ("tenant-x", "server-x") not in oauth._LOCKS  # noqa: SLF001
 
 
 async def test_mcp_servers_are_isolated_by_admin_tenant(client):

@@ -4,6 +4,10 @@
 client secret 都使用应用 ``SECRET_KEY`` 派生的 Fernet 密钥加密；调用日志、
 API 响应和工具结果都不会出现明文。
 
+``refresh_token`` 被吊销 / 过期（token endpoint 明确拒绝）时清掉缓存的
+refresh token 并回落 ``client_credentials``（I9）：机器身份（client_id /
+client_secret）还在，能力就不该因为一个失效的 refresh token 永久消失。
+
 交互式 authorization-code 流程需要浏览器回调和用户同意页面，本实现不在
 后端 API 中伪造这条流程。需要用户委托的 MCP 服务应使用支持机器身份的令牌端点，
 或在后续版本接入独立的 OAuth 授权前端。
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
 from datetime import UTC, timedelta
 from typing import Any
 
@@ -21,11 +26,19 @@ from app.models.base import utcnow
 
 logger = logging.getLogger(__name__)
 
-_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+# 弱引用：锁只在被用着（有人持有 / 等待）时才留在表里，没人用就随 GC
+# 回收——否则每见过一台服务器就多一条永不释放的条目（I9 次要泄漏）。
+_LOCKS: weakref.WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
 
 
 class McpOAuthError(Exception):
     """OAuth 配置、令牌请求或响应处理失败。"""
+
+
+class _TokenEndpointError(McpOAuthError):
+    """token endpoint **明确返回了错误状态**（不是网络不可达）。"""
 
 
 def _lock_for(tenant_id: str, code: str) -> asyncio.Lock:
@@ -64,8 +77,16 @@ async def _request_token(
     server,
     *,
     client: Any | None = None,
+    grant_type: str | None = None,
 ) -> dict[str, Any]:
-    """请求 access token。"""
+    """请求 access token。
+
+    Args:
+        server: ORM ``McpServer`` 实例。
+        client: 复用的 httpx 客户端（测试用）。
+        grant_type: 强制指定 grant（``client_credentials`` / ``refresh_token``）；
+            不给时按有没有配 refresh token 自动选择。
+    """
     import httpx2
 
     await _check_token_url(str(server.oauth_token_url or ""))
@@ -73,8 +94,12 @@ async def _request_token(
     if not client_secret or not server.oauth_client_id:
         raise McpOAuthError("OAuth client_id/client_secret 未配置")
     refresh_token = decrypt(server.oauth_refresh_token_cipher)
+    if grant_type is None:
+        grant_type = "refresh_token" if refresh_token else "client_credentials"
     form: dict[str, str] = {}
-    if refresh_token:
+    if grant_type == "refresh_token":
+        if not refresh_token:
+            raise McpOAuthError("没有可用的 refresh_token")
         form["grant_type"] = "refresh_token"
         form["refresh_token"] = refresh_token
     else:
@@ -109,7 +134,7 @@ async def _request_token(
         if owns_client:
             await client.aclose()
     if response.status_code >= 400:
-        raise McpOAuthError(
+        raise _TokenEndpointError(
             f"OAuth token endpoint 返回 {response.status_code}："
             f"{response.text[:300]}"
         )
@@ -161,14 +186,56 @@ async def _persist_token(server, data: dict[str, Any]) -> str:
     return access
 
 
+async def _clear_refresh_token(server) -> None:
+    """清掉失效的 refresh token（库里 + 内存对象上），避免继续拿它去刷。"""
+    import sqlalchemy as sa
+
+    from app.config.db import SessionLocal
+    from app.models.mcp_server import McpServer
+
+    async with SessionLocal() as db:
+        await db.execute(
+            sa.update(McpServer)
+            .where(
+                McpServer.id == server.id,
+                McpServer.tenant_id == (server.tenant_id or "default"),
+            )
+            .values(oauth_refresh_token_cipher=None)
+        )
+        await db.commit()
+    server.oauth_refresh_token_cipher = None
+
+
 async def access_token(server) -> str:
-    """取一个可用 access token；过期时在同一服务器的单飞锁内刷新。"""
+    """取一个可用 access token；过期时在同一服务器的单飞锁内刷新。
+
+    refresh token 被 token endpoint 拒绝（被吊销 / 过期）时清掉它并回落
+    ``client_credentials``（I9）；网络不可达之类的错误不回落也不清缓存——
+    那不是 refresh token 的错。
+    """
     async with _lock_for(server.tenant_id or "default", server.code):
         if _token_is_fresh(server):
             token = decrypt(server.oauth_access_token_cipher)
             if token:
                 return token
-        data = await _request_token(server)
+        try:
+            data = await _request_token(server)
+        except _TokenEndpointError as exc:
+            if not decrypt(server.oauth_refresh_token_cipher):
+                raise
+            # refresh_token 失效：回落 client_credentials——机器身份
+            # （client_id / client_secret）还在，能力不该永久消失。
+            logger.warning(
+                "MCP %s 的 refresh_token 被 token endpoint 拒绝，"
+                "清掉缓存并回落 client_credentials：%s",
+                server.code,
+                exc,
+            )
+            data = await _request_token(server, grant_type="client_credentials")
+            # 只有回落成功才清缓存：如果 client_credentials 也失败（比如
+            # client_secret 配错），那不是 refresh token 的错，留着等管理员
+            # 修正配置后继续用。
+            await _clear_refresh_token(server)
         return await _persist_token(server, data)
 
 

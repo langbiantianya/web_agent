@@ -224,13 +224,18 @@ class DispatcherServer:
         path = target.split("?", 1)[0]
         if method == "GET" and path == "/health":
             ready = await self.backend.health()
-            return 200, {
+            payload: dict[str, Any] = {
                 "ready": bool(ready),
                 "version": self.config.version,
                 "max_inflight": self.config.max_inflight,
                 "quota_active": self.quota.active,
                 "quota_active_cost": self.quota.active_cost,
             }
+            # 资源回收计数（I6）：Docker 后端提供 stats()，别的后端没有就不带。
+            stats = getattr(self.backend, "stats", None)
+            if callable(stats):
+                payload["cleanup"] = stats()
+            return 200, payload
         if method == "POST" and path == "/v1/quota/acquire":
             try:
                 data = json.loads(body.decode("utf-8"))

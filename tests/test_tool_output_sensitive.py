@@ -153,9 +153,43 @@ async def test_mcp_result_uses_the_same_screen(
     """MCP 工具结果走**同一套**筛查。
 
     两处各自实现一遍的话，迟早有一边漏改——而漏改的那一边就是「敏感内容进了
-    prompt」。
+    prompt」。现在所有工具都从 :func:`execute_tool` 的统一出口过同一道过滤。
     """
     from app.core import tools as tools_mod
 
     with pytest.raises(SensitiveContentError):
-        tools_mod._screen_tool_output("随便什么内容", "mcp__x__y")
+        await tools_mod._screen_tool_output("随便什么内容", "mcp__x__y")
+
+
+async def test_skill_resource_output_is_screened(db, always_hit):
+    """``skill_resource`` 的结果同样不回灌（I2）。
+
+    这条曾经是漏网的：``skill_read`` / ``skill_exec`` / ``run_code`` / MCP 都调了
+    过滤，唯独 ``skill_resource`` 直接 ``return text``。
+    """
+    from app.core.skill_context import (
+        reset_current_skill_codes,
+        set_current_skill_codes,
+    )
+
+    code = f"sen_res_{next(_counter)}"
+    sk = await skill_repo.create(
+        db, code=code, name=code, description="d", body="b", content_hash="h"
+    )
+    await skill_repo.put_resource(
+        db, sk.id, "references/M.md", "含敏感词的文档".encode(), "text/markdown", 1
+    )
+    token = set_current_skill_codes({code})
+    try:
+        with pytest.raises(SensitiveContentError):
+            await execute_tool(
+                "skill_resource", {"skill": code, "path": "references/M.md"}
+            )
+    finally:
+        reset_current_skill_codes(token)
+
+
+async def test_failed_tool_result_is_screened_too(db, always_hit):
+    """失败路径的文本也会回灌，所以同样要过过滤。"""
+    with pytest.raises(SensitiveContentError):
+        await execute_tool("calc", {"expression": "要命中的输入"})

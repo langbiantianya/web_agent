@@ -36,13 +36,19 @@ from app.core.tool_audit import (
     failure_type_for_exception,
     record_tool_audit,
 )
-from app.core.tool_policy import policy_for
-from app.core.tools import build_openai_tools, execute_tool, known_tool_names
+from app.core.tool_gates import gate_for as tool_gate_for
+from app.core.tool_policy import ToolPolicy, policy_for
+from app.core.tools import build_openai_tools, execute_tool
 from app.core.trace import child_traceparent
 from app.models.agent import Agent
 from app.models.enums import EventType
 
 logger = logging.getLogger(__name__)
+
+#: 工具超时后等「取消落地」的上限（秒）。取消要沿 ``execute_tool`` 传到远端请求
+#: （MCP 的 handler task / studio 的 gRPC 调用），有界等待避免节点卡在「取消迟迟
+#: 不落地」上；超时就不再等，但闸门名额仍按已发生的等待释放。
+TOOL_CANCEL_GRACE_SEC = 2.0
 
 
 def _truncate(text: str) -> str:
@@ -251,13 +257,10 @@ class AgentRunner:
         # 只在本次端点尝试中记录是否已经把内容发给客户端。已经吐字后重试另一
         # 端点会产生重复文本，因此只能失败，不能做无缝切换。
         self._attempt_emitted_output = False
-        names = known_tool_names(agent.tools) or []
-        self._tool_gates: dict[str, asyncio.Semaphore] = {
-            name: asyncio.Semaphore(
-                policy_for(agent.tool_policy, name).max_concurrency
-            )
-            for name in names
-        }
+        # 工具并发闸门**不在这里**建：Runner 是「一次节点执行」的生命周期
+        # （编排器每个节点新建一个），建在实例上等于「每节点 × 每工具名」各一个
+        # 信号量，并行分支数会把上限乘掉。闸门在
+        # :mod:`app.core.tool_gates` 的进程级注册表里，按 (租户, 工具名) 索引。
 
     async def run(
         self, messages: list[dict], *, force_no_tools: bool = False
@@ -629,14 +632,17 @@ class AgentRunner:
     ) -> tuple[dict, str, bool, str]:
         """执行一个 tool_call，并独立写审计与事件。
 
-        多个调用由 :func:`asyncio.gather` 并行调度；同名工具再经过各自的信号量
-        限制并发。返回值保持与原调用列表一一对应，调用方据此按协议顺序回灌。
+        多个调用由 :func:`asyncio.gather` 并行调度；同名工具再经过**进程级**
+        并发闸门限制（:mod:`app.core.tool_gates`：按 (租户, 工具名) 索引，跨
+        节点、跨并行分支共享同一个上限）。返回值保持与原调用列表一一对应，
+        调用方据此按协议顺序回灌。
         """
         fn = tc.get("function") or {}
         name = fn.get("name") or ""
         tool_call_id = str(tc.get("id") or "")
         arguments = fn.get("arguments") or "{}"
         policy = policy_for(self.agent.tool_policy, name)
+        tenant_id = getattr(self.agent, "tenant_id", "default")
         started = time.monotonic()
         exec_token = set_exec_context(
             StudioExecContext(
@@ -644,37 +650,29 @@ class AgentRunner:
                 node_id=str(self.node_id),
                 tool_call_id=tool_call_id,
                 traceparent=child_traceparent(),
-                tenant_id=getattr(self.agent, "tenant_id", "default"),
+                tenant_id=tenant_id,
             )
         )
         try:
-            gate = self._tool_gates.get(name)
-            if gate is None:
-                gate = asyncio.Semaphore(policy.max_concurrency)
-                self._tool_gates[name] = gate
-            async with gate:
+            gate = tool_gate_for(tenant_id, name)
+            async with gate.slot(policy.max_concurrency):
                 try:
-                    ok, output = await asyncio.wait_for(
-                        execute_tool(
-                            name,
-                            arguments,
-                            allowed=self._allowed_tools(),
-                            tenant_id=getattr(
-                                self.agent, "tenant_id", "default"
-                            ),
-                        ),
-                        timeout=policy.timeout_sec,
+                    ok, output = await self._run_tool_with_timeout(
+                        name, arguments, policy, tenant_id
                     )
                 except asyncio.TimeoutError:
                     duration_ms = int((time.monotonic() - started) * 1000)
+                    # 文案**不说「已中止」**：超时后我们只是放弃本地等待，并把
+                    # 取消尽量传回远端（MCP 请求会被取消、studio 侧容器会被终止）
+                    # ——但远端是否真的停下并没有保证。审计与提示词都不能承诺
+                    # 一个我们兑现不了的事实（I7）。
                     message = (
                         f"错误：工具「{name}」执行超过 "
-                        f"{policy.timeout_sec:g} 秒，已中止本次调用。"
+                        f"{policy.timeout_sec:g} 秒，已放弃等待，"
+                        "远端可能仍在执行。"
                     )
                     await record_tool_audit(
-                        tenant_id=getattr(
-                            self.agent, "tenant_id", "default"
-                        ),
+                        tenant_id=tenant_id,
                         run_id=self.run_id,
                         node_id=self.node_id,
                         tool_call_id=tool_call_id,
@@ -689,9 +687,7 @@ class AgentRunner:
                 except Exception as exc:
                     duration_ms = int((time.monotonic() - started) * 1000)
                     await record_tool_audit(
-                        tenant_id=getattr(
-                            self.agent, "tenant_id", "default"
-                        ),
+                        tenant_id=tenant_id,
                         run_id=self.run_id,
                         node_id=self.node_id,
                         tool_call_id=tool_call_id,
@@ -712,7 +708,7 @@ class AgentRunner:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         await record_tool_audit(
-            tenant_id=getattr(self.agent, "tenant_id", "default"),
+            tenant_id=tenant_id,
             run_id=self.run_id,
             node_id=self.node_id,
             tool_call_id=tool_call_id,
@@ -738,6 +734,56 @@ class AgentRunner:
         if server and not ok:
             await self._maybe_emit_mcp_unavailable(server, name)
         return tc, name, ok, output
+
+    async def _run_tool_with_timeout(
+        self,
+        name: str,
+        arguments: str,
+        policy: ToolPolicy,
+        tenant_id: str,
+    ) -> tuple[bool, str]:
+        """跑一次工具；超过策略时限就**取消**它并放弃等待（I7）。
+
+        超时不能只是「不等了」：``asyncio.wait`` 超时后这里会 ``cancel`` 掉执行
+        任务，取消会沿着 ``execute_tool`` 传下去——MCP 侧把取消落到远端请求上
+        （``McpConnection`` 不再让 ``_handle`` 在后台继续跑）、studio 侧取消
+        gRPC 调用后服务端会终止一次性容器。取消是尽力而为，所以调用方对模型的
+        文案是「已放弃等待，远端可能仍在执行」。
+
+        取消之后**有界等待**它真正收尾再返回：外层还占着并发闸门的名额，不等
+        取消落地就释放等于在超时路径上把并发上限放飞（远端还在跑，名额已经
+        还回去了）。
+
+        Args:
+            name: 工具名。
+            arguments: 模型给的参数（JSON 字符串）。
+            policy: 该工具的策略（取 ``timeout_sec``）。
+            tenant_id: 租户。
+
+        Returns:
+            ``(ok, text)``，与 :func:`execute_tool` 一致。
+
+        Raises:
+            asyncio.TimeoutError: 超过 ``policy.timeout_sec``。
+            SensitiveContentError: 工具结果命中敏感词（由统一出口抛出）。
+        """
+        task = asyncio.create_task(
+            execute_tool(
+                name,
+                arguments,
+                allowed=self._allowed_tools(),
+                tenant_id=tenant_id,
+            )
+        )
+        done, _pending = await asyncio.wait({task}, timeout=policy.timeout_sec)
+        if task not in done:
+            task.cancel()
+            await asyncio.wait({task}, timeout=TOOL_CANCEL_GRACE_SEC)
+            if task.done() and not task.cancelled():
+                # 取走异常，避免 "Task exception was never retrieved" 噪音。
+                task.exception()
+            raise asyncio.TimeoutError
+        return task.result()
 
     @staticmethod
     def _split_turns(messages: list[dict]) -> list[list[dict]]:

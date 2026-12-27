@@ -20,7 +20,7 @@ MCP 的会话是**长连接**：stdio 是一个活着的子进程，HTTP 是一�
 | --- | --- |
 | 什么时候连 | **惰性**：第一次用到该服务器的工具时才连。服务启动不因为某台 MCP 服务器挂了就失败 |
 | 什么时候断 | 空闲超时（默认 5 分钟）后主动关闭——**stdio 子进程必须回收** |
-| 断了怎么办 | 下次调用时重连，指数退避，最多 3 次；仍失败则该服务器标记为不可用 |
+| 断了怎么办 | 下次调用时重连，指数退避，最多 3 次；仍失败则该服务器标记为不可用，**TTL 到期后自动恢复并由巡检重探**（I8） |
 | 同一服务器的并发 | 允许，但有并发上限信号量（默认 4），避免把远端打爆 |
 | 跨实例 | 连接是进程内的。stdio 子进程没法跨实例（物理限制） |
 
@@ -40,6 +40,16 @@ from typing import Any
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+#: 调用方放弃等待后，等「取消落到远端」的上限（秒）。
+#: MCP SDK 在请求协程被取消时会发 ``notifications/cancelled``（dispatcher 的
+#: ``cancel_on_abandon`` 默认开启），但那是协作式的——对方收不收、多久收，我们
+#: 说了不算，所以只做有界等待。
+_CANCEL_GRACE_SEC = 2.0
+
+#: 巡检重探一台过期服务器时的等待上限（秒）。
+#: 重探跑在后台巡检任务里，不能因为一台服务器慢就把空闲连接回收一起堵住。
+_REPROBE_TIMEOUT_SEC = 10.0
 
 
 class McpConnectionError(Exception):
@@ -129,6 +139,10 @@ class McpConnection:
 
         每个请求起一个 task——这样同一会话上的并发调用能真正并发（JSON-RPC 的
         ``id`` 天然区分请求），而不是排成一队。
+
+        task 的句柄挂回请求里（``request["task"]``）：调用方超时/取消时，
+        :meth:`_request_once` 要能**取消它**，否则请求与调用方脱钩，远端照常
+        执行（I7）。
         """
         pending: set[asyncio.Task] = set()
         assert self._queue is not None
@@ -137,6 +151,7 @@ class McpConnection:
             if request is None:
                 break
             task = asyncio.create_task(self._handle(session, request))
+            request["task"] = task
             pending.add(task)
             task.add_done_callback(pending.discard)
         # 关闭时把还在跑的请求等完。
@@ -269,9 +284,32 @@ class McpConnection:
         if self._queue is None:  # pragma: no cover - ensure 之后不该为空
             raise McpConnectionError(f"MCP 服务器「{self.code}」没有可用连接")
         future: asyncio.Future = asyncio.get_running_loop().create_future()
-        await self._queue.put({"method": method, "future": future, **kwargs})
+        request = {"method": method, "future": future, **kwargs}
+        await self._queue.put(request)
         self._last_used = time.monotonic()
-        return await future
+        try:
+            return await future
+        except asyncio.CancelledError:
+            # 调用方不再等了（工具超时 / run 被取消）：**把取消传回远端**。
+            # 不这样做的话，_serve 里那个 task 仍会跑完，远端的副作用照常发生，
+            # 而调用方已经记了「超时」并释放了并发名额（I7）。
+            await self._cancel_request(request)
+            raise
+
+    async def _cancel_request(self, request: dict) -> None:
+        """取消一次已发出的请求，并**有界**等它收尾。
+
+        Args:
+            request: 放进队列的请求字典（``task`` 由 :meth:`_serve` 挂上）。
+        """
+        task = request.get("task")
+        if task is None or task.done():
+            return
+        task.cancel()
+        try:
+            await asyncio.wait({task}, timeout=_CANCEL_GRACE_SEC)
+        except asyncio.CancelledError:  # pragma: no cover - 外层再次被取消
+            logger.debug("MCP %s 取消请求时再次被取消", self.code)
 
     @staticmethod
     def _is_connection_failure(exc: Exception) -> bool:
@@ -303,9 +341,10 @@ class McpClientManager:
         self._connections: dict[str, McpConnection] = {}
         self._lock = asyncio.Lock()
         self._sweeper: asyncio.Task | None = None
-        # 已知不可用的服务器：code → 原因。**只有连失败过才会被记上**——
-        # 「还没连过」不等于「不可用」（§21.9）。
-        self._unavailable: dict[str, str] = {}
+        # 已知不可用的服务器：code → (原因, 过期时刻)。**只有连失败过才会
+        # 被记上**——「还没连过」不等于「不可用」（§21.9）。标记带 TTL（I8）：
+        # 永久标记会形成死锁（不展开给模型 → 不调用 → 永不重连 → 一直不可用）。
+        self._unavailable: dict[str, tuple[str, float]] = {}
         self._refresh_tasks: set[asyncio.Task] = set()
 
     def is_available(self, server_code: str) -> bool:
@@ -315,7 +354,9 @@ class McpClientManager:
         （§21.7），一台注册好但还没被用过的服务器并没有连接，可它的工具
         是该给模型看的（不然就成了「模型看不见 → 调不到 → 永远连不上」的死结）。
 
-        所以这里记的是**失败**：连不上就标不可用，连上了就清掉。
+        所以这里记的是**失败**：连不上就标不可用，连上了就清掉。标记有过期
+        时间（I8）：过期后先按「可用」处理，让模型重新看得见工具；巡检任务
+        会同时重探，连上了就彻底清掉，连不上就续期。
 
         Args:
             server_code: 服务器 code。
@@ -323,15 +364,26 @@ class McpClientManager:
         Returns:
             可用返回 True。
         """
-        return server_code not in self._unavailable
+        entry = self._unavailable.get(server_code)
+        if entry is None:
+            return True
+        _reason, expires_at = entry
+        return time.monotonic() >= expires_at
 
     def unavailable_reason(self, server_code: str) -> str | None:
-        """这台服务器为什么被判为不可用。"""
-        return self._unavailable.get(server_code)
+        """这台服务器为什么被判为不可用（标记过期后返回 ``None``）。"""
+        entry = self._unavailable.get(server_code)
+        if entry is None:
+            return None
+        reason, expires_at = entry
+        if time.monotonic() >= expires_at:
+            return None
+        return reason
 
     def mark_unavailable(self, server_code: str, reason: str) -> None:
-        """标记一台服务器不可用。"""
-        self._unavailable[server_code] = reason
+        """标记一台服务器不可用（TTL 由 ``mcp_unavailable_ttl_sec`` 决定）。"""
+        ttl = max(0.0, float(settings.mcp_unavailable_ttl_sec))
+        self._unavailable[server_code] = (reason, time.monotonic() + ttl)
 
     def clear_unavailable(self, server_code: str) -> None:
         """清掉不可用标记（连上了）。"""
@@ -514,6 +566,50 @@ class McpClientManager:
                 logger.warning("关闭空闲 MCP 连接 %s 失败", conn.code, exc_info=True)
         return len(stale)
 
+    async def reprobe_unavailable(self) -> int:
+        """重探不可用标记已过期的服务器；连上就清标记（I8）。
+
+        巡检任务周期调用它：一次网络抖动造成的「不可用」不该要等到管理员
+        刷新目录或进程重启才恢复。
+
+        Returns:
+            重探成功的服务器数量。
+        """
+        from app.config.db import SessionLocal
+        from app.repo.mcp_repo import mcp_server_repo
+
+        now = time.monotonic()
+        codes = [
+            code
+            for code, (_reason, expires_at) in list(self._unavailable.items())
+            if expires_at <= now
+        ]
+        if not codes:
+            return 0
+        recovered = 0
+        async with SessionLocal() as db:
+            for code in codes:
+                server = await mcp_server_repo.get_by_code(db, code)
+                if server is None or not server.enabled:
+                    # 服务器已被删 / 被禁用：标记没有意义，清掉免得常驻表里。
+                    self.clear_unavailable(code)
+                    continue
+                try:
+                    await asyncio.wait_for(
+                        self.list_tools(server), timeout=_REPROBE_TIMEOUT_SEC
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - 外部边界
+                    # 还是连不上就续期，等下一个巡检周期再试。
+                    self.mark_unavailable(code, str(exc))
+                    logger.debug("MCP %s 重探仍失败：%s", code, exc)
+                    continue
+                self.clear_unavailable(code)
+                recovered += 1
+                logger.info("MCP %s 重探成功，恢复可用", code)
+        return recovered
+
     def start_idle_reaper(self) -> None:
         """启动周期回收任务；重复调用不会创建第二条任务。"""
         if self._sweeper is not None and not self._sweeper.done():
@@ -523,17 +619,20 @@ class McpClientManager:
         logger.info("MCP 空闲连接巡检已启动，间隔 %.1f 秒", interval)
 
     async def _idle_reaper_loop(self, interval: float) -> None:
-        """周期调用 :meth:`close_idle`；单次失败不终止巡检。"""
+        """周期调用 :meth:`close_idle` 与 :meth:`reprobe_unavailable`；失败不终止巡检。"""
         while True:
             await asyncio.sleep(interval)
             try:
                 closed = await self.close_idle()
                 if closed:
                     logger.info("已回收 %s 条空闲 MCP 连接", closed)
+                recovered = await self.reprobe_unavailable()
+                if recovered:
+                    logger.info("已恢复 %s 台不可用的 MCP 服务器", recovered)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("MCP 空闲连接巡检失败（下一周期继续）")
+                logger.exception("MCP 连接巡检失败（下一周期继续）")
 
     async def stop_idle_reaper(self) -> None:
         """停止周期回收任务。"""

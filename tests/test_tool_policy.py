@@ -151,6 +151,113 @@ async def test_tool_timeout_is_fed_back_not_fatal(monkeypatch):
     assert audited and audited[0]["failure_type"] == "timeout"
 
 
+# ------------------------------------------------------------------ 并发闸门（I1）
+
+
+@pytest.mark.asyncio
+async def test_tool_concurrency_gate_is_process_wide_across_runners(monkeypatch):
+    """不同节点（不同 Runner）调同名工具，共享同一个并发上限。
+
+    Runner 是「一次节点执行」的生命周期（编排器每个节点新建一个）——闸门建在
+    Runner 里的话，两条并行分支的实际并发就是配置值 × 2。
+    """
+    from app.core import tool_gates
+
+    tool_gates.reset_gates()
+    active = 0
+    peak = 0
+
+    async def _slow(*_args, **_kwargs):
+        """记录同时在跑的峰值。"""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.06)
+        active -= 1
+        return True, "ok"
+
+    async def _no_audit(**_kwargs):
+        """跳过节流测试中的审计写入。"""
+        return None
+
+    monkeypatch.setattr(runner_mod, "execute_tool", _slow)
+    monkeypatch.setattr(runner_mod, "record_tool_audit", _no_audit)
+    # 两个 Runner = 同一个租户、同名工具、两个「节点」。
+    first = _Runner(agent=_agent(concurrency=1), node_id="n1", run_id=1, hub=None)
+    second = _Runner(agent=_agent(concurrency=1), node_id="n2", run_id=1, hub=None)
+    started = time.monotonic()
+    await asyncio.gather(
+        first._execute_one_tool_call(_call(1)),
+        second._execute_one_tool_call(_call(2)),
+    )
+    elapsed = time.monotonic() - started
+    assert peak == 1, f"跨 Runner 的并发峰值应为 1，实际 {peak}"
+    assert elapsed >= 0.11, f"两次调用应串行，实际 {elapsed:.3f}s"
+
+
+@pytest.mark.asyncio
+async def test_tool_concurrency_gate_is_per_tenant(monkeypatch):
+    """不同租户互不阻塞：闸门按 (tenant_id, tool_name) 索引。"""
+    from app.core import tool_gates
+
+    tool_gates.reset_gates()
+
+    async def _slow(*_args, **_kwargs):
+        """模拟耗时工具调用。"""
+        await asyncio.sleep(0.08)
+        return True, "ok"
+
+    async def _no_audit(**_kwargs):
+        """跳过节流测试中的审计写入。"""
+        return None
+
+    monkeypatch.setattr(runner_mod, "execute_tool", _slow)
+    monkeypatch.setattr(runner_mod, "record_tool_audit", _no_audit)
+    agent_a = _agent(concurrency=1)
+    agent_a.tenant_id = "tenant-a"
+    agent_b = _agent(concurrency=1)
+    agent_b.tenant_id = "tenant-b"
+    runner_a = _Runner(agent=agent_a, node_id="n", run_id=1, hub=None)
+    runner_b = _Runner(agent=agent_b, node_id="n", run_id=2, hub=None)
+    started = time.monotonic()
+    await asyncio.gather(
+        runner_a._execute_one_tool_call(_call(1)),
+        runner_b._execute_one_tool_call(_call(2)),
+    )
+    assert time.monotonic() - started < 0.15
+
+
+@pytest.mark.asyncio
+async def test_tool_timeout_cancels_the_tool_task(monkeypatch):
+    """超时不只是「不等了」：本地执行任务要被取消（I7）。"""
+    cancelled = asyncio.Event()
+
+    async def _hang(*_args, **_kwargs):
+        """挂住直到被取消。"""
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return True, "late"
+
+    async def _no_audit(**_kwargs):
+        """跳过审计写入。"""
+        return None
+
+    monkeypatch.setattr(runner_mod, "execute_tool", _hang)
+    monkeypatch.setattr(runner_mod, "record_tool_audit", _no_audit)
+    runner = _Runner(
+        agent=_agent(timeout_sec=0.03), node_id="n", run_id=1, hub=None
+    )
+    _, _, ok, output = await runner._execute_one_tool_call(_call(1))
+    assert ok is False
+    assert cancelled.is_set(), "超时后工具任务应被取消"
+    # 文案不能承诺「已中止」——取消是尽力而为，远端可能还在跑。
+    assert "已放弃等待" in output
+    assert "已中止" not in output
+
+
 @pytest.mark.asyncio
 async def test_agent_api_validates_tool_policy():
     """保存期拒绝未授权工具策略，接受合法策略。"""

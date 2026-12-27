@@ -288,6 +288,49 @@ async def test_different_request_id_runs_again(stub):
     assert first.stdout_digest == second.stdout_digest
 
 
+async def test_dedup_hit_is_still_logged_and_counted(stub, studio):
+    """去重命中也写 exec 日志与指标（I4）。
+
+    命中时脚本没再跑一遍，但这次调用**发生过**：不记的话本次调用在审计里
+    查无记录，模型手里的输出与日志对不上。
+    """
+    import json
+    import logging
+
+    _, service = studio
+    captured: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        """把 exec 日志记录攒起来。"""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            """收下这条记录。"""
+            captured.append(record)
+
+    target = logging.getLogger("services.studio.exec")
+    handler = _Capture()
+    target.addHandler(handler)
+    try:
+        first = await _exec(stub, content="print('x')", request_id="req-dedup-log")
+        second = await _exec(stub, content="print('x')", request_id="req-dedup-log")
+    finally:
+        target.removeHandler(handler)
+
+    assert second.stdout == first.stdout
+    lines = [record.getMessage() for record in captured]
+    assert len(lines) == 2, f"两次调用应各有一条 exec 日志，实际 {len(lines)} 条"
+    first_log, second_log = (json.loads(line) for line in lines)
+    assert first_log.get("dedup") is None
+    assert second_log.get("dedup") is True
+    assert second_log["request_id"] == "req-dedup-log"
+    assert second_log["status"] == "COMPLETED"
+    metrics = service.metrics.registry.render()
+    assert (
+        'studio_exec_total{status="completed",language="python",profile="fast"} 2'
+        in metrics
+    )
+
+
 # --------------------------------------------------------------- 闸门与探活
 
 

@@ -32,16 +32,27 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
 
-async def _resolve_entry_workflow(db, payload: ConversationCreate):
+async def _resolve_entry_workflow(db, payload: ConversationCreate, tenant_id: str):
     """把「工作流入口」或「智能体入口」都解析成一条可跑的工作流（V4.14）。
 
     智能体入口走的是它绑定的**默认编排**（``agent.workflow_code``）：现代
     智能体不是一条提示词，而是「指令 + 能力 + 编排」——会话真正跑的仍然是
     那条工作流。没有绑定编排的智能体（只有提示词的旧式配置）不能作为入口，
     直接 409 说清楚，而不是悄悄退化成单节点跑一次。
+
+    智能体查询按**调用方所在租户**过滤（V4.24）：``agent.code`` 只在租户内
+    唯一，不带租户条件就会命中别的租户的同名 Agent，等于跨租户把会话绑上去。
+
+    Args:
+        db: 数据库会话。
+        payload: 建会话请求。
+        tenant_id: 调用方租户。
+
+    Returns:
+        可作为会话入口的工作流行。
     """
     if payload.agent_code:
-        agent = await agent_repo.get_by_code(db, payload.agent_code)
+        agent = await agent_repo.get_by_code(db, payload.agent_code, tenant_id)
         if agent is None:
             raise NotFoundError(f"智能体不存在：{payload.agent_code}")
         if not agent.enabled:
@@ -74,7 +85,7 @@ async def create_conversation(
 
     入口可以是工作流，也可以是一个绑定了编排工作流的**智能体**（V4.14）。
     """
-    wf = await _resolve_entry_workflow(db, payload)
+    wf = await _resolve_entry_workflow(db, payload, user.tenant_id)
 
     session_id = payload.session_id or uuid.uuid4().hex
     if await conversation_repo.get_by_session_in_tenant(

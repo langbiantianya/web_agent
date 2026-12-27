@@ -188,6 +188,9 @@ class Settings(BaseSettings):
     mcp_idle_timeout_sec: int = 300
     # 周期巡检间隔。不能只依赖调用时清理：没有新调用时，旧子进程也应该被回收。
     mcp_idle_sweep_interval_sec: float = 30.0
+    # 「不可用」标记的存活时间（秒）。过期后服务器重新按可用处理，交给模型
+    # 重新看得见工具，同时巡检任务会主动重探（I8：避免一次抖动永久失能）。
+    mcp_unavailable_ttl_sec: float = 60.0
     # 单台服务器的并发调用上限（信号量）。避免把远端打爆。
     mcp_max_concurrency: int = 4
     # 连接失败时的重试次数（指数退避）。

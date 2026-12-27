@@ -297,6 +297,75 @@ async def test_run_code_tool_reports_missing_arguments(fake_studio):
     assert studio.calls == []
 
 
+# ------------------------------------------------------------------ 去重键（I4）
+
+
+async def test_run_code_request_id_includes_code_body(fake_studio):
+    """同一次调用上下文里，**不同的代码**必须算出不同的 request_id。
+
+    ``run_code`` 的「脚本」是按语言决定的固定文件名、``argv`` 恒空；正文不在
+    键里的话，同一节点第二次调用就会命中 studio 的去重窗口、拿到上一次的 stdout。
+    """
+    from app.core.studio_context import (
+        StudioExecContext,
+        reset_exec_context,
+        set_exec_context,
+    )
+
+    studio = fake_studio(_FakeStudio())
+    token = set_exec_context(
+        StudioExecContext(run_id="1", node_id="n1", tool_call_id="call_1")
+    )
+    try:
+        await exec_code(language="python", code="print(1)")
+        await exec_code(language="python", code="print(2)")
+    finally:
+        reset_exec_context(token)
+    ids = [call["request_id"] for call in studio.calls]
+    assert len(ids) == 2
+    assert ids[0] != ids[1], "不同代码正文撞上了同一个去重键"
+
+
+async def test_run_code_same_code_same_call_keeps_request_id(fake_studio):
+    """同一次逻辑调用重试（同 id、同正文）仍算同一个 request_id——去重窗口才有意义。"""
+    from app.core.studio_context import (
+        StudioExecContext,
+        reset_exec_context,
+        set_exec_context,
+    )
+
+    studio = fake_studio(_FakeStudio())
+    token = set_exec_context(
+        StudioExecContext(run_id="1", node_id="n1", tool_call_id="call_1")
+    )
+    try:
+        await exec_code(language="python", code="print(1)")
+        await exec_code(language="python", code="print(1)")
+    finally:
+        reset_exec_context(token)
+    ids = [call["request_id"] for call in studio.calls]
+    assert ids[0] == ids[1]
+
+
+async def test_run_code_without_tool_call_id_gets_fresh_request_id(fake_studio):
+    """上游省略 tool_call_id 时每次调用都是新 id（不再必然撞键）。"""
+    from app.core.studio_context import (
+        StudioExecContext,
+        reset_exec_context,
+        set_exec_context,
+    )
+
+    studio = fake_studio(_FakeStudio())
+    token = set_exec_context(StudioExecContext(run_id="1", node_id="n1"))
+    try:
+        await exec_code(language="python", code="print(1)")
+        await exec_code(language="python", code="print(1)")
+    finally:
+        reset_exec_context(token)
+    ids = [call["request_id"] for call in studio.calls]
+    assert ids[0] != ids[1]
+
+
 async def test_run_code_tool_rejects_bad_timeout_type(fake_studio):
     """timeout_ms 不是正整数 → ToolCallError 文本回灌，不发请求。"""
     from app.core.tools import execute_tool, set_optional_tools_enabled

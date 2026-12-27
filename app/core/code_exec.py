@@ -29,6 +29,7 @@ rootfs 的 studio 容器里。web_agent 侧只做三件事：
 
 from __future__ import annotations
 
+import hashlib
 import logging
 
 from app.config.settings import settings
@@ -134,7 +135,15 @@ async def exec_code(
 
     ctx = current_exec_context()
     script_name = SCRIPT_NAME_BY_LANGUAGE[lang]
-    request_id = make_request_id(INLINE_SKILL_LABEL, script_name, [])
+    # 去重键里必须带上这次调用的**变量部分**：脚本名按语言固定、argv 恒空，
+    # 真正决定「跑哪段代码」的是正文（与 stdin）。不带的话，同一节点内第二次
+    # run_code（上游省略 tool_call_id、或模型复用同一个 id）会算出同一个
+    # request_id，命中 studio 的去重窗口——模型拿到上一次的 stdout，而这次调用
+    # 在指标与 exec 日志里查无记录（I4）。
+    digest = hashlib.sha256(f"{code}\x00{stdin}".encode("utf-8")).hexdigest()[:16]
+    request_id = make_request_id(
+        INLINE_SKILL_LABEL, script_name, [], content_digest=digest
+    )
     try:
         result = await client.exec_script(
             skill=INLINE_SKILL_LABEL,

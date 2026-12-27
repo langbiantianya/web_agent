@@ -34,9 +34,61 @@ from services.sandbox.protocol import (
 
 logger = logging.getLogger(__name__)
 
+
+def _secure_payload_permissions(exec_dir: Path, payload_path: Path) -> None:
+    """收紧一次执行的 payload 目录/文件权限（I6）。
+
+    ``mkdtemp`` 给的是 0700，但沙箱以固定 uid 1000 运行，必须让 uid 1000
+    读得到：把目录和文件 chown 给它，再收到 0700 / 0600——同宿主的其他本地
+    用户就再也读不到脚本正文。
+
+    dispatcher 不是 root 时 chown 会失败（本地测试、rootless 环境）：这时只
+    能退回原来的 0755 / 0644 并记 warning，否则沙箱读不到 payload、所有执行
+    都会失败——可用性优先于权限收紧。
+
+    Args:
+        exec_dir: 本次执行的临时目录。
+        payload_path: 目录里的 ``payload.json``。
+    """
+    if os.name == "nt":
+        # Windows 没有 uid/gid 语义；保持原来的权限调用（只影响只读标志）。
+        os.chmod(exec_dir, 0o755)
+        os.chmod(payload_path, 0o644)
+        return
+    try:
+        os.chown(exec_dir, _SANDBOX_UID, _SANDBOX_GID)
+        os.chown(payload_path, _SANDBOX_UID, _SANDBOX_GID)
+    except OSError as exc:
+        logger.warning(
+            "无法把 payload 归属到沙箱用户 %s（%s），退回 0755/0644",
+            _SANDBOX_USER,
+            exc,
+        )
+        os.chmod(exec_dir, 0o755)
+        os.chmod(payload_path, 0o644)
+        return
+    os.chmod(exec_dir, 0o700)
+    os.chmod(payload_path, 0o600)
+
 # 容器内的 payload 路径（与 runner 的默认值一致）。
 _PAYLOAD_DIR = "/run/sandbox"
 _PAYLOAD_NAME = "payload.json"
+
+# 沙箱容器的运行身份（固定模板的一部分，调用方不能改）。
+_SANDBOX_USER = "1000:1000"
+_SANDBOX_UID = 1000
+_SANDBOX_GID = 1000
+
+# 沙箱容器的归属标签——启动期按它回收上一次进程留下的容器（I6）。
+_OWNER_LABEL = "studio.io/owner"
+_OWNER_VALUE = "dispatcher"
+# 残留 payload 目录的前缀（tempfile.mkdtemp(prefix="sbx-")）。
+_STALE_PAYLOAD_PREFIX = "sbx-"
+
+# 删除容器失败时的重试次数与间隔（I6）：Docker 偶尔会瞬时失败（容器正在
+# 退出、daemon 正忙），失败一次就放弃会让容器一直留在 Docker 里。
+_REMOVE_ATTEMPTS = 3
+_REMOVE_RETRY_DELAY_SEC = 0.2
 
 # 一次沙箱的固定资源上限（§13.1）。请求不能改这些值。
 _MEMORY_LIMIT = "512m"
@@ -70,6 +122,29 @@ class DockerBackend:
         self._containers: dict[str, object] = {}
         self._cancelled: set[str] = set()
         self._seccomp_security_opt: str | None = None
+        # 回收计数（I6）：dispatcher 没有 metrics 模块，计数通过 /health 暴露。
+        self._cleanup_stats: dict[str, int] = {
+            "containers_removed": 0,
+            "containers_failed": 0,
+            "payload_dirs_removed": 0,
+            "payload_dirs_failed": 0,
+            "remove_retries": 0,
+        }
+
+    def _bump(self, key: str, delta: int = 1) -> None:
+        """给一个清理计数加值（线程安全）。
+
+        Args:
+            key: 计数字段名。
+            delta: 增量。
+        """
+        with self._lock:
+            self._cleanup_stats[key] = self._cleanup_stats.get(key, 0) + delta
+
+    def stats(self) -> dict[str, int]:
+        """返回资源回收计数（供 ``/health`` 暴露，I6）。"""
+        with self._lock:
+            return dict(self._cleanup_stats)
 
     def _docker(self):  # noqa: ANN202 - 返回 docker.DockerClient
         """懒创建 Docker 客户端。
@@ -114,6 +189,10 @@ class DockerBackend:
     def _prepare_sync(self) -> None:
         """同步准备动作，供启动期和首个请求兜底使用。"""
         self._seccomp_security_opt_sync()
+        # 回收上一次 dispatcher 进程留下的容器与 payload 目录（I6）：被
+        # SIGKILL / 重启时 run() 的 finally 没机会跑，它们会一直占磁盘。
+        self._cleanup_stale_containers_sync()
+        self._cleanup_stale_payloads_sync()
         if not self.config.prewarm_images:
             return
         client = self._docker()
@@ -129,6 +208,77 @@ class DockerBackend:
                         f"镜像「{name}」预热失败：{exc}",
                         code="sandbox_unavailable",
                     ) from exc
+
+    def _cleanup_stale_containers_sync(self) -> None:
+        """删掉上一次 dispatcher 进程留下的沙箱容器（按 owner 标签）。"""
+        try:
+            client = self._docker()
+        except SandboxError as exc:
+            logger.warning("跳过启动期残留容器清理：%s", exc)
+            return
+        try:
+            stale = client.containers.list(
+                all=True, filters={"label": f"{_OWNER_LABEL}={_OWNER_VALUE}"}
+            )
+        except Exception as exc:  # noqa: BLE001 - 各 SDK 异常类型不统一
+            logger.warning("查询残留沙箱容器失败：%s", exc)
+            return
+        removed = 0
+        for container in stale or []:
+            if self._remove_container_sync(container, reason="stale"):
+                removed += 1
+        if removed:
+            logger.info("启动期清理了 %s 个残留沙箱容器", removed)
+
+    def _cleanup_stale_payloads_sync(self) -> None:
+        """删掉 payload 目录里上一次执行遗留的 ``sbx-*`` 目录。"""
+        payload_dir = Path(self.config.payload_dir)
+        try:
+            entries = list(payload_dir.glob(f"{_STALE_PAYLOAD_PREFIX}*"))
+        except OSError as exc:
+            logger.warning("遍历 payload 目录失败：%s（%s）", payload_dir, exc)
+            return
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            try:
+                shutil.rmtree(entry)
+                self._bump("payload_dirs_removed")
+            except OSError as exc:
+                self._bump("payload_dirs_failed")
+                logger.warning("删除残留 payload 目录失败：%s（%s）", entry, exc)
+
+    def _remove_container_sync(self, container, *, reason: str = "") -> bool:
+        """强制删除一个沙箱容器；失败会重试并计数（I6）。
+
+        收尾路径上不能抛异常——删不掉就留给下次启动期清理再试。
+
+        Args:
+            container: Docker 容器对象。
+            reason: 日志里标明是谁在删（``stale`` / ``run`` / ``cancel``）。
+
+        Returns:
+            删掉了返回 ``True``；重试用完仍失败返回 ``False``。
+        """
+        last_exc: Exception | None = None
+        for attempt in range(1, _REMOVE_ATTEMPTS + 1):
+            try:
+                container.remove(force=True)
+                self._bump("containers_removed")
+                return True
+            except Exception as exc:  # noqa: BLE001 - 各 SDK 异常类型不统一
+                last_exc = exc
+                if attempt < _REMOVE_ATTEMPTS:
+                    self._bump("remove_retries")
+                    time.sleep(_REMOVE_RETRY_DELAY_SEC)
+        self._bump("containers_failed")
+        logger.warning(
+            "删除沙箱容器失败（%s，已重试 %s 次）：%s",
+            reason,
+            _REMOVE_ATTEMPTS,
+            last_exc,
+        )
+        return False
 
     def _seccomp_security_opt_sync(self) -> str | None:
         """读取并编码 Docker API 接受的 seccomp 安全选项。
@@ -203,9 +353,10 @@ class DockerBackend:
         if container is None:
             return False
         try:
-            await asyncio.to_thread(container.remove, force=True)
-            return True
-        except Exception:
+            return await asyncio.to_thread(
+                self._remove_container_sync, container, reason="cancel"
+            )
+        except Exception:  # noqa: BLE001 - _remove_container_sync 已吞异常
             logger.debug("强制删除沙箱 %s 失败", execution_id, exc_info=True)
             return False
 
@@ -249,12 +400,13 @@ class DockerBackend:
             # 为什么不用 put_archive：read-only rootfs 下写容器文件系统会被 Docker 拒。
             payload_dir = Path(self.config.payload_dir)
             payload_dir.mkdir(parents=True, exist_ok=True)
-            exec_dir = Path(tempfile.mkdtemp(prefix="sbx-", dir=payload_dir))
-            (exec_dir / _PAYLOAD_NAME).write_bytes(payload)
-            # mkdtemp 默认是 0700，但沙箱以 uid 1000 运行，必须能穿过这个
-            # 目录读取 payload；目录里只有一份 0644 的输入，且以只读方式挂载。
-            os.chmod(exec_dir, 0o755)
-            os.chmod(exec_dir / _PAYLOAD_NAME, 0o644)
+            exec_dir = Path(tempfile.mkdtemp(prefix=_STALE_PAYLOAD_PREFIX, dir=payload_dir))
+            payload_path = exec_dir / _PAYLOAD_NAME
+            payload_path.write_bytes(payload)
+            # 目录 0700、文件 0600 并且归属沙箱 uid（I6）：payload 里有脚本
+            # 正文 + stdin + argv，放在宿主 bind mount 上不能再让同宿主其他
+            # 本地用户读到；沙箱以 uid 1000 运行，靠 chown 才穿得过去。
+            _secure_payload_permissions(exec_dir, payload_path)
 
             try:
                 container = client.containers.create(
@@ -262,7 +414,7 @@ class DockerBackend:
                     command=["python", "-m", "services.sandbox.runner"],
                     network_disabled=True,
                     read_only=True,
-                    user="1000:1000",
+                    user=_SANDBOX_USER,
                     # runner 用 ``python -m services.sandbox.runner`` 启动，必须
                     # 从镜像里装了包的 /app 解析模块；脚本进程自己的工作目录仍由
                     # runner 在 /tmp 下另建，不会把用户文件写进只读 rootfs。
@@ -434,9 +586,12 @@ class DockerBackend:
                 self._containers.pop(execution_id, None)
                 self._cancelled.discard(execution_id)
             if container is not None:
-                try:
-                    container.remove(force=True)
-                except Exception:  # noqa: BLE001
-                    pass
+                self._remove_container_sync(container, reason="run")
             if exec_dir is not None:
-                shutil.rmtree(exec_dir, ignore_errors=True)
+                try:
+                    shutil.rmtree(exec_dir)
+                except OSError as exc:
+                    self._bump("payload_dirs_failed")
+                    logger.warning("删除 payload 目录失败：%s（%s）", exec_dir, exc)
+                else:
+                    self._bump("payload_dirs_removed")

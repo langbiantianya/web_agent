@@ -108,6 +108,36 @@ async def test_health_reports_backend_state():
         body = resp.json()
         assert body["ready"] is True
         assert body["version"] == "1.0.0"
+        # 后端没有 stats() 时健康响应不带 cleanup 字段。
+        assert "cleanup" not in body
+    finally:
+        await client.aclose()
+        await server.close()
+
+
+async def test_health_reports_backend_cleanup_stats():
+    """后端提供 stats() 时，/health 带上资源回收计数（I6）。"""
+    backend = _FakeBackend()
+    backend.stats = lambda: {  # type: ignore[attr-defined]
+        "containers_removed": 3,
+        "containers_failed": 1,
+        "payload_dirs_removed": 2,
+        "payload_dirs_failed": 0,
+        "remove_retries": 4,
+    }
+    server, client = await _start(backend)
+    try:
+        resp = await client.get("/health")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ready"] is True
+        assert body["cleanup"] == {
+            "containers_removed": 3,
+            "containers_failed": 1,
+            "payload_dirs_removed": 2,
+            "payload_dirs_failed": 0,
+            "remove_retries": 4,
+        }
     finally:
         await client.aclose()
         await server.close()

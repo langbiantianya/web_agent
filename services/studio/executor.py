@@ -20,6 +20,7 @@
 | --- | --- | --- |
 | 独立进程组（新 session） | 脚本再起子进程时，一网打尽 | §6.1 |
 | 杀进程组而不是杀进程 | 孙进程继续跑、占内存、持有文件 | §6.1 |
+| Windows Job Object（KILL_ON_JOB_CLOSE） | Windows 没有进程组信号，超时只杀得到父进程 | :mod:`services.studio.winjob` |
 | 独立临时工作目录 | 两次执行之间不留状态 | §6.2 |
 | 环境变量白名单 | 调用方在请求里带的东西直接进环境 | §6.3 |
 | ``RLIMIT_*`` | 写爆磁盘、fork 炸弹、core dump 泄露数据 | §6.4 |
@@ -54,6 +55,7 @@ from services.studio.oom import (
     read_oom_kill_count,
     set_oom_score_adj,
 )
+from services.studio.winjob import create_job
 
 logger = logging.getLogger(__name__)
 
@@ -293,18 +295,22 @@ class ScriptRunner:
             # **起进程之前**先记一次 OOM 计数——脚本可能一起来就把内存打爆，
             # 记晚了就分不清「这次被 OOM 杀的」和「之前就杀过」（§13.2）。
             oom_kill_before = read_oom_kill_count()
-            proc = await self._spawn(
+            proc, job = await self._spawn(
                 interpreter, str(script_path), list(argv or []), env, timeout_ms
             )
             stdin_task = asyncio.create_task(self._write_stdin(proc, stdin))
             try:
                 return await self._collect(
-                    proc, timeout_ms, started, oom_kill_before
+                    proc, timeout_ms, started, oom_kill_before, job=job
                 )
             finally:
-                if not stdin_task.done():
-                    stdin_task.cancel()
-                await self._close_stdin(proc)
+                try:
+                    if not stdin_task.done():
+                        stdin_task.cancel()
+                    await self._close_stdin(proc)
+                finally:
+                    # 关掉 job：KILL_ON_JOB_CLOSE 会把脚本留下的后代一并收走。
+                    self._close_job(job)
         except FileNotFoundError as exc:
             # 运行时缺失（§4.1）：容器里没装 bash / node 之类。
             logger.warning("运行时不可用：%s", language)
@@ -354,7 +360,10 @@ class ScriptRunner:
             timeout_ms: 执行时限（用于 ``RLIMIT_CPU``）。
 
         Returns:
-            ``asyncio.subprocess.Process``。
+            ``(proc, job)``：``proc`` 是 ``asyncio.subprocess.Process``；
+            ``job`` 是绑定了整棵进程树的
+            :class:`~services.studio.winjob.WindowsJob`（非 Windows 或建不起来
+            时是 ``None``，超时清理走 taskkill 兜底）。
         """
         kwargs: dict = {
             "stdin": asyncio.subprocess.PIPE,
@@ -373,9 +382,18 @@ class ScriptRunner:
             )
             if preexec is not None:
                 kwargs["preexec_fn"] = preexec
-        return await asyncio.create_subprocess_exec(
+        proc = await asyncio.create_subprocess_exec(
             interpreter, script_path, *argv, **kwargs
         )
+        job = create_job()
+        if job is not None and not job.assign(proc.pid):
+            logger.warning(
+                "绑定 Windows Job Object 失败，超时清理退回 taskkill：pid=%s",
+                proc.pid,
+            )
+            job.close()
+            job = None
+        return proc, job
 
     async def _collect(
         self,
@@ -383,8 +401,10 @@ class ScriptRunner:
         timeout_ms: int,
         started: float,
         oom_kill_before: int | None = None,
+        *,
+        job=None,
     ) -> ExecOutcome:
-        """读输出、等退出、超时则杀进程组。
+        """读输出、等退出、超时则杀进程树。
 
         Args:
             proc: 子进程。
@@ -392,6 +412,7 @@ class ScriptRunner:
             started: 开始时刻（``time.monotonic``）。
             oom_kill_before: 起进程前读到的 cgroup ``oom_kill`` 计数；用来判断
                 本次执行期间是不是真的发生了 OOM（§13.2）。
+            job: Windows Job Object（见 :mod:`services.studio.winjob`）。
 
         Returns:
             :class:`ExecOutcome`。
@@ -419,8 +440,8 @@ class ScriptRunner:
                 return_when=asyncio.FIRST_EXCEPTION,
             )
         except asyncio.CancelledError:
-            # 调用方取消（§8.3）：停止等待输出、杀进程组。
-            await self._terminate_tree(proc)
+            # 调用方取消（§8.3）：停止等待输出、杀进程树。
+            await self._terminate_tree(proc, job=job)
             for task in tasks:
                 task.cancel()
             raise
@@ -447,11 +468,11 @@ class ScriptRunner:
             status = STATUS_LIMITED
             truncated = True
             error = "脚本输出超过上限，已终止"
-            await self._terminate_tree(proc)
+            await self._terminate_tree(proc, job=job)
         elif pending:
             status = STATUS_TIMEOUT
             error = f"脚本执行超时（{timeout_ms} 毫秒），已杀掉进程组"
-            await self._terminate_tree(proc)
+            await self._terminate_tree(proc, job=job)
 
         # 收尾：等剩下的任务结束，别留悬挂的协程。
         await asyncio.wait(tasks, timeout=5)
@@ -560,44 +581,138 @@ class ScriptRunner:
         return b"".join(chunks)
 
     @staticmethod
-    async def _terminate_tree(proc, grace: float = 2.0) -> None:
-        """杀掉**整个进程组**（§6.1）。
+    async def _terminate_tree(proc, grace: float = 2.0, job=None) -> None:
+        """杀掉**整棵进程树**（§6.1）。
 
         只杀父进程的话，孙进程会继续跑、继续占内存、继续持有打开的文件——而容器
-        不会立刻回收它。
+        不会立刻回收它。Windows 上没有进程组信号，靠 Job Object 把整棵树绑成
+        一个对象（见 :mod:`services.studio.winjob`）+ ``taskkill /F /T`` 兜底；
+        POSIX 上靠独立进程组的 ``killpg``：先 ``SIGTERM`` 给 2 秒优雅退出，
+        还活着就 ``SIGKILL``。
 
-        顺序：先 ``SIGTERM`` 给 2 秒优雅退出，还活着就 ``SIGKILL``。
+        **父进程已经退出时同样要清理**——脚本自己 spawn 的孙进程可能还活着，
+        它才是真正占资源的那一个；提前 ``return`` 正是 I5 的成因。
 
         Args:
             proc: 子进程。
-            grace: 优雅退出的等待秒数。
+            grace: 优雅退出的等待秒数（POSIX 的 SIGTERM→SIGKILL 间隔）。
+            job: Windows Job Object；非 Windows 或绑定失败时为 ``None``。
         """
-        if proc.returncode is not None:
-            return
-        try:
-            if os.name == "nt":
-                proc.terminate()
-            else:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
+        if os.name == "nt":
+            await ScriptRunner._terminate_tree_windows(proc, grace, job)
+        else:
+            await ScriptRunner._terminate_tree_posix(proc, grace)
+
+    @staticmethod
+    async def _terminate_tree_windows(proc, grace: float, job) -> None:
+        """Windows：先 Job Object，再 ``taskkill /F /T`` 兜底，最后杀父进程。
+
+        Args:
+            proc: 子进程。
+            grace: 等父进程退出的秒数。
+            job: Windows Job Object，可为 ``None``。
+        """
+        if job is not None:
+            # 内核对象：一次调用杀掉 job 里所有进程（父进程死活都一样）。
+            job.terminate()
+        # 无论有没有 job 都补一次 taskkill /F /T：job 绑定在进程启动之后，
+        # 极小的窗口里父进程可能已经起了子进程；父进程已退出时它找不到，
+        # 但也没有更可靠的办法了（Windows 没有进程组信号）。
+        await asyncio.to_thread(_taskkill_tree, proc.pid)
         try:
             await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=grace)
-            return
         except (asyncio.TimeoutError, asyncio.CancelledError):
             pass
-        try:
-            if os.name == "nt":
-                # /T 连子进程一起杀。
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                    capture_output=True,
-                    timeout=15,
-                )
-            else:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError, subprocess.SubprocessError):
+        if proc.returncode is None:
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
+
+    @staticmethod
+    async def _terminate_tree_posix(proc, grace: float) -> None:
+        """POSIX：对独立进程组发 ``SIGTERM``，宽限期过了再 ``SIGKILL``。
+
+        Args:
+            proc: 子进程（自己就是进程组组长）。
+            grace: 优雅退出的等待秒数。
+        """
+        pgid = proc.pid
+        _signal_group(pgid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=grace)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+        if _group_alive(pgid):
+            # 父进程可能早退了，但组里还有孙进程——照样 SIGKILL。
+            _signal_group(pgid, signal.SIGKILL)
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+
+    @staticmethod
+    def _close_job(job) -> None:
+        """终止并关掉 Windows Job Object（``job=None`` 时什么都不做）。
+
+        Args:
+            job: :class:`~services.studio.winjob.WindowsJob` 或 ``None``。
+        """
+        if job is None:
+            return
+        try:
+            job.terminate()
+        except Exception:  # noqa: BLE001 - 清理路径不因它失败
+            logger.warning("终止 Windows Job Object 失败", exc_info=True)
+        finally:
+            job.close()
+
+
+def _taskkill_tree(pid: int) -> None:
+    """用 ``taskkill /F /T`` 杀掉以 ``pid`` 为根的进程树（阻塞调用）。
+
+    Args:
+        pid: 父进程号。
+    """
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("taskkill 进程树失败（pid=%s）：%s", pid, exc)
+
+
+def _signal_group(pgid: int, sig: int) -> None:
+    """向进程组发信号，组已经不存在时静默跳过。
+
+    Args:
+        pgid: 进程组号。
+        sig: 信号编号。
+    """
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def _group_alive(pgid: int) -> bool:
+    """进程组里是否还有进程活着。
+
+    Args:
+        pgid: 进程组号。
+
+    Returns:
+        还有进程返回 ``True``；组已经空了返回 ``False``。
+    """
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True

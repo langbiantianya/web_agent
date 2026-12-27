@@ -59,6 +59,9 @@ _STATUS_TO_PROTO = {
     STATUS_CANCELLED: studio_pb2.EXEC_STATUS_CANCELLED,
 }
 
+# 反向映射：去重命中时要从缓存下来的响应还原状态名（记指标与 exec 日志用）。
+_PROTO_TO_STATUS = {value: key for key, value in _STATUS_TO_PROTO.items()}
+
 # 档位名（§2.4）。请求用 proto 枚举，响应回显实际档位。
 PROFILE_FAST = "fast"
 PROFILE_ISOLATED = "isolated"
@@ -316,6 +319,9 @@ class StudioService(studio_pb2_grpc.StudioServicer):
         cached = self._lookup_dedup(request.request_id)
         if cached is not None:
             logger.info("命中去重窗口，直接返回上次的结果：%s", request.request_id)
+            # 命中 = 这次调用**发生过**：照样记指标与 exec 日志（标 dedup），
+            # 否则这次调用在审计里查无记录（I4）。
+            self._record_dedup_hit(request, cached, profile)
             return cached
 
         launcher = (
@@ -630,8 +636,46 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             return PROFILE_ISOLATED
         return PROFILE_FAST
 
+    def _record_dedup_hit(
+        self, request, cached: studio_pb2.ExecResponse, profile: str
+    ) -> None:
+        """去重命中时补记指标与执行日志（I4）。
+
+        脚本没再跑一遍，但这次调用发生过：不记的话 ``studio_exec_total`` 少一次、
+        exec 日志里查无此次执行——模型手里的输出与审计记录对不上。
+
+        Args:
+            request: 这次的 ``ExecRequest``。
+            cached: 上一次存进窗口的响应。
+            profile: 这次实际走（会走）的档位。
+        """
+        outcome = ExecOutcome(
+            status=_PROTO_TO_STATUS.get(cached.status, STATUS_FAILED),
+            exit_code=cached.exit_code,
+            stdout="",
+            stderr="",
+            truncated=cached.truncated,
+            duration_ms=cached.duration_ms,
+            error=cached.error,
+            stdout_digest=cached.stdout_digest,
+            stdout_bytes=len(cached.stdout.encode("utf-8")),
+            stderr_bytes=len(cached.stderr.encode("utf-8")),
+            startup_ms=cached.startup_ms,
+            error_code=cached.error_code,
+            image_startup_ms=cached.image_startup_ms,
+            cpu_seconds=cached.cpu_seconds,
+            peak_memory_bytes=cached.peak_memory_bytes,
+        )
+        self._record_metrics(request, outcome, 0.0, profile, dedup=True)
+
     def _record_metrics(
-        self, request, outcome: ExecOutcome, elapsed: float, profile: str
+        self,
+        request,
+        outcome: ExecOutcome,
+        elapsed: float,
+        profile: str,
+        *,
+        dedup: bool = False,
     ) -> None:
         """记这次执行的指标，并写一条结构化汇总日志（§12.1、§12.2）。
 
@@ -643,6 +687,7 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             outcome: 执行结果。
             elapsed: 服务级端到端耗时（秒，含排队）。
             profile: 这次执行实际走的档位。
+            dedup: 这次是去重命中（没有真的再跑一遍）。
         """
         language = request.language
         self.metrics.exec_total.inc(
@@ -720,6 +765,7 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             peak_memory_bytes=outcome.peak_memory_bytes,
             estimated_cost=estimated_cost,
             error_code=outcome.error_code or _default_error_code(outcome.status),
+            dedup=dedup,
         )
 
     def _validate(self, request) -> str | None:
