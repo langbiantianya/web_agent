@@ -49,6 +49,11 @@ class Conversation(Base):
     context_summary_upto_id: Mapped[int | None] = mapped_column(
         sa.BigInteger, nullable=True
     )
+    # 会话当前占位的活跃 run id（审查 M1）。「同一会话不允许并发两个 run」的
+    # 守卫靠条件 UPDATE ``WHERE active_run_id IS NULL`` 原子抢占这一列，而不是
+    # 先查后写——SQLite 不渲染 FOR UPDATE，MySQL/PG 上请求级事务的读快照也
+    # 可能早于并发请求的提交。run 到终态（``run_repo.finish``）时清零。
+    active_run_id: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     # 归属是什么时候、由谁确认的。空表示这条会话在写入时就有主人（正常路径）。
     owner_assigned_at: Mapped[object | None] = mapped_column(DATETIME3, nullable=True)
     owner_assigned_by: Mapped[str | None] = mapped_column(
@@ -75,6 +80,8 @@ class Conversation(Base):
             "updated_at",
             "id",
         ),
+        # 支撑 run 终态时按 active_run_id 清占位
+        sa.Index("idx_conversation_active_run", "active_run_id"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover

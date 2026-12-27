@@ -124,3 +124,44 @@ async def test_conversation_can_bind_own_tenant_agent(app, seeded):
         assert resp.status_code == 201, resp.text
     finally:
         await client.aclose()
+
+
+async def test_catalog_supports_pagination_and_reports_truncation(app, seeded):
+    """审查 M8：目录支持 limit/offset，响应带总数与 has_more，截断不再静默。"""
+    _, agent_a, _agent_b = seeded
+    client = await _client_for(app, "tenant-a", "catalog-user-page")
+    try:
+        full = await client.get("/api/catalog")
+        assert full.status_code == 200, full.text
+        body = full.json()
+        total = body["pagination"]["total_agents"]
+        assert total >= 1
+        assert body["pagination"]["limit"] == 500
+        assert body["pagination"]["offset"] == 0
+        assert body["pagination"]["has_more_agents"] is False
+        assert body["pagination"]["total_workflows"] >= 1
+
+        page1 = await client.get("/api/catalog", params={"limit": 1, "offset": 0})
+        assert page1.status_code == 200, page1.text
+        p1 = page1.json()
+        assert len(p1["agents"]) == 1
+        assert p1["pagination"]["limit"] == 1
+        assert p1["pagination"]["total_agents"] == total
+        assert p1["pagination"]["has_more_agents"] is (total > 1)
+        assert p1["agents"][0]["code"] == body["agents"][0]["code"]
+
+        page2 = await client.get("/api/catalog", params={"limit": 1, "offset": 1})
+        assert page2.status_code == 200, page2.text
+        p2 = page2.json()
+        if total > 1:
+            assert p2["agents"][0]["code"] != p1["agents"][0]["code"]
+
+        # 超过单页上限与非法 offset 都被参数校验拒绝，而不是静默截断。
+        assert (
+            await client.get("/api/catalog", params={"limit": 501})
+        ).status_code == 400
+        assert (
+            await client.get("/api/catalog", params={"offset": -1})
+        ).status_code == 400
+    finally:
+        await client.aclose()

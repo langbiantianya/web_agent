@@ -41,8 +41,9 @@ async def read_skill_resource(
         return False, f"错误：{exc}"
 
     skill = await skill_repo.get_by_code(db, code)
-    if skill is None:
-        return False, f"技能「{code}」不存在。"
+    if skill is None or not bool(skill.enabled):
+        # 审查 M6：与 read_skill_body 同一口径——停用的技能连资源也不能读。
+        return False, f"技能「{code}」不存在或已停用。"
 
     row = await skill_repo.get_resource(db, skill.id, cleaned)
     if row is None:

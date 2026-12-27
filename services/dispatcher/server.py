@@ -40,6 +40,16 @@ _MAX_HEADERS = 64
 # 等待队列的时间上限（秒）。dispatcher 的并发满了就让调用方退避。
 _QUEUE_WAIT_SEC = 1.0
 
+# request_id 幂等窗口（秒）：同一幂等键的成功结果在此窗口内复用，重试不会
+# 起第二个沙箱（审查 M10）。
+_IDEMPOTENCY_TTL_SEC = 60.0
+
+
+def _consume_future_exception(future: asyncio.Future) -> None:
+    """取走 Future 上的异常，避免无人等待时 asyncio 报 unhandled exception。"""
+    if future.done() and not future.cancelled():
+        future.exception()
+
 
 class _HttpError(Exception):
     """带 HTTP 状态的业务错误。"""
@@ -122,6 +132,10 @@ class DispatcherServer:
         self.backend = backend
         self._server: asyncio.AbstractServer | None = None
         self._semaphore = asyncio.Semaphore(config.max_inflight)
+        # request_id 幂等（审查 M10）：并发重复请求合并等待首个执行；成功结果在
+        # 窗口内复用，重复提交不会产生第二次执行。
+        self._idem_results: dict[str, tuple[float, int, dict[str, Any]]] = {}
+        self._idem_inflight: dict[str, asyncio.Future] = {}
         self.quota = QuotaManager(
             tenant_quotas=dict(config.tenant_quotas),
             skill_quotas=dict(config.skill_quotas),
@@ -292,6 +306,59 @@ class DispatcherServer:
             raise _HttpError(400, "invalid_request", f"请求体不是合法 JSON：{exc}") from exc
         spec = _validate_spec(data, self.config)
 
+        return await self._dispatch_exec(spec)
+
+    async def _dispatch_exec(
+        self, spec: SandboxSpec
+    ) -> tuple[int, dict[str, Any]]:
+        """按 ``request_id`` 幂等调度一次执行（审查 M10）。
+
+        ``request_id`` 在这里是**幂等键**，不再只是标签：
+
+        - 同一键的并发请求合并等待首个执行的结果，不会并行起两个沙箱；
+        - 成功结果在 ``_IDEMPOTENCY_TTL_SEC`` 窗口内直接复用，调用方超时重试
+          不会产生第二次执行；
+        - 失败的调度（503 容量不足、504 执行超时等）不缓存，允许后续重试。
+
+        Args:
+            spec: 已校验的执行规格。
+
+        Returns:
+            ``(HTTP 状态码, JSON 载荷)``。
+        """
+        key = spec.request_id.strip()
+        if not key:
+            return await self._run_backend(spec)
+        now = time.monotonic()
+        self._purge_idem(now)
+        cached = self._idem_results.get(key)
+        if cached is not None:
+            return cached[1], cached[2]
+        existing = self._idem_inflight.get(key)
+        if existing is not None:
+            # 并发重复请求：等首个执行的结果，不重复起沙箱。
+            return await asyncio.shield(existing)
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._idem_inflight[key] = future
+        try:
+            status, payload = await self._run_backend(spec)
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+                future.add_done_callback(_consume_future_exception)
+            raise
+        else:
+            self._idem_results[key] = (time.monotonic(), status, payload)
+            if not future.done():
+                future.set_result((status, payload))
+            return status, payload
+        finally:
+            self._idem_inflight.pop(key, None)
+
+    async def _run_backend(
+        self, spec: SandboxSpec
+    ) -> tuple[int, dict[str, Any]]:
+        """真正申请并发位并调用后端执行一次。"""
         try:
             await asyncio.wait_for(self._semaphore.acquire(), timeout=_QUEUE_WAIT_SEC)
         except asyncio.TimeoutError as exc:
@@ -313,6 +380,16 @@ class DispatcherServer:
             return 200, _result_json(result)
         finally:
             self._semaphore.release()
+
+    def _purge_idem(self, now: float) -> None:
+        """清掉过期的幂等结果。"""
+        expired = [
+            key
+            for key, (stamp, _status, _payload) in self._idem_results.items()
+            if now - stamp > _IDEMPOTENCY_TTL_SEC
+        ]
+        for key in expired:
+            self._idem_results.pop(key, None)
 
     @staticmethod
     async def _write_response(

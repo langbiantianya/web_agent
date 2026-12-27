@@ -483,16 +483,25 @@ class ScriptRunner:
         if status == STATUS_COMPLETED:
             exit_code = proc.returncode if proc.returncode is not None else -1
             if is_sigkilled(exit_code):
-                # §13.2：被 SIGKILL 杀掉 = 被资源限制干掉，**不是**「脚本跑完了」。
-                # 契约里是 LIMITED，退出码按契约是 -1，原因写进 error。
-                raw_code = exit_code
-                status = STATUS_LIMITED
-                exit_code = -1
-                error = describe_sigkill(
-                    raw_code,
-                    oom_killed_since(oom_kill_before, read_oom_kill_count()),
+                # 审查 M2：137 / -9 既可能来自 OOM killer，也可能是脚本自己
+                # ``sys.exit(137)`` 或 shell 把 ``128+9`` 传上来——单看退出码
+                # 会把正常失败误报成资源超限。只有执行期间 cgroup 的
+                # ``oom_kill`` 计数确实上涨，才判 OOM → LIMITED；否则保留
+                # 原始退出码按 COMPLETED 上报，让模型自己判断脚本失败原因。
+                oom_confirmed = oom_killed_since(
+                    oom_kill_before, read_oom_kill_count()
                 )
-                logger.warning("脚本被 SIGKILL 杀掉：%s", error)
+                if oom_confirmed:
+                    raw_code = exit_code
+                    status = STATUS_LIMITED
+                    exit_code = -1
+                    error = describe_sigkill(raw_code, True)
+                    logger.warning("脚本被 OOM killer 杀掉：%s", error)
+                else:
+                    logger.info(
+                        "脚本以退出码 %s 结束，未见 OOM 计数上涨，按原退出码上报",
+                        exit_code,
+                    )
         stdout_bytes = _bytes_of(stdout_task)
         stderr_bytes = _bytes_of(stderr_task)
         # UTF-8 解码，失败用 replace（§9.3）。

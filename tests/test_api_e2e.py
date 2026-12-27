@@ -415,6 +415,56 @@ async def test_concurrent_message_on_same_conversation_returns_409(
         slow.stop()
 
 
+async def test_conversation_guard_is_atomic_even_with_stale_active_read(
+    client: httpx.AsyncClient, llm: FakeLLM, monkeypatch
+):
+    """审查 M1：并发守卫靠条件更新占位，不依赖「先查后写」的读快照。
+
+    把 ``get_active_by_conversation`` 钉成恒返回 None（模拟并发请求读到旧快照
+    / SQLite 上 FOR UPDATE 为空操作的情形）：旧实现会放行第二条消息并建出
+    两条并行 run；新实现第二条仍应被原子占位拦成 409。同时验证第一条 run 收尾
+    后占位被清空，第三条消息可以正常发出。
+    """
+    from app.repo.run_repo import run_repo
+
+    slow = FakeLLM(texts=["回复1", "回复2"], chunk_delay=0.05)
+    slow.start()
+    try:
+        await _make_agent(client, "atomic_guard_agent", slow)
+        wf = await _make_workflow(client, ["atomic_guard_agent"], slow)
+        conv = await _new_conversation(client, wf["code"])
+
+        async def _stale_active(db, conversation_id):
+            return None
+
+        monkeypatch.setattr(run_repo, "get_active_by_conversation", _stale_active)
+
+        first = await client.post(
+            f"/api/conversations/{conv['id']}/messages", json={"content": "问题1"}
+        )
+        assert first.status_code == 202, first.text
+        run_id = first.json()["run_id"]
+        assert await _wait_run_status(run_id, {"running", "done"}) is not None
+
+        second = await client.post(
+            f"/api/conversations/{conv['id']}/messages", json={"content": "问题2"}
+        )
+        assert second.status_code == 409, second.text
+        assert second.json()["code"] == "conflict"
+
+        # 第一条收尾：终态写入与占位清空在同一事务里，之后应能再次发送。
+        assert await _wait_run_status(run_id, {"done", "error", "cancelled"}) is not None
+        third = await client.post(
+            f"/api/conversations/{conv['id']}/messages", json={"content": "问题3"}
+        )
+        assert third.status_code == 202, third.text
+        await _wait_run_status(
+            third.json()["run_id"], {"done", "error", "cancelled"}
+        )
+    finally:
+        slow.stop()
+
+
 async def test_active_run_reflects_running_state(
     client: httpx.AsyncClient, llm: FakeLLM
 ):

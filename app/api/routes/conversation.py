@@ -7,6 +7,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Query
+from sqlalchemy.exc import OperationalError
 
 from app.api.deps import CurrentUserDep, DbSession
 from app.core.errors import ConflictError, NotFoundError, SensitiveContentError
@@ -30,6 +31,16 @@ from app.schemas.conversation import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
+
+
+def _is_sqlite_locked(exc: BaseException) -> bool:
+    """SQLite 的写-写冲突（``database is locked``）。
+
+    审查 M1：两个并发请求同时写同一会话时，SQLite 的 deferred 事务可能直接报
+    ``database is locked``（不经过 busy handler）。这属于「并发冲突」而不是
+    服务内部故障，应映射成 409 让客户端重试，而不是 500。
+    """
+    return "database is locked" in str(exc).lower()
 
 
 async def _resolve_entry_workflow(db, payload: ConversationCreate, tenant_id: str):
@@ -211,13 +222,15 @@ async def send_message(
             data={"score": verdict.score, "excerpt": verdict.excerpt},
         )
 
-    # 行锁把「查进行中 run → 建 run」串行化，堵住并发窗口
-    conv = await conversation_repo.lock_for_user(
+    conv = await conversation_repo.get_for_user(
         db, conversation_id, user.tenant_id, user.user_id
     )
     if conv is None:
         raise NotFoundError(f"会话不存在：{conversation_id}")
 
+    # 快路径：已有进行中的 run 直接 409，不白建一条 run 记录。真正的并发
+    # 裁决在下方的原子占位（claim_active_run）——这一读只是友好提示，
+    # 不能依赖它（SQLite 无行锁；快照也可能早于并发请求的提交）。
     active = await run_repo.get_active_by_conversation(db, conversation_id)
     if active is not None:
         raise ConflictError(
@@ -228,22 +241,40 @@ async def send_message(
     if wf is None or not wf.enabled:
         raise ConflictError("会话绑定的 Workflow 不存在或已停用")
 
-    run = await run_repo.create(
-        db,
-        conversation_id=conversation_id,
-        workflow_id=conv.workflow_id,
-        status=RunStatus.PENDING.value,
-    )
-    await message_repo.add(
-        db,
-        conversation_id=conversation_id,
-        run_id=run.id,
-        agent_code=None,
-        role=MessageRole.USER.value,
-        content=payload.content,
-        status=MessageStatus.DONE.value,
-    )
-    await db.commit()
+    try:
+        run = await run_repo.create(
+            db,
+            conversation_id=conversation_id,
+            workflow_id=conv.workflow_id,
+            status=RunStatus.PENDING.value,
+        )
+        # 原子守卫（审查 M1）：条件 UPDATE 抢占 active_run_id。抢不到说明并发
+        # 请求刚建了 run 并提交，回滚本请求（连 run 一起撤掉）并 409。
+        claimed = await conversation_repo.claim_active_run(
+            db, conversation_id, user.tenant_id, user.user_id, run.id
+        )
+        if not claimed:
+            await db.rollback()
+            active = await run_repo.get_active_by_conversation(db, conversation_id)
+            detail = (
+                f"（id={active.id}，status={active.status}）" if active else ""
+            )
+            raise ConflictError(f"该会话已有进行中的 run{detail}")
+        await message_repo.add(
+            db,
+            conversation_id=conversation_id,
+            run_id=run.id,
+            agent_code=None,
+            role=MessageRole.USER.value,
+            content=payload.content,
+            status=MessageStatus.DONE.value,
+        )
+        await db.commit()
+    except OperationalError as exc:
+        await db.rollback()
+        if _is_sqlite_locked(exc):
+            raise ConflictError("该会话正在并发写入，请稍后重试") from exc
+        raise
 
     # 提交后再起后台任务：此时 run.id 已确定，且不与请求事务耦合
     get_orchestrator().spawn(run.id)

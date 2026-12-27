@@ -65,6 +65,10 @@
 编排工作流（`agent.workflow_code`）并把会话绑到它上面。两个都给或都不给是
 400 `bad_request`；智能体未绑定编排、已停用或绑定的工作流不可用时是 409。
 `/api/catalog` 的 `agents` 每项带 `workflow_code`（空串 = 不能作为入口）。
+目录支持可选分页参数 `limit`（1–500，默认 500）与 `offset`（默认 0），响应新增
+`pagination` 字段（`limit` / `offset` / `total_workflows` / `total_agents` /
+`has_more_workflows` / `has_more_agents`）；超过 500 条时用 `offset` 翻页，
+不再静默截断。
 
 ## 管理面接口（管理容器）
 

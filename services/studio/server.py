@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import weakref
 from typing import Any
 
 import grpc
@@ -138,25 +139,53 @@ def _timeout_outcome(error: str) -> ExecOutcome:
     )
 
 
+def _estimated_cost(
+    config: StudioConfig,
+    *,
+    profile: str,
+    cpu_seconds: float,
+    memory_gib_seconds: float,
+    startup_seconds: float,
+) -> float:
+    """统一的成本口径：准入预占与执行结算共用同一个函数（审查 M3）。
+
+    口径明确如下：
+
+    - **isolated 档**：参与共享配额预占（用执行上限估上界），结算时按 cgroup
+      实际用量与同一套费率计价；
+    - **fast 档**：不占共享配额、也不计成本单位（恒为 0），只受本地并发池
+      限额约束。两边口径一致，不存在「预占按一套、结算按另一套」。
+    """
+    if profile != PROFILE_ISOLATED:
+        return 0.0
+    return (
+        max(0.0, cpu_seconds) * config.cpu_second_rate
+        + max(0.0, memory_gib_seconds) * config.memory_gib_second_rate
+        + max(0.0, startup_seconds) * config.sandbox_start_rate
+    )
+
+
 def _reservation_cost(
     config: StudioConfig, *, profile: str, timeout_ms: int
 ) -> float:
-    """按执行上限估算要预占的共享成本单位。
+    """按执行上限估算要预占的共享成本单位（只用于 isolated 档）。
 
-    预占是上界，不是最终账单；真实成本由 cgroup 数据写入指标和日志。即使没有
-    配置费率，也至少预占 1 个单位，让租户/技能预算仍能限制并发。
+    预占是上界，不是最终账单；真实成本由 cgroup 数据落入指标和日志。即使没有
+    配置费率，也至少预占 1 个单位，让租户/技能预算仍能限制并发。fast 档不
+    经过共享准入（见 :meth:`StudioService.Exec`），这里返回 0。
     """
+    if profile != PROFILE_ISOLATED:
+        return 0.0
     seconds = max(0.001, timeout_ms / 1000.0)
-    if profile == PROFILE_ISOLATED:
-        cpu = seconds * 1.0
-        memory_gib = (512 * 1024 * 1024) / (1024 ** 3)
-        value = (
-            cpu * config.cpu_second_rate
-            + memory_gib * seconds * config.memory_gib_second_rate
-            + config.sandbox_start_rate
-        )
-        return max(1.0, value)
-    return max(1.0, seconds * config.cpu_second_rate)
+    memory_gib = (512 * 1024 * 1024) / (1024 ** 3)
+    value = _estimated_cost(
+        config,
+        profile=profile,
+        cpu_seconds=seconds,
+        memory_gib_seconds=memory_gib * seconds,
+        startup_seconds=1.0,
+    )
+    return max(1.0, value)
 
 
 class QueueFullError(Exception):
@@ -185,12 +214,18 @@ class _ExecutionPool:
     async def acquire(self) -> None:
         """拿并发位；队列满了就拒绝。
 
+        审查 M4：``locked()`` 判定与等待计数必须在**同一把锁**里完成。原来在
+        锁外判定，池刚满又刚释放的瞬间会读到旧的 ``locked()==True``，进锁后
+        仍按「队列已满」拒掉请求。锁内没有 await，所以「读状态 → 判定 → 计数」
+        对事件循环是原子的；真正可能等待的 ``semaphore.acquire()`` 放在锁外，
+        不持锁阻塞。
+
         Raises:
             QueueFullError: 等待队列已满。
         """
         counted = False
-        if self._semaphore.locked():
-            async with self._queue_lock:
+        async with self._queue_lock:
+            if self._semaphore.locked():
                 if self._waiting >= self.max_queue:
                     raise QueueFullError()
                 self._waiting += 1
@@ -251,6 +286,11 @@ class StudioService(studio_pb2_grpc.StudioServicer):
         }
         # request_id → (落库时刻, 响应)（§5.2 的去重窗口）。
         self._dedup: dict[str, tuple[float, studio_pb2.ExecResponse]] = {}
+        # 同一 request_id 的并发重复请求排队用（审查 M10）。弱引用：没人持有/
+        # 等待时随 GC 回收，不按 request_id 无限累积。
+        self._request_locks: weakref.WeakValueDictionary[
+            str, asyncio.Lock
+        ] = weakref.WeakValueDictionary()
         self._ready = True
         # 指标（§12.1）。**不记脚本输出内容**，只记字节数与摘要（§12.2）。
         self.metrics: StudioMetrics = build_metrics()
@@ -271,7 +311,40 @@ class StudioService(studio_pb2_grpc.StudioServicer):
 
     # --------------------------------------------------------------- Exec
 
+    def _request_lock(self, request_id: str) -> asyncio.Lock:
+        """取某个 ``request_id`` 的并发合并锁（审查 M10）。
+
+        这里没有 await，``get`` 到 ``_request_locks[id] = lock`` 之间不会被其它
+        协程插入；弱引用字典保证锁在无人等待后自动回收。
+        """
+        lock = self._request_locks.get(request_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._request_locks[request_id] = lock
+        return lock
+
     async def Exec(self, request, context):  # noqa: N802 - gRPC 的命名
+        """执行一个脚本（gRPC 入口）。
+
+        ``request_id`` 是幂等键（审查 M10）：同一 ``request_id`` 的并发重复
+        请求按 key 加锁串行化——后到者等首个请求结束后再进 :meth:`_exec_inner`，
+        命中 ``_dedup`` 去重窗口就直接返回上次结果，不会把脚本跑两遍。首个
+        请求失败（失败结果按设计不进缓存）时，后到者才会作为重试真正执行。
+
+        Args:
+            request: ``ExecRequest``。
+            context: gRPC 上下文。
+
+        Returns:
+            ``ExecResponse``。
+        """
+        request_id = request.request_id
+        if not request_id:
+            return await self._exec_inner(request, context)
+        async with self._request_lock(request_id):
+            return await self._exec_inner(request, context)
+
+    async def _exec_inner(self, request, context):
         """执行一个脚本。
 
         Args:
@@ -730,10 +803,12 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             memory_gib = max(0, outcome.peak_memory_bytes) / (1024 ** 3)
             duration_sec = max(0.0, outcome.duration_ms / 1000.0)
             startup_sec = max(0.0, outcome.image_startup_ms / 1000.0)
-            estimated_cost = (
-                max(0.0, outcome.cpu_seconds) * self.config.cpu_second_rate
-                + memory_gib * duration_sec * self.config.memory_gib_second_rate
-                + startup_sec * self.config.sandbox_start_rate
+            estimated_cost = _estimated_cost(
+                self.config,
+                profile=profile,
+                cpu_seconds=outcome.cpu_seconds,
+                memory_gib_seconds=memory_gib * duration_sec,
+                startup_seconds=startup_sec,
             )
             self.metrics.estimated_cost_total.inc(
                 estimated_cost,
@@ -742,7 +817,15 @@ class StudioService(studio_pb2_grpc.StudioServicer):
                 profile=profile,
             )
         else:
-            estimated_cost = 0.0
+            # fast 档与预占口径一致：不占共享配额，结算成本恒为 0（审查 M3）。
+            # 它只受本地并发池（max_concurrency / max_queue）限制。
+            estimated_cost = _estimated_cost(
+                self.config,
+                profile=profile,
+                cpu_seconds=0.0,
+                memory_gib_seconds=0.0,
+                startup_seconds=0.0,
+            )
         emit_exec_log(
             request_id=request.request_id,
             run_id=request.run_id,

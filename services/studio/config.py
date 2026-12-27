@@ -246,6 +246,19 @@ class StudioConfig:
                 raise StudioConfigError("STUDIO_ISOLATED_IMAGES 里有空的目录名或镜像地址")
         if self.skill_queue < 0:
             raise StudioConfigError("STUDIO_SKILL_QUEUE 不能小于 0")
+        # 审查 M9：上限 ≤ 0 会让执行时限退化到 1ms（每次都超时），启动期拒掉。
+        if self.max_timeout_ms <= 0:
+            raise StudioConfigError("STUDIO_MAX_TIMEOUT_MS 必须大于 0")
+        if self.isolated_startup_budget_ms <= 0:
+            raise StudioConfigError("STUDIO_ISOLATED_STARTUP_BUDGET_MS 必须大于 0")
+        if self.max_concurrency <= 0:
+            raise StudioConfigError("STUDIO_MAX_CONCURRENCY 必须大于 0")
+        if self.max_queue < 0:
+            raise StudioConfigError("STUDIO_MAX_QUEUE 不能小于 0")
+        if self.isolated_max_concurrency <= 0:
+            raise StudioConfigError("STUDIO_ISOLATED_MAX_CONCURRENCY 必须大于 0")
+        if self.isolated_max_queue < 0:
+            raise StudioConfigError("STUDIO_ISOLATED_MAX_QUEUE 不能小于 0")
 
     @classmethod
     def from_env(cls) -> "StudioConfig":

@@ -30,6 +30,16 @@ _CONNECT_TIMEOUT = 5.0
 # 响应头最多多少行。
 _MAX_HEADERS = 64
 
+# 执行请求在 dispatcher 503（并发满）时的有限重试（审查 M10）。同一次逻辑
+# 执行复用同一个 request_id，幂等键保证重试不会起第二个沙箱。
+_EXEC_ATTEMPTS = 3
+
+# 取消路径的有限重试（审查 M10）：3 次 × 1.5s + 退避，总时长落在调用方 5s
+# 取消等待预算内；全部失败时明确放弃并返回 False。
+_CANCEL_ATTEMPTS = 3
+_CANCEL_TIMEOUT_SEC = 1.5
+_RETRY_BACKOFF_SEC = 0.2
+
 
 class QuotaAdmissionError(RuntimeError):
     """共享配额准入失败。
@@ -91,44 +101,92 @@ class DispatcherRuntime:
             "traceparent": spec.traceparent,
         }
         timeout = max(5.0, (spec.timeout_ms or 60_000) / 1000.0 + 30.0)
-        try:
-            status, data = await self._post("/v1/exec", payload, timeout)
-        except (OSError, asyncio.TimeoutError) as exc:
-            logger.warning("连不上沙箱调度器（%s）：%s", self.addr, exc)
-            return _failed(
-                f"连不上沙箱调度器（{self.addr}）：{exc}",
-                "sandbox_unavailable",
-            )
-        except Exception as exc:  # noqa: BLE001 - 协议坏了也要回灌，不炸节点
-            logger.warning("沙箱调度器响应异常（%s）：%s", self.addr, exc)
-            return _failed(f"沙箱调度器响应异常：{exc}", "sandbox_protocol")
+        for attempt in range(1, _EXEC_ATTEMPTS + 1):
+            try:
+                status, data = await self._post("/v1/exec", payload, timeout)
+            except (OSError, asyncio.TimeoutError) as exc:
+                logger.warning("连不上沙箱调度器（%s）：%s", self.addr, exc)
+                return _failed(
+                    f"连不上沙箱调度器（{self.addr}）：{exc}",
+                    "sandbox_unavailable",
+                )
+            except Exception as exc:  # noqa: BLE001 - 协议坏了也要回灌，不炸节点
+                logger.warning("沙箱调度器响应异常（%s）：%s", self.addr, exc)
+                return _failed(f"沙箱调度器响应异常：{exc}", "sandbox_protocol")
 
-        if status != 200:
-            return _failed(
-                str(data.get("error") or f"dispatcher 返回 {status}"),
-                str(data.get("error_code") or "sandbox_error"),
-            )
-        return _to_outcome(data)
+            if status != 200:
+                error_code = str(data.get("error_code") or "sandbox_error")
+                # dispatcher 并发满返回 503 sandbox_capacity：有限退避重试。
+                # 重试复用同一个 request_id，幂等键保证不会起第二个沙箱。
+                if (
+                    status == 503
+                    and error_code == "sandbox_capacity"
+                    and attempt < _EXEC_ATTEMPTS
+                ):
+                    logger.info(
+                        "沙箱调度器繁忙，退避后重试（%s/%s）：%s",
+                        attempt,
+                        _EXEC_ATTEMPTS,
+                        spec.request_id,
+                    )
+                    await asyncio.sleep(_RETRY_BACKOFF_SEC * attempt)
+                    continue
+                return _failed(
+                    str(data.get("error") or f"dispatcher 返回 {status}"),
+                    error_code,
+                )
+            return _to_outcome(data)
+        # 循环内每条路径都会 return/continue，这里只是类型收口。
+        return _failed("沙箱调度器重试已耗尽", "sandbox_capacity")
 
     async def close(self) -> None:
         """没有持久连接要关。"""
         return None
 
     async def cancel(self, request_id: str) -> bool:
-        """通知 dispatcher 立即强删对应容器。"""
+        """通知 dispatcher 立即强删对应容器（审查 M10：有限重试）。
+
+        最多 ``_CANCEL_ATTEMPTS`` 次、每次 1.5s 超时并带短退避；任一次返回
+        HTTP 200 即按 ``cancelled`` 字段定论。全部尝试失败后**明确放弃**并
+        返回 False——调用方据此知道容器可能仍在运行，不会把网络抖动误当成
+        「已取消」。
+        """
         if not request_id:
             return False
-        try:
-            status, data = await self._request(
-                "POST",
-                f"/v1/exec/{quote(request_id, safe='')}/cancel",
-                {},
-                5.0,
-            )
-        except Exception:
-            logger.warning("取消沙箱请求失败：%s", request_id, exc_info=True)
-            return False
-        return status == 200 and bool(data.get("cancelled"))
+        path = f"/v1/exec/{quote(request_id, safe='')}/cancel"
+        for attempt in range(1, _CANCEL_ATTEMPTS + 1):
+            try:
+                status, data = await self._request(
+                    "POST", path, {}, _CANCEL_TIMEOUT_SEC
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 网络/协议异常都可重试
+                logger.warning(
+                    "取消沙箱请求失败（第 %s/%s 次）：%s（%s）",
+                    attempt,
+                    _CANCEL_ATTEMPTS,
+                    request_id,
+                    exc,
+                )
+            else:
+                if status == 200:
+                    return bool(data.get("cancelled"))
+                logger.warning(
+                    "取消沙箱返回非 200（第 %s/%s 次）：%s status=%s",
+                    attempt,
+                    _CANCEL_ATTEMPTS,
+                    request_id,
+                    status,
+                )
+            if attempt < _CANCEL_ATTEMPTS:
+                await asyncio.sleep(_RETRY_BACKOFF_SEC * attempt)
+        logger.error(
+            "取消沙箱已放弃：%s（%s 次尝试均失败，容器可能仍在运行）",
+            request_id,
+            _CANCEL_ATTEMPTS,
+        )
+        return False
 
     async def acquire_quota(
         self,

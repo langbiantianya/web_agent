@@ -788,6 +788,28 @@ def _openai_spec_for(spec: ToolSpec) -> dict:
     return payload
 
 
+async def _disabled_tool_names() -> set[str]:
+    """读取「工具配置」里被管理员停用的工具名集合（审查 M5）。
+
+    保存期（管理端创建/修改 Agent 与工作流 override）已经拒绝绑定停用工具，
+    但直写库或历史脏数据仍可能绕过 API。运行期这里是第二道：模型清单展开
+    （:func:`build_openai_tools`）与实际执行（:func:`execute_tool`）都过一遍
+    同一个集合。
+
+    读库失败时记 warning 并按「没有停用项」处理（不让一次数据库抖动把所有
+    工具调用变成「已停用」；停用本身是纵深防御，主链路依赖的亦是同一个库）。
+    """
+    from app.config.db import SessionLocal
+    from app.repo.tool_setting_repo import tool_setting_repo
+
+    try:
+        async with SessionLocal() as db:
+            return await tool_setting_repo.disabled_names(db)
+    except Exception:  # noqa: BLE001 - 配置读取失败不应让工具调用崩掉
+        logger.warning("读取工具停用配置失败，本次按未停用处理", exc_info=True)
+        return set()
+
+
 async def build_openai_tools(
     names: list[str] | None, tenant_id: str = "default"
 ) -> list[dict] | None:
@@ -810,6 +832,8 @@ async def build_openai_tools(
     """
     if not names:
         return None
+    # 管理员在「工具配置」里停用的工具不展开给模型（审查 M5）。
+    disabled = await _disabled_tool_names()
     mcp_specs = await _mcp_openai_specs(names, tenant_id=tenant_id)
     specs: list[dict] = []
     for name in names:
@@ -817,6 +841,9 @@ async def build_openai_tools(
             # 脏数据（V3.2 之前的 function schema）：读路径已经宽容过，
             # 运行期也必须宽容——这里抛出去会让整个节点失败。
             logger.warning("跳过非法工具配置：%r", name)
+            continue
+        if name in disabled:
+            logger.warning("跳过已停用的工具：%s", name)
             continue
         if is_mcp_name(name):
             spec = mcp_specs.get(name)
@@ -909,6 +936,11 @@ async def execute_tool(
     if allowed is not None and name not in allowed:
         return await _screen_and_return(
             False, f"工具「{name}」不在本 Agent 的授权列表里，不能调用。", name
+        )
+    # 运行期兜底：被管理员停用的工具即使出现在白名单里也不执行（审查 M5）。
+    if name in await _disabled_tool_names():
+        return await _screen_and_return(
+            False, f"工具「{name}」已被管理员停用，不能调用。", name
         )
     if is_mcp_name(name):
         # MCP 分支：名字 → 服务器 → tools/call（§21.9）。白名单已经校验过。

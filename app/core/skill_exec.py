@@ -181,8 +181,10 @@ async def _load_script(
     from app.repo.skill_repo import skill_repo
 
     skill = await skill_repo.get_by_code(db, code)
-    if skill is None:
-        raise SkillExecError(f"技能「{code}」不存在。")
+    if skill is None or not bool(skill.enabled):
+        # 审查 M6：停用的技能与 read_skill_body / read_skill_resource 同口径，
+        # 脚本也不允许执行。
+        raise SkillExecError(f"技能「{code}」不存在或已停用。")
     row = await skill_repo.get_resource(db, skill.id, path)
     if row is None:
         raise SkillExecError(f"技能「{code}」里没有资源「{path}」。")

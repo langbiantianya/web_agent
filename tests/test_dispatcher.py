@@ -222,7 +222,9 @@ async def test_saturation_returns_503():
     try:
         first = asyncio.create_task(client.post("/v1/exec", json=_payload()))
         await asyncio.sleep(0.1)
-        second = await client.post("/v1/exec", json=_payload())
+        # 第二个请求换一个 request_id：这里要测的是并发容量，不是幂等去重
+        # （审查 M10 起同一 request_id 会被合并/复用结果）。
+        second = await client.post("/v1/exec", json=_payload(request_id="req-2"))
         assert second.status_code == 503
         assert second.json()["error_code"] == "sandbox_capacity"
         response = await first

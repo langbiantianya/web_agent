@@ -2,13 +2,14 @@
 
 ## 这里钉住的命题
 
-1. **被 SIGKILL 杀掉 ≠ 脚本跑完了**。退出码是 ``-9``（POSIX 的信号表示）或
-   ``137``（``128+9`` 的容器惯例）时，这次执行是 ``LIMITED``，不是 ``COMPLETED``
-   ——不然模型看到的就是一句没头没尾的 ``exit_code: -9``。
+1. **只有 cgroup 的 ``oom_kill`` 计数上涨才判 OOM（审查 M2）**：退出码
+   ``-9``（POSIX 的信号表示）或 ``137``（``128+9`` 的容器惯例）单独出现时，
+   可能是脚本自己 ``sys.exit(137)`` 或 shell 传上来的，不能一律判 ``LIMITED``；
+   没有计数佐证就保留原退出码按 ``COMPLETED`` 上报。
 2. **正常退出的非零码不能被误判**：脚本自己 ``exit 3`` 仍然是 ``COMPLETED``。
 3. **超时不能被误判成 OOM**：超时是我们自己杀的，状态是 ``TIMEOUT``。
 4. **输出超限有自己的话术**：它是 ``LIMITED``，但原因不是内存。
-5. **cgroup 的 ``oom_kill`` 计数是佐证**：计数涨了就敢说「确实超了内存」。
+5. **读不到计数时不判 OOM**：宁可保留原退出码，也不把普通失败误报成资源超限。
 
 ## 为什么 SIGKILL 那条在 Windows 上跳过
 
@@ -166,30 +167,29 @@ def test_set_oom_score_adj_really_takes_effect():
 # --------------------------------------------------------------- 判定本身
 
 
-async def test_exit_137_is_limited(stub):
-    """退出码 137（128+9）→ ``LIMITED``，不是 ``COMPLETED``。
+async def test_exit_137_without_oom_marker_is_completed(stub):
+    """退出码 137 但没有 OOM 计数佐证 → 保留原退出码报 ``COMPLETED``（审查 M2）。
 
-    这条**在所有平台都成立**：``exit 137`` 就是退出码 137。而脚本自己
-    ``exit 137`` 在容器里通常意味着「里面那层被 SIGKILL 了」（shell 把
-    ``128+信号号`` 传了上来）。
+    ``raise SystemExit(137)`` 根本没被 SIGKILL；以前一律判 ``LIMITED`` 并抹成
+    ``exit_code=-1``，模型无法区分脚本自己失败与资源超限。
     """
     resp = await _exec(stub, content="raise SystemExit(137)")
-    assert resp.status == studio_pb2.EXEC_STATUS_LIMITED
-    assert resp.exit_code == -1
-    assert "SIGKILL" in resp.error
+    assert resp.status == studio_pb2.EXEC_STATUS_COMPLETED
+    assert resp.exit_code == 137
+    assert resp.error == ""
 
 
 @pytest.mark.skipif(not IS_POSIX, reason="信号语义是 POSIX 的")
-async def test_sigkilled_script_is_limited(stub):
-    """脚本被 SIGKILL 杀掉 → ``LIMITED`` + 说明文字。
+async def test_sigkilled_script_without_oom_marker_is_completed(stub):
+    """脚本被 SIGKILL（无 OOM 计数上涨）→ 按原退出码 ``-9`` 报 ``COMPLETED``。
 
-    判定之前这里是 ``COMPLETED`` + ``exit_code=-9``：模型完全看不出
-    「这个脚本是被资源限制干掉的」，只会当成脚本自己崩了。
+    ``RLIMIT_CPU`` 触发 SIGKILL、或脚本自己 kill 自己都会是这种形状；只有
+    cgroup ``oom_kill`` 计数上涨才说明真的是内存超限。
     """
     resp = await _exec(stub, content=_SIGKILL_SCRIPT)
-    assert resp.status == studio_pb2.EXEC_STATUS_LIMITED
-    assert resp.exit_code == -1
-    assert "SIGKILL" in resp.error
+    assert resp.status == studio_pb2.EXEC_STATUS_COMPLETED
+    assert resp.exit_code == -9
+    assert resp.error == ""
 
 
 async def test_normal_nonzero_exit_is_still_completed(stub):
@@ -223,8 +223,8 @@ async def test_output_overflow_keeps_its_own_reason(stub):
     assert "OOM" not in resp.error
 
 
-async def test_oom_counter_turns_the_message_certain(monkeypatch):
-    """cgroup 的 ``oom_kill`` 计数涨了 → 说明文字里敢写「确实超了内存」。
+async def test_oom_counter_rise_turns_result_into_limited(monkeypatch):
+    """cgroup 的 ``oom_kill`` 计数上涨 → 判 OOM：``LIMITED`` + 确定说明。
 
     这里把计数读出来模拟成「涨了」——真的 OOM 要在容器里才测得到
     （主设计 §22.14.4 的实测记录）。
@@ -240,11 +240,12 @@ async def test_oom_counter_turns_the_message_certain(monkeypatch):
         language="python", content="raise SystemExit(137)"
     )
     assert outcome.status == "limited"
+    assert outcome.exit_code == -1
     assert "OOM killer" in outcome.error
 
 
-async def test_without_counter_the_message_stays_hedged(monkeypatch):
-    """读不到计数时，说明文字要留余地——不能把「脚本自杀」说成「超了内存」。"""
+async def test_without_counter_is_not_misreported_as_oom(monkeypatch):
+    """读不到 cgroup 计数时不判 OOM——保留真实退出码，不把脚本失败说成超内存。"""
     import services.studio.executor as executor_mod
 
     monkeypatch.setattr(
@@ -254,5 +255,6 @@ async def test_without_counter_the_message_stays_hedged(monkeypatch):
     outcome = await runner.run(
         language="python", content="raise SystemExit(137)"
     )
-    assert outcome.status == "limited"
-    assert "多半是内存超出容器限额" in outcome.error
+    assert outcome.status == "completed"
+    assert outcome.exit_code == 137
+    assert outcome.error == ""

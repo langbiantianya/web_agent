@@ -60,7 +60,8 @@ class ExecSpec:
         timeout_ms: 执行时限（毫秒）。
         image: 镜像**目录名**（不是完整 ref）；空 = 默认镜像。只有 isolated
             档会用它，fast 档忽略。
-        request_id: 调用方的追踪键；dispatcher 用它做标签/幂等（审计用）。
+        request_id: 调用方的追踪键，同时是**幂等键**：studio 与 dispatcher 都按
+            它在窗口内去重/合并，重复提交不会产生两次执行（审计也用它）。
         traceparent: W3C 链路上下文。
     """
 

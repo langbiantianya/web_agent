@@ -91,23 +91,42 @@ class ConversationRepo:
         )
         return list(await db.scalars(stmt))
 
-    async def lock_for_user(
+    async def claim_active_run(
         self,
         db: AsyncSession,
         conv_id: int,
         tenant_id: str,
         user_id: str,
-    ) -> Conversation | None:
-        """以 owner 条件加行锁，串行化同一会话的并发发送。"""
-        return await db.scalar(
-            sa.select(Conversation)
+        run_id: int,
+    ) -> bool:
+        """原子抢占会话的「活跃 run 占位」（审查 M1）。
+
+        判定与写入由数据库在同一条条件 UPDATE 里完成：只有 ``active_run_id``
+        仍为空且归属匹配时才会命中。SQLite 没有行锁、MySQL/PG 上请求级事务的
+        读快照也可能早于并发请求的提交——「先查后写」堵不住窗口，这里不依赖
+        任何读快照，跨三种方言语义一致。
+
+        Args:
+            db: 请求级 AsyncSession（不在这里提交，事务由调用方收口）。
+            conv_id: 会话 id。
+            tenant_id: 当前租户。
+            user_id: 当前用户（会话 owner）。
+            run_id: 要占位的 run id。
+
+        Returns:
+            True 表示抢占成功；False 表示已有别的 run 占着该会话。
+        """
+        result = await db.execute(
+            sa.update(Conversation)
             .where(
                 Conversation.id == conv_id,
                 Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
+                Conversation.active_run_id.is_(None),
             )
-            .with_for_update()
+            .values(active_run_id=run_id)
         )
+        return bool(result.rowcount)
 
     async def get_summary_state(
         self, db: AsyncSession, conv_id: int

@@ -35,6 +35,8 @@ from app.models.workflow import Workflow
 from scripts import conversation_owner_tools as tools
 
 #: 升级前的 conversation 表：``owner_user_id`` 可空，另有旧的 ``user_id`` 列。
+#: ``active_run_id`` 是 0030 新增的 ORM 列（审查 M1），保持可空以兼容旧库；
+#: 这张表模拟的是「归属字段尚未收紧」的存量库，不是 0030 之前的库。
 LEGACY_CONVERSATION_DDL = """
 CREATE TABLE conversation (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,6 +49,7 @@ CREATE TABLE conversation (
     status VARCHAR(16) NOT NULL,
     context_summary TEXT,
     context_summary_upto_id BIGINT,
+    active_run_id BIGINT,
     owner_assigned_at DATETIME,
     owner_assigned_by VARCHAR(64),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,

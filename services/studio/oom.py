@@ -4,8 +4,11 @@
 
 「脚本被 OOM killer 杀掉」这件事有**两半**，必须放在一起看：
 
-1. **判定**：退出码是 ``-9`` 或 ``137`` 时，这次执行不是「脚本跑完了」，而是
-   「被资源限制杀掉了」——契约里是 ``LIMITED``，而不是 ``COMPLETED``。
+1. **判定**：退出码是 ``-9`` 或 ``137`` **且**执行期间 cgroup 的
+   ``oom_kill`` 计数上涨时，才认定被 OOM killer 杀掉——契约里是
+   ``LIMITED``。只有退出码没有计数佐证时（例如脚本自己 ``sys.exit(137)``、
+   或 ``RLIMIT_CPU`` 触发 SIGKILL），保留原退出码按 ``COMPLETED`` 上报，
+   不能把普通失败误报成资源超限（审查 M2）。
 2. **自保**：让 OOM killer **优先杀脚本**，而不是 studio 自己。
 
 第 2 件事不做，第 1 件事基本不会发生——被杀的会是 studio 容器本身，调用方拿到的
@@ -26,14 +29,15 @@
 
 容器运行时（``docker inspect``）报的 ``ExitCode=137`` 就是后一种。
 
-## 佐证信号：cgroup 的 ``oom_kill`` 计数
+## 判定信号：cgroup 的 ``oom_kill`` 计数
 
 退出码只能说明「被 SIGKILL 了」，说明不了「为什么」。cgroup v2 的
 ``/sys/fs/cgroup/memory.events`` 里有 ``oom_kill`` 计数——**执行期间它涨了**，
-就说明确实是 OOM killer 干的。
+才说明确实是 OOM killer 干的：只有这时才判 ``LIMITED``。
 
-这个信号是**佐证**，不是前提：读不到（没有 cgroup v2、权限不够）时照样按退出码
-判定，只是说明文字里不带「确实超了内存」这层确信。
+读不到（没有 cgroup v2、权限不够）时**不判 OOM**，按原退出码报 ``COMPLETED``。
+代价是这类环境里真实 OOM 无法被识别为 ``LIMITED``；生产 Linux 容器要求能读到
+cgroup v2 计数（部署前冒烟项）。
 """
 
 from __future__ import annotations
@@ -83,7 +87,8 @@ def read_oom_kill_count() -> int | None:
     """读 cgroup v2 的 ``memory.events`` 里的 ``oom_kill`` 计数。
 
     读不到就返回 ``None``——不是所有环境都有 cgroup v2，权限也可能不够。
-    判定不依赖它（§13.2 的判定依据是退出码）。
+    读不到时 OOM 判定为 False（审查 M2：宁可把 SIGKILL 按原退出码报，也不
+    把普通 137 退出误报成资源超限）。
 
     Returns:
         ``oom_kill`` 计数；读不到时是 ``None``。
@@ -126,7 +131,8 @@ def describe_sigkill(returncode: int, oom_confirmed: bool) -> str:
 
     Args:
         returncode: 原始退出码。
-        oom_confirmed: cgroup 是否记录到了 OOM kill。
+        oom_confirmed: cgroup 是否记录到了 OOM kill。执行器只在计数上涨时
+            才把结果判成 ``LIMITED`` 并调用这里（``oom_confirmed=True``）。
 
     Returns:
         说明文字。

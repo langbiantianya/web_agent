@@ -158,6 +158,15 @@ class RunRepo:
                 finished_at=utcnow(),
             )
         )
+        # 与终态写入同一事务解除会话的活跃 run 占位（审查 M1）。按
+        # ``active_run_id = run_id`` 条件清空：只清自己占的那一格，不会误伤
+        # 别的 run；即使本次 UPDATE 没命中（run 已终态），把残留占位清掉也是
+        # 幂等且正确的。
+        await db.execute(
+            sa.update(Conversation)
+            .where(Conversation.active_run_id == run_id)
+            .values(active_run_id=None)
+        )
         await db.commit()
         return bool(result.rowcount)
 

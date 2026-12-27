@@ -137,6 +137,14 @@ class DispatcherConfig:
             raise DispatcherConfigError(f"端口不合法：{self.port}")
         if self.max_inflight <= 0:
             raise DispatcherConfigError("DISPATCHER_MAX_INFLIGHT 必须大于 0")
+        # 审查 M9：上限 ≤ 0 会让请求时限被压成 1ms（每次都超时），必须在启动期
+        # 就拒绝，而不是表现为「所有执行都超时」。
+        if self.max_timeout_ms <= 0:
+            raise DispatcherConfigError("DISPATCHER_MAX_TIMEOUT_MS 必须大于 0")
+        if self.startup_budget_ms <= 0:
+            raise DispatcherConfigError("DISPATCHER_STARTUP_BUDGET_MS 必须大于 0")
+        if self.max_body_bytes <= 0:
+            raise DispatcherConfigError("DISPATCHER_MAX_BODY_BYTES 必须大于 0")
         if not self.images:
             raise DispatcherConfigError(
                 "DISPATCHER_IMAGES 不能为空——没有任何镜像目录，isolated 起不来"
