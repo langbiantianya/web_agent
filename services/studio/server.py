@@ -81,6 +81,23 @@ FAILURE_ISOLATED_UNAVAILABLE = "isolated_unavailable"
 FAILURE_CAPABILITY_MISSING = "capability_missing"
 FAILURE_IMAGE_UNKNOWN = "image_unknown"
 
+# 共享配额准入的两种失败（S6）：配额确实超限 vs 准入组件不可用。
+QUOTA_EXCEEDED = "quota_exceeded"
+QUOTA_UNAVAILABLE = "quota_unavailable"
+
+
+def _quota_error_code(exc: Exception) -> str:
+    """把准入异常归类为 ``quota_exceeded`` 或 ``quota_unavailable``。
+
+    只有明确的 ``quota_exceeded`` 才算配额超限；其余（不可达、超时、协议
+    异常、未知错误）一律按「准入不可用」处理，避免把服务故障谎报成配额超限。
+    """
+    code = str(getattr(exc, "code", "") or "")
+    if not code:
+        text = str(exc)
+        code = text.split(":", 1)[0].strip() if ":" in text else ""
+    return QUOTA_EXCEEDED if code == QUOTA_EXCEEDED else QUOTA_UNAVAILABLE
+
 
 def _requested_profile(value: int) -> str:
     """proto 枚举 → 我们的档位名；``UNSPECIFIED`` 返回空串（沿用服务端路由）。"""
@@ -209,7 +226,8 @@ class StudioService(studio_pb2_grpc.StudioServicer):
                 ``None``——那时走 isolated 档的技能会拿到明确的
                 ``FAILED_PRECONDITION``，不会悄悄退回 ``fast`` 档。
             admission_runtime: 跨实例配额控制面。通常与 isolated runtime 是
-                同一个 dispatcher 客户端，也可用于 fast 档准入。
+                同一个 dispatcher 客户端；只用于 ``isolated`` 档准入——fast
+                档不依赖它，准入组件不可用时 isolated 档降级为本地限额。
         """
         self.config = config
         # 两个档位（§2.4）。isolated 档的容器运行时**默认没有部署**——它是一份
@@ -391,35 +409,10 @@ class StudioService(studio_pb2_grpc.StudioServicer):
         started = time.monotonic()
         quota_lease_id = ""
         try:
-            acquire_quota = getattr(self._admission_runtime, "acquire_quota", None)
-            if acquire_quota is not None:
-                remaining_for_reservation = max(
-                    1, int(max(0.0, deadline - time.monotonic()) * 1000)
+            if profile == PROFILE_ISOLATED:
+                quota_lease_id = await self._acquire_isolated_quota(
+                    request, context, profile=profile, deadline=deadline
                 )
-                try:
-                    quota_lease_id = await acquire_quota(
-                        tenant_id=(
-                            getattr(request, "tenant_id", "default") or "default"
-                        ),
-                        skill=request.skill,
-                        cost=_reservation_cost(
-                            self.config,
-                            profile=profile,
-                            timeout_ms=remaining_for_reservation,
-                        ),
-                        lease_ms=max(
-                            60_000,
-                            (request.timeout_ms or self.config.max_timeout_ms)
-                            + self.config.isolated_startup_budget_ms
-                            + 60_000,
-                        ),
-                    )
-                except Exception as exc:
-                    self.metrics.failed_total.inc(reason="quota_exceeded")
-                    await context.abort(
-                        grpc.StatusCode.RESOURCE_EXHAUSTED,
-                        f"quota_exceeded: {exc}",
-                    )
             remaining_ms = int(max(0.0, deadline - time.monotonic()) * 1000)
             if remaining_ms <= 0:
                 outcome = _timeout_outcome("排队时间已耗尽执行时限")
@@ -557,6 +550,60 @@ class StudioService(studio_pb2_grpc.StudioServicer):
         )
 
     # ------------------------------------------------------------- 内部
+
+    async def _acquire_isolated_quota(
+        self, request, context, *, profile: str, deadline: float
+    ) -> str:
+        """为 isolated 档申请跨实例配额租约，与执行解耦。
+
+        - 配额确实超限（``quota_exceeded``）→ ``RESOURCE_EXHAUSTED`` + 计失败；
+        - 准入组件不可用（``quota_unavailable``）→ fail-open 到本地限额继续
+          执行并记 warning，绝不谎报配额超限，也不阻塞 fast 档。
+
+        Returns:
+            租约 id；没有准入组件或准入不可用时返回空串。
+        """
+        acquire_quota = getattr(self._admission_runtime, "acquire_quota", None)
+        if acquire_quota is None:
+            return ""
+        remaining_for_reservation = max(
+            1, int(max(0.0, deadline - time.monotonic()) * 1000)
+        )
+        try:
+            return await acquire_quota(
+                tenant_id=(
+                    getattr(request, "tenant_id", "default") or "default"
+                ),
+                skill=request.skill,
+                cost=_reservation_cost(
+                    self.config,
+                    profile=profile,
+                    timeout_ms=remaining_for_reservation,
+                ),
+                lease_ms=max(
+                    60_000,
+                    (request.timeout_ms or self.config.max_timeout_ms)
+                    + self.config.isolated_startup_budget_ms
+                    + 60_000,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - 准入失败必须分类处理
+            code = _quota_error_code(exc)
+            if code == QUOTA_EXCEEDED:
+                self.metrics.failed_total.inc(reason=QUOTA_EXCEEDED)
+                await context.abort(
+                    grpc.StatusCode.RESOURCE_EXHAUSTED,
+                    f"{QUOTA_EXCEEDED}: {exc}",
+                )
+            logger.warning(
+                "共享配额准入不可用，降级为本地限额继续执行：profile=%s "
+                "skill=%s code=%s err=%s",
+                profile,
+                request.skill,
+                QUOTA_UNAVAILABLE,
+                exc,
+            )
+            return ""
 
     def _resolve_profile(self, skill: str, requested: str) -> str:
         """请求档位 → 实际档位（§2.4、§14.3）。

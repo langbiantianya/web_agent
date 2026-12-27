@@ -192,6 +192,7 @@ def register(app: Any) -> None:
                 db,
                 resource_type="super_admin_account",
                 row=account,
+                actor_kind=principal.kind,
                 actor_id=principal.principal_id,
                 actor_username=principal.username,
             )

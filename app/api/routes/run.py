@@ -13,6 +13,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.api.deps import CurrentUserDep, DbSession, ResumeFrom
 from app.config.settings import settings
+from app.core.checkpoint import delete_thread
 from app.core.errors import ConflictError, GoneError, NotFoundError
 from app.core.orchestrator import get_orchestrator
 from app.core.run_hub import RunEventDTO, get_hub
@@ -106,6 +107,12 @@ async def cancel_run(
             run.last_seq or 0,
             "取消请求：run 已不在运行中",
         )
+        if run.status == RunStatus.WAITING.value:
+            # run 停在审批节点上：那条待审批记录也要一起作废，暂停点也要删掉。
+            # 否则审批超时巡检会把审批收口并试图恢复这条已被取消的 run——
+            # 取消被静默吞掉，run 还会继续烧 token。
+            await run_approval_repo.cancel_pending(db, run_id)
+            await delete_thread(run_id)
         return CancelOut(run_id=run_id, status=RunStatus.CANCELLED.value, cancelled=True)
 
     return CancelOut(run_id=run_id, status="cancelling", cancelled=True)
@@ -170,6 +177,32 @@ async def _await_waiting(
         await asyncio.sleep(0.05)
 
 
+async def _decided_conflict(
+    db, approval_id: int, username: str
+) -> ConflictError:
+    """审批没决策成时给出不误导的 409 原因。
+
+    同一审批人重复投票与「已被别人收口」是两回事：前者该告诉他别再投了，
+    后者才是「已被决策过」。``decide`` 对两种情况都返回 ``None``，所以靠
+    「这个人投过票没有」来区分。
+    """
+    if await run_approval_repo.has_voted(db, approval_id, username):
+        return ConflictError("同一审批人不可对同一条审批重复投票")
+    return ConflictError("该审批已被其他审批人决策")
+
+
+async def _no_pending_approval_conflict(
+    db, run_id: int, username: str, fallback: str
+) -> ConflictError:
+    """没有待审批项时的 409：同样区分「本人已投过」与「已被别人收口」。"""
+    latest = await run_approval_repo.latest_for_run(db, run_id)
+    if latest is not None and await run_approval_repo.has_voted(
+        db, latest.id, username
+    ):
+        return ConflictError("同一审批人不可对同一条审批重复投票")
+    return ConflictError(fallback)
+
+
 @router.post("/{run_id}/approval", response_model=ApprovalDecisionOut)
 async def submit_approval(
     run_id: int,
@@ -210,8 +243,9 @@ async def submit_approval(
     # 只有「压根没有待审批记录」才直接拒：那说明这个 run 真的不在审批点上。
     approval = await run_approval_repo.get_pending(db, run_id)
     if approval is None:
-        raise ConflictError(
-            f"run 当前状态是 {run.status}，没有待审批项（可能已被决策过）"
+        raise await _no_pending_approval_conflict(
+            db, run_id, user.username,
+            f"run 当前状态是 {run.status}，没有待审批项（可能已被其他审批人决策）",
         )
     if run.status != RunStatus.WAITING.value:
         run = await _await_waiting(
@@ -226,18 +260,25 @@ async def submit_approval(
         # 过期，再去读它的字段会触发同步 IO，在异步会话里直接炸。）
         approval = await run_approval_repo.get_pending(db, run_id)
         if approval is None:
-            raise ConflictError("该 run 没有待审批项（可能已被决策过）")
+            raise await _no_pending_approval_conflict(
+                db, run_id, user.username,
+                "该 run 没有待审批项（可能已被其他审批人决策）",
+            )
 
     # 用户审批人身份只来自当前会话，请求体不能指定其他人。
     decided_by = user.username
+    approval_id = approval.id
     decided = await run_approval_repo.decide(
-        db, approval.id, body.approved, body.comment, decided_by
+        db, approval_id, body.approved, body.comment, decided_by
     )
     if decided is None:
-        # 并发提交：条件更新没命中，说明另一个请求已经决策过了。
-        # 这里必须拦住——放行就会拉起第二个恢复任务，两个任务并发驱动同一条
-        # LangGraph thread，审批后的节点会跑两遍。
-        raise ConflictError("该审批已被决策过")
+        # 两种「没决策成」要分开说清楚：
+        # - 同一审批人重复投票（撞 uk_approval_voter）：告诉他别再投了；
+        # - 审批已被别人收口（条件更新没命中）：这才是「已被决策过」。
+        # 过去两者都报「该审批已被决策过」，用户会以为是别人抢先了。
+        # 并发提交必须拦住——放行就会拉起第二个恢复任务，两个任务并发驱动
+        # 同一条 LangGraph thread，审批后的节点会跑两遍。
+        raise await _decided_conflict(db, approval_id, decided_by)
 
     await get_hub().emit(
         run_id,

@@ -17,6 +17,11 @@ from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
+from app.core.admin_access import (
+    can_access_page,
+    can_access_resource as _can_access_resource,
+    can_show_component,
+)
 from app.models.admin_control import (
     AdminSession,
     AdminUiPreference,
@@ -30,7 +35,6 @@ from services.admin_web.accounts import (
     verify_session_csrf,
 )
 from services.admin_web.db import AdminSessionLocal
-from services.admin_web.registry import can_access_page, can_show_component
 from services.admin_web.security import (
     clear_admin_cookies,
     clear_super_admin_cookies,
@@ -232,12 +236,34 @@ def json_object(value: object) -> dict:
     return parsed
 
 
+async def can_access_resource(
+    db,
+    principal: AdminPrincipal,
+    *,
+    page_code: str,
+    component_code: str = "",
+    write: bool = False,
+) -> bool:
+    """管理面资源访问的**唯一**判定入口（实现见 :mod:`app.core.admin_access`）。
+
+    这里只做一层转发：判定口径放在 core，遗留的 FastAPI 层也调同一份，
+    两套管理面 API 不会各答各的。
+    """
+    return await _can_access_resource(
+        db,
+        principal,
+        page_code=page_code,
+        component_code=component_code,
+        write=write,
+    )
+
+
 async def can_edit_resource(
     db, principal: AdminPrincipal, *, page_code: str, component_code: str
 ) -> bool:
-    """同时检查页面可见性与写组件权限。"""
-    return await can_access_page(db, principal, page_code) and await can_show_component(
-        db, principal, page_code, component_code
+    """同时检查页面可见性与写组件权限（:func:`can_access_resource` 的写口径）。"""
+    return await can_access_resource(
+        db, principal, page_code=page_code, component_code=component_code, write=True
     )
 
 
@@ -257,5 +283,6 @@ __all__ = [
     "as_bool",
     "csv_list",
     "json_object",
+    "can_access_resource",
     "can_edit_resource",
 ]

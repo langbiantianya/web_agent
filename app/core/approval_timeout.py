@@ -13,15 +13,21 @@ from app.config.db import SessionLocal
 from app.config.settings import settings
 from app.core.run_hub import get_hub
 from app.models.base import utcnow
-from app.models.enums import EventType
+from app.models.enums import EventType, RunStatus
 from app.repo.run_approval_repo import run_approval_repo
+from app.repo.run_repo import run_repo
 
 logger = logging.getLogger(__name__)
 _task: asyncio.Task | None = None
 
 
 async def expire_due_approvals(limit: int = 100) -> int:
-    """收口一批到期审批并触发对应 run 恢复。"""
+    """收口一批到期审批并触发对应 run 恢复。
+
+    **收口前先看 run 还在不在等人审批**：用户在审批等待期间点了「停止」，
+    run 已经是终态——这时既不该收口那条审批，也不该再把 run 拉起来。取消与
+    超时恢复互相校验，才不会把用户的取消静默吞掉。
+    """
     from app.core.orchestrator import get_orchestrator
 
     finalized = 0
@@ -31,6 +37,13 @@ async def expire_due_approvals(limit: int = 100) -> int:
         )
     for candidate in rows:
         async with SessionLocal() as db:
+            run = await run_repo.get_by_id(db, candidate.run_id)
+            if run is None or run.status != RunStatus.WAITING.value:
+                logger.info(
+                    "run %s 已不在等待审批（多半被取消了），跳过超时收口",
+                    candidate.run_id,
+                )
+                continue
             approved = candidate.timeout_action == "approve"
             row = await run_approval_repo.finalize_timeout(
                 db, candidate.id, approved

@@ -47,6 +47,8 @@ from sqlalchemy.engine import Engine
 logger = logging.getLogger(__name__)
 
 #: 授予应用账号的权限集合：读 + 写 + 删。不含 DDL——应用账号本来也不该建表。
+#: 真正的授权口径在 :mod:`app.core.db_separation`（与权限域分离共用一份），
+#: 这里保留同名常量只为兼容旧引用。
 APP_ROLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE")
 
 
@@ -107,12 +109,17 @@ def owned_tables(bind) -> set[str]:
 def grant_app_role(bind, app_role: str, tables: set[str] | None = None) -> int:
     """把指定表上的读写权限授予应用账号。
 
-    ``tables`` 为 ``None`` 时表示「当前账号拥有的所有表」——**只应在明确知道
-    这些表都可以给应用账号时用**（管理端的敏感表不在其中）。生产路径一律
-    传**明确的新建表集合**。
+    ``tables`` 为 ``None`` 时表示「当前账号拥有的所有表」（管理域表除外）。
+    生产路径一律传**明确的新建表集合**。
 
     PG 的 ``GRANT`` 要求授权者是 owner 或持有 grant option，对别人的表授权
     会直接报错——所以这里只处理当前账号拥有的表。
+
+    **两个方言走同一份实现**（:func:`app.core.db_separation.grant_role_on_tables`）：
+    逐表授权、管理域表一律不授权、只读表只给 ``SELECT``。MySQL 曾经在这里
+    走库级授权（``GRANT ... ON `db`.*``），那等于把整个库（含超管口令摘要）
+    交给客户端账号——MySQL 的权限是各层级并集，逐表 ``REVOKE`` 也撤不掉库级
+    授权，所以它必须从一开始就不授。
 
     Args:
         bind: 已建立的连接。
@@ -123,57 +130,18 @@ def grant_app_role(bind, app_role: str, tables: set[str] | None = None) -> int:
         实际授权的表数量。
     """
     dialect = bind.dialect.name
-    if dialect == "postgresql":
-        return _grant_postgres(bind, app_role, tables)
-    if dialect == "mysql":
-        return _grant_mysql(bind, app_role)
-    # SQLite 单用户，没有账号隔离这回事。
-    return 0
+    if dialect not in {"postgresql", "mysql"}:
+        # SQLite 单用户，没有账号隔离这回事。
+        return 0
+    # 延迟导入：授权口径在 db_separation 模块里（与权限域分离共用同一份），
+    # 这里不提前拉进来——这个模块要在容器入口用，不能拖进业务依赖。
+    from app.core.db_separation import grant_role_on_tables
 
-
-def _grant_postgres(bind, app_role: str, tables: set[str] | None = None) -> int:
-    """PG：逐表授权（只授权当前账号拥有的表）。"""
-    owned = owned_tables(bind)
-    candidates = owned if tables is None else (owned & set(tables))
-    granted = 0
-    for table in sorted(candidates):
-        statement = (
-            "grant {privileges} on table {schema}.{table} to {role}"
-        ).format(
-            privileges=", ".join(APP_ROLE_PRIVILEGES),
-            schema=_quote_ident("public"),
-            table=_quote_ident(table),
-            role=_quote_ident(app_role),
-        )
-        bind.execute(text(statement))
-        granted += 1
-    if granted:
-        logger.info("已把 %s 张表的读写权限授予应用账号 %s", granted, app_role)
-    return granted
-
-
-def _grant_mysql(bind, app_role: str) -> int:
-    """MySQL：库级授权。
-
-    MySQL 的表级授权要求 ``GRANT OPTION``，通常拿不到；库级授权更实用。
-    失败只记日志——授权不是启动的硬前置。
-    """
-    database = bind.engine.url.database or ""
     try:
-        bind.execute(
-            text(
-                "grant {privileges} on `{database}`.* to {role}@'%'"
-            ).format(
-                privileges=", ".join(APP_ROLE_PRIVILEGES),
-                database=database,
-                role=app_role,
-            )
-        )
+        return grant_role_on_tables(bind, app_role, tables)
     except Exception:  # noqa: BLE001 - 授权失败不该让管理端起不来
         logger.exception("把读写权限授予应用账号 %s 失败", app_role)
         return 0
-    logger.info("已把库 %s 的读写权限授予应用账号 %s", database, app_role)
-    return 1
 
 
 def app_role_from_url(url: str) -> str:

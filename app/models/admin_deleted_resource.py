@@ -33,6 +33,13 @@ class AdminDeletedResource(Base):
     resource_type: Mapped[str] = mapped_column(sa.String(32), nullable=False)
     resource_code: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     # 撤销权限归属：只有发起删除的那个管理员能撤销。
+    #
+    # **必须带身份链类型**：``actor_id`` 是两张身份表各自从 1 开始的自增主键
+    # （``AdminUser.id`` 与 ``SuperAdminAccount.id``），只比裸整数会让两个不同
+    # 身份证号相同的人共享撤销权。比较口径是 ``(actor_kind, actor_id)``——与
+    # ``AdminUiPreference`` 的 ``(principal_kind, principal_id)``、审计的
+    # ``actor_kind`` 一致。
+    actor_kind: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)
     actor_id: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     actor_username: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     # 重建该行所需的全部字段。

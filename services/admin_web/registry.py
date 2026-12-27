@@ -1,4 +1,11 @@
-"""Ludic 页面/组件注册表与数据库 UI 权限绑定。"""
+"""Ludic 页面/组件注册表与数据库 UI 权限绑定。
+
+**判定逻辑不在这里**：``can_access_page`` / ``can_show_component`` /
+``can_access_resource`` 收在 :mod:`app.core.admin_access`——管理面的两套 API
+（``/admin/api/*`` 与遗留的 ``/api/*``）都要调它们，放在 core 才不会让
+``app/`` 反向依赖 ``services/``。这里只把判定函数原样转出，保持既有导入点
+可用。
+"""
 
 from __future__ import annotations
 
@@ -7,6 +14,10 @@ from dataclasses import dataclass, field
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin_access import (
+    can_access_page,
+    can_show_component,
+)
 from app.models.admin_control import (
     AdminComponentDefinition,
     AdminComponentPermission,
@@ -445,123 +456,6 @@ async def seed_registry(db: AsyncSession) -> None:
     await db.commit()
 
 
-async def _effective_page_permissions(
-    db: AsyncSession, *, page_code: str, tenant_id: str | None
-) -> list[tuple[str, str]]:
-    """读取 tenant override，缺失时回退全局绑定。"""
-    if tenant_id:
-        rows = list(
-            await db.scalars(
-                sa.select(AdminPagePermission).where(
-                    AdminPagePermission.page_code == page_code,
-                    AdminPagePermission.tenant_id == tenant_id,
-                )
-            )
-        )
-        if rows:
-            return [(row.object_name, row.action_name) for row in rows]
-    rows = list(
-        await db.scalars(
-            sa.select(AdminPagePermission).where(
-                AdminPagePermission.page_code == page_code,
-                AdminPagePermission.tenant_id.is_(None),
-            )
-        )
-    )
-    return [(row.object_name, row.action_name) for row in rows]
-
-
-async def _effective_component_permissions(
-    db: AsyncSession,
-    *,
-    page_code: str,
-    component_code: str,
-    tenant_id: str | None,
-) -> list[tuple[str, str]]:
-    """读取组件 tenant override，缺失时回退全局。"""
-    if tenant_id:
-        rows = list(
-            await db.scalars(
-                sa.select(AdminComponentPermission).where(
-                    AdminComponentPermission.page_code == page_code,
-                    AdminComponentPermission.component_code == component_code,
-                    AdminComponentPermission.tenant_id == tenant_id,
-                )
-            )
-        )
-        if rows:
-            return [(row.object_name, row.action_name) for row in rows]
-    rows = list(
-        await db.scalars(
-            sa.select(AdminComponentPermission).where(
-                AdminComponentPermission.page_code == page_code,
-                AdminComponentPermission.component_code == component_code,
-                AdminComponentPermission.tenant_id.is_(None),
-            )
-        )
-    )
-    return [(row.object_name, row.action_name) for row in rows]
-
-
-async def _permissions_allow(
-    db: AsyncSession,
-    principal: AdminPrincipal,
-    permissions: list[tuple[str, str]],
-    access_mode: str,
-) -> bool:
-    """按 all/any 规则检查权限；平台超级管理员直接允许。"""
-    if principal.is_platform_super_admin:
-        return True
-    if not permissions:
-        return False
-    checks = [
-        await casbin_service.can(
-            db,
-            user_id=principal.user_id or "",
-            tenant_id=principal.tenant_id or "default",
-            object_name=object_name,
-            action=action,
-        )
-        for object_name, action in permissions
-    ]
-    return all(checks) if access_mode == "all" else any(checks)
-
-
-async def can_access_page(
-    db: AsyncSession, principal: AdminPrincipal, code: str
-) -> bool:
-    """检查页面权限。"""
-    definition = await db.get(AdminPageDefinition, code)
-    if definition is None or not definition.enabled:
-        return False
-    permissions = await _effective_page_permissions(
-        db, page_code=code, tenant_id=principal.tenant_id
-    )
-    return await _permissions_allow(
-        db, principal, permissions, definition.access_mode
-    )
-
-
-async def can_show_component(
-    db: AsyncSession, principal: AdminPrincipal, page_code: str, component_code: str
-) -> bool:
-    """检查页面内组件显示权限。"""
-    definition = await db.get(
-        AdminComponentDefinition, (page_code, component_code)
-    )
-    if definition is None or not definition.enabled:
-        return False
-    permissions = await _effective_component_permissions(
-        db,
-        page_code=page_code,
-        component_code=component_code,
-        tenant_id=principal.tenant_id,
-    )
-    return await _permissions_allow(
-        db, principal, permissions, definition.access_mode
-    )
-
-
 async def visible_pages(
     db: AsyncSession, principal: AdminPrincipal
 ) -> list[AdminPageDefinition]:
@@ -581,3 +475,15 @@ async def visible_pages(
         if await can_access_page(db, principal, row.code):
             visible.append(row)
     return visible
+
+
+__all__ = [
+    "PAGE_SPECS",
+    "ComponentSpec",
+    "PageSpec",
+    "can_access_page",
+    "can_show_component",
+    "page_spec",
+    "seed_registry",
+    "visible_pages",
+]

@@ -351,6 +351,31 @@ def _isolate_module_db(_db_schema):
     yield
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _seed_admin_registry(_isolate_module_db):
+    """每个测试模块开始时下发管理面页面 / 组件注册表。
+
+    生产环境由管理端启动期的 ``seed_registry`` 下发（见
+    ``services/admin_web/app.py``）。测试里模块级清库会把注册表一并清掉，
+    而判定入口（``app.core.admin_access``）的判据就来自这张表——页面行不存在
+    会被判成「页面不可见」，读端点于是对所有人 404。
+
+    这里补上生产同款的下发，让「注册表有没有下发」不再由每个用例自己记得。
+    """
+    import asyncio
+
+    from services.admin_web.db import AdminSessionLocal
+    from services.admin_web.registry import seed_registry
+
+    async def _seed():
+        """下发注册表（幂等：已下发的绑定不会被重置）。"""
+        async with AdminSessionLocal() as db:
+            await seed_registry(db)
+
+    asyncio.run(_seed())
+    yield
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_db_file():
     """会话结束后删掉本进程的测试库，不在系统临时目录留垃圾。"""

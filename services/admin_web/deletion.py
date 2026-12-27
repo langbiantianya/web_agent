@@ -17,7 +17,9 @@
 
 - 快照只保存**重建该行所需**的字段，各资源类型的字段清单由
   :data:`SNAPSHOT_FIELDS` 显式声明（不反射整行，避免把无关列带进去）；
-- 快照表只由发起删除的管理员本人撤销（``actor_id`` 比对）；
+- 快照表只由发起删除的管理员本人撤销：比对 ``(actor_kind, actor_id)``
+  （``actor_id`` 在两张身份表里各自自增，只比整数会跨身份链碰撞），并且
+  租户级资源还要比对快照里的 ``tenant_id``；
 - 密文列按原样保存——它本来就是密文，与落在原表里风险相同；
 - 撤销窗口默认 30 分钟（:data:`UNDO_WINDOW_SECONDS`）。
 """
@@ -191,14 +193,21 @@ async def record_deletion(
     *,
     resource_type: str,
     row: Any,
+    actor_kind: str,
     actor_id: int | None,
     actor_username: str,
 ) -> AdminDeletedResource:
-    """在删除前登记一条快照，返回可供撤销的记录。"""
+    """在删除前登记一条快照，返回可供撤销的记录。
+
+    ``actor_kind`` 是主体所在的身份链（``oauth_admin`` / ``platform_super_admin``）：
+    ``actor_id`` 在两张身份表里各自从 1 开始，不带类型的话两个不同的人会撞上
+    同一个「删除人」。
+    """
     key_field = SNAPSHOT_KEYS.get(resource_type, "code")
     entry = AdminDeletedResource(
         resource_type=resource_type,
         resource_code=str(getattr(row, key_field, "") or ""),
+        actor_kind=actor_kind,
         actor_id=actor_id,
         actor_username=actor_username[:64],
         payload=snapshot_values(resource_type, row),
@@ -214,19 +223,27 @@ async def undo_deletion(
     db: AsyncSession,
     *,
     entry_id: int,
+    actor_kind: str,
     actor_id: int | None,
     actor_username: str,
+    tenant_id: str | None,
 ) -> tuple[str, str]:
     """按快照重建被删除的资源，返回 ``(资源类型, 资源编码)``。
 
+    归属判定用 ``(actor_kind, actor_id)`` 而不是裸整数：``actor_id`` 是
+    ``AdminUser`` 与 ``SuperAdminAccount`` 两张表各自的自增主键，只比整数会让
+    「租户管理员 #1」撤销「平台超管 #1」删的东西。此外，租户资源还要比对快照
+    里的 ``tenant_id`` 与主体当前租户——否则 A 租户的管理员可以撤销 B 租户的
+    删除、把 B 的资源复活。
+
     Raises:
-        UndoNotAvailable: 快照不存在、已过期、不是当前管理员删的，
+        UndoNotAvailable: 快照不存在、已过期、不是当前管理员删的、租户对不上，
             或目标编码已被占用（重建会撞唯一键）。
     """
     entry = await db.get(AdminDeletedResource, entry_id)
     if entry is None:
         raise UndoNotAvailable("snapshot_missing")
-    if entry.actor_id != actor_id:
+    if entry.actor_id != actor_id or (entry.actor_kind or "") != actor_kind:
         raise UndoNotAvailable("snapshot_not_owner")
     now = utcnow()
     if entry.expires_at is not None and entry.expires_at <= now:
@@ -234,6 +251,12 @@ async def undo_deletion(
         await db.commit()
         raise UndoNotAvailable("snapshot_expired")
     payload = dict(entry.payload or {})
+    # 只有快照里带 tenant_id 的资源才是租户级资源（agent / mcp_server）；
+    # llm_endpoint / workflow 没有租户列，super_admin_account 是平台级的。
+    if "tenant_id" in SNAPSHOT_FIELDS.get(entry.resource_type, ()):
+        snapshot_tenant = str(payload.get("tenant_id") or "")
+        if snapshot_tenant != str(tenant_id or ""):
+            raise UndoNotAvailable("snapshot_tenant_mismatch")
     code = str(payload.get("code") or "")
     if not code:
         raise UndoNotAvailable("snapshot_invalid")

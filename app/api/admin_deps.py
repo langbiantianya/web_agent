@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbSession, validate_origin
 from app.config.settings import settings
+from app.core.admin_access import can_access_resource
 from app.core.admin_auth import (
     AdminPrincipal,
     has_admin_session_cookie,
@@ -29,8 +30,29 @@ from app.core.admin_auth import (
     resolve_admin_request,
     verify_admin_csrf,
 )
-from app.core.admin_authz import casbin_service
 from app.core.errors import ForbiddenError, UnauthorizedError
+
+#: 旧层的「对象 / 动作」→ 新层的「页面 / 组件」映射。
+#:
+#: 页面与组件的绑定写在 ``services/admin_web/registry.py`` 的注册表里（默认
+#: 「读」组件配读权限、「写」组件配写权限）。这里只做一次翻译，让两套管理面
+#: API 落在**同一个**判定入口上——不多出一份口径。
+_RESOURCE_TARGETS: dict[tuple[str, str], tuple[str, str]] = {
+    ("agent", "read"): ("agents", "agent_table"),
+    ("agent", "write"): ("agents", "agent_editor"),
+    ("workflow", "read"): ("workflows", "workflow_table"),
+    ("workflow", "write"): ("workflows", "workflow_editor"),
+    ("skill", "read"): ("skills", "skill_table"),
+    ("skill", "write"): ("skills", "skill_editor"),
+    ("mcp", "read"): ("mcp", "mcp_table"),
+    ("mcp", "write"): ("mcp", "mcp_editor"),
+    ("mcp", "refresh"): ("mcp", "mcp_refresh"),
+    ("llm", "read"): ("llm", "llm_table"),
+    ("llm", "write"): ("llm", "llm_editor"),
+    ("audit", "read"): ("audit", "audit_table"),
+    ("oauth_provider", "read"): ("oauth_providers", "provider_table"),
+    ("oauth_provider", "manage"): ("oauth_providers", "provider_editor"),
+}
 
 
 async def admin_session(
@@ -112,21 +134,29 @@ OptionalAdminDep = Annotated[
 
 
 def permission_dependency(object_name: str, action: str):
-    """构造一个 Casbin object/action 权限依赖。"""
+    """构造一个 Casbin object/action 权限依赖。
+
+    **判定口径与管理面 JSON API 完全一致**：两套 API 都调
+    :func:`~app.core.admin_access.can_access_resource`，不再各答各的。
+
+    旧层用「对象 / 动作」表达权限，新层用「页面 / 组件」表达；这里的映射表把
+    前者翻译成后者——翻译一次，判定只有一份。
+    """
+    page_code, component_code = _RESOURCE_TARGETS[(object_name, action)]
 
     async def dependency(
         db: DbSession,
         principal: AdminDep,
     ) -> AdminPrincipal:
-        """平台超级管理员直接放行，OAuth 管理员执行 Casbin。"""
+        """平台超级管理员直接放行，OAuth 管理员执行同一份判定。"""
         if principal.is_platform_super_admin:
             return principal
-        if not await casbin_service.can(
+        if not await can_access_resource(
             db,
-            user_id=principal.user_id or "",
-            tenant_id=principal.tenant_id or settings.auth_default_tenant,
-            object_name=object_name,
-            action=action,
+            principal,
+            page_code=page_code,
+            component_code=component_code,
+            write=action != "read",
         ):
             raise ForbiddenError(
                 f"缺少权限 {object_name}.{action}"

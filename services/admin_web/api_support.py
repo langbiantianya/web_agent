@@ -23,7 +23,7 @@ from starlette.responses import JSONResponse
 from app.core.admin_auth import request_csrf_cookie
 from services.admin_web.accounts import verify_session_csrf
 from services.admin_web.common import (
-    can_edit_resource,
+    can_access_resource,
     origin_ok,
     tenant_id_of,
     with_auth,
@@ -115,6 +115,12 @@ async def authorize(
     返回 ``(db, principal, csrf_token)``。任何一步失败都抛 :class:`ApiError`，
     由调用点统一渲染。
 
+    **读路径也判权限**：读端点过去只做「已登录 + Origin」两步，``page_code``
+    传进来却从不使用——租户内的角色级读权限因此完全失效（只含 ``agent.read``
+    的角色照样能读到本租户全部 Agent 配置）。现在读写都走同一个判定入口
+    :func:`~services.admin_web.common.can_access_resource`：读判页面可见性，
+    写判页面 + 组件可见性。
+
     **写操作必须带 CSRF 令牌**：令牌从 ``X-CSRF-Token`` 头取，浏览器全程
     不参与——服务端持有会话 Cookie 与 CSRF 令牌，写请求由服务端代发。
     """
@@ -125,16 +131,19 @@ async def authorize(
     try:
         if not origin_ok(request):
             raise ApiError("invalid_origin", "请求来源无效", status_code=403)
-        if write:
-            # ``page_code`` 为空表示「权限要在知道资源类型之后才能判定」
-            # （撤销删除就是这样：先看快照是什么资源，再决定按哪张表的
-            # 写权限放行）。CSRF 仍然要校验——它与权限无关。
-            if page_code and not await can_edit_resource(
-                db, principal, page_code=page_code, component_code=component_code
-            ):
-                raise ApiError("not_found", "页面不可用", status_code=404)
-            if not await verify_api_csrf(db, request, principal):
-                raise ApiError("invalid_csrf", "CSRF 校验失败", status_code=403)
+        # ``page_code`` 为空表示「权限要在知道资源类型之后才能判定」
+        # （撤销删除就是这样：先看快照是什么资源，再决定按哪张表的
+        # 写权限放行）。CSRF 仍然要校验——它与权限无关。
+        if not await can_access_resource(
+            db,
+            principal,
+            page_code=page_code,
+            component_code=component_code,
+            write=write,
+        ):
+            raise ApiError("not_found", "页面不可用", status_code=404)
+        if write and not await verify_api_csrf(db, request, principal):
+            raise ApiError("invalid_csrf", "CSRF 校验失败", status_code=403)
         return db, principal, csrf
     except Exception:
         await db.close()

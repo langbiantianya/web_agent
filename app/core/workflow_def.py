@@ -98,7 +98,10 @@ class WorkflowNode(BaseModel):
     outputKey: str = Field(default="", max_length=64)
     # 审批节点上给审批人看的话；只有 type=approval 时才有意义
     prompt: str = Field(default="", max_length=2000)
-    # 会签人数；同一审批人只能投一票。
+    # 审批人数。**只支持 1**（见 ``_validate_node_shape`` 的说明）：每张审批单
+    # 的审批人只能是会话 owner，而 (approval_id, decided_by) 上有唯一约束——
+    # 第二个审批人不存在。会签（>1）凑不齐票，run 会永久停在 waiting 把会话
+    # 锁死，所以不在保存期承诺一个兑现不了的能力。
     requiredApprovals: int = Field(default=1, ge=1, le=20)
     # 0 表示不超时。超时动作默认驳回归属于 fail-closed。
     approvalTimeoutSec: int = Field(default=0, ge=0, le=30 * 24 * 3600)
@@ -147,6 +150,16 @@ class WorkflowNode(BaseModel):
         if self.approvalTimeoutAction not in {"reject", "approve"}:
             raise ValueError(
                 f"节点 {self.id} 的 approvalTimeoutAction 只支持 reject / approve"
+            )
+        if self.requiredApprovals != 1:
+            # 会签在当前权限模型下**结构上不可达**：投票人只能是被授权会话的
+            # 唯一 owner，而 (approval_id, decided_by) 上有唯一约束——第二个
+            # 审批人不存在。允许配置会签，就是允许保存一条永远凑不齐票、run
+            # 永久停在 waiting 的流程（会话此后每次发消息都会 409）。
+            # 直接拒绝，不再承诺兑现不了的能力。
+            raise ValueError(
+                f"节点 {self.id} 的 requiredApprovals 只支持 1："
+                "每条审批只有会话所有者本人可以决策，无法凑齐多人会签"
             )
         return self
 

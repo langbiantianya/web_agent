@@ -69,6 +69,7 @@ PG 的 ``REVOKE`` 要求执行者是**表的 owner**（或持有 grant option）
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -366,7 +367,7 @@ def revoke_role_on_tables(
 def grant_role_on_tables(
     bind,
     role: str,
-    tables: Iterable[str],
+    tables: Iterable[str] | None,
     *,
     privileges: Iterable[str] = CLIENT_ROLE_PRIVILEGES,
     include_sequences: bool = True,
@@ -379,17 +380,19 @@ def grant_role_on_tables(
     **管理域表一律拒绝授权**——哪怕调用方点名要。这是防呆：授权是本模块
     里唯一会把权限**给出去**的操作，管理域表在这里就该是死路。
 
+    ``tables`` 传 ``None`` 表示「当前账号拥有的所有表」（排除管理域表）。
+
     Returns:
         实际授权的表数量。
     """
     dialect = bind.dialect.name
     owned = list_owned_tables(bind)
+    if tables is None:
+        candidates = owned
+    else:
+        candidates = {name for name in tables if name in owned}
     targets = sorted(
-        {
-            name
-            for name in tables
-            if name in owned and not is_admin_domain_table(name)
-        }
+        name for name in candidates if not is_admin_domain_table(name)
     )
     if not targets:
         return 0
@@ -440,6 +443,94 @@ def grant_role_on_tables(
     return 0
 
 
+def _mysql_database_grantees(bind, role: str) -> list[str]:
+    """列出角色在**当前库**上持有库级授权的实际账号（含 host）。
+
+    ``information_schema.schema_privileges.grantee`` 形如 ``'webagent'@'%'``；
+    同一个用户名可能因不同 host 有多条（``'webagent'@'localhost'``、
+    ``'webagent'@'%'``），撤销时要逐条撤干净，不能只猜一个 host。
+    """
+    rows = bind.execute(
+        text(
+            "select distinct grantee from information_schema.schema_privileges "
+            "where table_schema = database()"
+        )
+    ).fetchall()
+    prefix = f"'{role}'@"
+    return sorted(
+        {str(row[0]) for row in rows if str(row[0]).startswith(prefix)}
+    )
+
+
+def mysql_database_grant_exists(bind, role: str) -> bool:
+    """判断角色在**当前库**上有没有库级授权（MySQL 专用）。
+
+    库级授权（``GRANT ... ON `db`.*``）是 MySQL 上最危险的一种授权：它把
+    整个库交出去，连管理域表（超管口令摘要）一起。
+
+    Returns:
+        是否有库级授权。非 MySQL 方言一律返回 ``False``。
+    """
+    dialect = bind.dialect.name
+    if dialect != "mysql":
+        return False
+    return bool(_mysql_database_grantees(bind, role))
+
+
+def revoke_role_on_database(bind, role: str) -> bool:
+    """撤销角色在**当前库**上的库级授权（MySQL 专用）。
+
+    ## 为什么必须有这个入口
+
+    MySQL 的权限是各层级**并集**，而 ``REVOKE`` 只能在**同一层级**上撤销：
+    库级 ``GRANT`` 给的权限，逐表 ``REVOKE`` 撤不掉。所以「曾经整库授权过」
+    的部署，光靠逐表撤销与逐表授权，分离是收不干净的——客户端账号照样能读
+    管理域表。
+
+    PG 没有这个问题（权限只按表给），因此这个入口只对 MySQL 生效。
+
+    **防复发**：MySQL 没有 PG 的 ``ALTER DEFAULT PRIVILEGES`` 等价物，新建的表
+    不会自动带上别人的权限——真正的防复发是「不授库级」。本函数负责把**已经
+    授出去的**库级授权收回来（按 ``schema_privileges`` 里实际的 grantee 逐条
+    撤销，覆盖不同 host 的账号）。
+
+    Returns:
+        是否成功撤销（无库级授权或非 MySQL 方言返回 ``False``）。
+    """
+    dialect = bind.dialect.name
+    if dialect != "mysql":
+        return False
+    grantees = _mysql_database_grantees(bind, role)
+    if not grantees:
+        return False
+    database = bind.engine.url.database or ""
+    # grantee 来自 information_schema（``'user'@'host'``）；校验形状后再拼进
+    # REVOKE 语句——MySQL 的账号名不能走绑定参数。
+    valid_grantees = [
+        grantee for grantee in grantees if re.match(r"^'.+'@'.+'$", grantee)
+    ]
+    if not valid_grantees:
+        return False
+    revoked = False
+    for grantee in valid_grantees:
+        try:
+            bind.execute(
+                text(_sql(
+                    "revoke all privileges on `{database}`.* from {grantee}",
+                    database=database,
+                    grantee=grantee,
+                ))
+            )
+            revoked = True
+        except Exception:  # noqa: BLE001 - 撤不掉要记下来，不能让分离静默「成功」
+            logger.exception(
+                "撤销账号 %s 在库 %s 上的库级授权失败", grantee, database
+            )
+    if revoked:
+        logger.info("已撤销账号 %s 在库 %s 上的库级授权", role, database)
+    return revoked
+
+
 def revoke_default_privileges(bind, role: str) -> bool:
     """收回「以后新建的表自动带上该账号权限」这条默认授权。
 
@@ -447,11 +538,20 @@ def revoke_default_privileges(bind, role: str) -> bool:
     属于这一类。不收回的话，下一次迁移新建的管理表会自动带上客户端账号的
     权限，分离立刻破功。
 
+    **MySQL 没有等价物**（没有 ``ALTER DEFAULT PRIVILEGES``）：新建的表不会
+    自动带上别人的权限，所以那里不需要这一步。MySQL 上的防复发靠的是
+    「不授库级」——见 :func:`revoke_role_on_database` 收回历史遗留的整库授权。
+
     Returns:
         是否成功执行（不支持的方言返回 ``False``）。
     """
     dialect = bind.dialect.name
     if dialect != "postgresql":
+        if dialect == "mysql":
+            logger.info(
+                "MySQL 没有默认权限机制，防复发靠「不授库级」；"
+                "历史遗留的库级授权由 revoke_role_on_database 收回"
+            )
         return False
     bind.execute(
         text(_sql("alter default privileges in schema public "
@@ -474,6 +574,8 @@ class SeparationReport:
     unknown_tables: frozenset[str] = field(default_factory=frozenset)
     revoked: int = 0
     granted: int = 0
+    #: MySQL：是否撤掉了历史遗留的**库级**授权（逐表 REVOKE 撤不掉它）。
+    database_grant_revoked: bool = False
     leaks: frozenset[str] = field(default_factory=frozenset)
 
     @property
@@ -516,6 +618,10 @@ def enforce_separation(bind, client_role: str) -> SeparationReport:
     )
     report.revoked = revoke_role_on_tables(bind, client_role, domains.admin)
     report.granted = grant_role_on_tables(bind, client_role, report.client_tables)
+    # MySQL：整库授权要单独撤——库级 GRANT 的权限逐表 REVOKE 撤不掉。
+    # 放在逐表授权**之后**：万一撤失败，客户端账号至少还留着该有的表级权限，
+    # 不会从「权限过大」变成「完全不可用」。
+    report.database_grant_revoked = revoke_role_on_database(bind, client_role)
     revoke_default_privileges(bind, client_role)
 
     readable = role_readable_tables(bind, client_role)
@@ -546,7 +652,9 @@ __all__ = [
     "list_owned_tables",
     "list_public_tables",
     "list_table_sequences",
+    "mysql_database_grant_exists",
     "revoke_default_privileges",
+    "revoke_role_on_database",
     "revoke_role_on_tables",
     "role_readable_tables",
 ]

@@ -173,3 +173,38 @@ async def test_normal_waiting_run_is_unchanged(client):
         f"/api/runs/{run_id}/approval", json={"approved": True, "comment": "通过"}
     )
     assert resp.status_code == 200, resp.text
+
+
+async def test_duplicate_vote_reports_distinct_conflict_message(client):
+    """同一审批人重复投票：409 文案要说清「不可重复投票」，不是「已被决策过」。"""
+    run_id, _user_id = await _seed_run(RunStatus.WAITING.value)
+    first = await client.post(
+        f"/api/runs/{run_id}/approval", json={"approved": True, "comment": "通过"}
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        f"/api/runs/{run_id}/approval", json={"approved": True, "comment": "再投"}
+    )
+    assert second.status_code == 409, second.text
+    assert "重复投票" in second.json()["message"], second.text
+
+
+async def test_concurrently_decided_by_other_reports_decided_message(
+    client, monkeypatch
+):
+    """审批被别的决策抢先收口：409 文案要说「已被其他审批人决策」。"""
+    run_id, _user_id = await _seed_run(RunStatus.WAITING.value)
+
+    async def _lose_race(*_args, **_kwargs):
+        """模拟另一个请求抢先收口：条件更新没命中，投票落空。"""
+        return None
+
+    monkeypatch.setattr(run_approval_repo, "decide", _lose_race)
+    resp = await client.post(
+        f"/api/runs/{run_id}/approval", json={"approved": True, "comment": "通过"}
+    )
+    assert resp.status_code == 409, resp.text
+    message = resp.json()["message"]
+    assert "其他审批人" in message, message
+    assert "重复投票" not in message, message

@@ -194,6 +194,71 @@ class RunApprovalRepo:
             return None
         return await self.get_by_id(db, approval_id)
 
+    async def latest_for_run(
+        self, db: AsyncSession, run_id: int
+    ) -> RunApproval | None:
+        """取该 run 最近的一条审批记录（不论状态）。
+
+        用来区分 409 的原因：没有待审批项时，可能是「这一票已经投过了」
+        （同一审批人重复投票），也可能是「审批已被别人收口」。
+        """
+        stmt = (
+            sa.select(RunApproval)
+            .where(RunApproval.run_id == run_id)
+            .order_by(RunApproval.id.desc())
+        )
+        return await db.scalar(stmt.limit(1))
+
+    async def has_voted(
+        self, db: AsyncSession, approval_id: int, decided_by: str | None
+    ) -> bool:
+        """某个审批人是否已经对这条审批投过票。
+
+        ``decide`` 在「已收口」与「同一审批人重复投票」两种情况下都返回
+        ``None``（一个是条件更新没命中，一个是撞 ``uk_approval_voter``）。
+        调用方要给出不误导的 409 文案，就得先问清楚是哪一种——这里按同一套
+        规范化规则（去空白、截断 64）查票。
+        """
+        voter = (decided_by or "").strip()[:64] or "anonymous"
+        row = await db.scalar(
+            sa.select(RunApprovalVote.id)
+            .where(
+                RunApprovalVote.approval_id == approval_id,
+                RunApprovalVote.decided_by == voter,
+            )
+            .limit(1)
+        )
+        return row is not None
+
+    async def cancel_pending(self, db: AsyncSession, run_id: int) -> int:
+        """作废该 run 尚未决策的审批项。
+
+        用户取消一条停在审批节点上的 run 时，那条待审批记录必须一起收掉：
+        否则审批超时巡检还会把它收口并试图恢复这条**已被取消**的 run。
+
+        状态落成 ``rejected``（而不是新增一个状态值）：审批单的状态取值是
+        对外契约的一部分（前端按它渲染卡片），加值要连带改前端与文档；
+        ``rejected`` + ``decided_by="system:cancel"`` 已经能说清「不是人否决的」。
+
+        Returns:
+            作废的审批条数。
+        """
+        result = await db.execute(
+            sa.update(RunApproval)
+            .where(
+                RunApproval.run_id == run_id,
+                RunApproval.status == "pending",
+            )
+            .values(
+                status="rejected",
+                comment="用户取消了这次 run",
+                decided_by="system:cancel",
+                decided_at=utcnow(),
+            )
+        )
+        await db.commit()
+        return int(result.rowcount or 0)
+
     async def list_votes(
         self, db: AsyncSession, approval_id: int
     ) -> list[RunApprovalVote]:

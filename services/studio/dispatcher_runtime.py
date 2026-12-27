@@ -31,6 +31,21 @@ _CONNECT_TIMEOUT = 5.0
 _MAX_HEADERS = 64
 
 
+class QuotaAdmissionError(RuntimeError):
+    """共享配额准入失败。
+
+    ``code`` 区分两种失败：``quota_exceeded``（配额确实超限，请求应被拒绝）
+    与 ``quota_unavailable``（准入组件不可达/协议异常，调用方应降级而不是
+    谎报超限）。
+    """
+
+    def __init__(self, code: str, detail: str) -> None:
+        """Record the machine-readable code and human-readable detail."""
+        self.code = code or "quota_unavailable"
+        self.detail = detail
+        super().__init__(f"{self.code}: {detail}")
+
+
 class DispatcherRuntime:
     """把一次执行 POST 给 dispatcher。"""
 
@@ -129,25 +144,35 @@ class DispatcherRuntime:
             ``lease_id``；调用方必须在执行结束后 release。
 
         Raises:
-            RuntimeError: dispatcher 拒绝或不可达。
+            QuotaAdmissionError: dispatcher 拒绝（``quota_exceeded``）或不可达/
+                协议异常（``quota_unavailable`` / ``quota_protocol``）。
         """
-        status, data = await self._post(
-            "/v1/quota/acquire",
-            {
-                "tenant_id": tenant_id or "default",
-                "skill": skill or "unknown",
-                "cost": max(0.001, float(cost)),
-                "lease_ms": max(1000, int(lease_ms)),
-            },
-            timeout=5.0,
-        )
+        try:
+            status, data = await self._post(
+                "/v1/quota/acquire",
+                {
+                    "tenant_id": tenant_id or "default",
+                    "skill": skill or "unknown",
+                    "cost": max(0.001, float(cost)),
+                    "lease_ms": max(1000, int(lease_ms)),
+                },
+                timeout=5.0,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 网络/协议异常统一归为不可用
+            raise QuotaAdmissionError(
+                "quota_unavailable", f"dispatcher 不可达（{self.addr}）：{exc}"
+            ) from exc
         if status != 200:
             code = str(data.get("error_code") or "quota_unavailable")
             detail = str(data.get("error") or f"dispatcher 返回 {status}")
-            raise RuntimeError(f"{code}: {detail}")
+            raise QuotaAdmissionError(code, detail)
         lease_id = str(data.get("lease_id") or "")
         if not lease_id:
-            raise RuntimeError("quota_protocol: dispatcher 没有返回 lease_id")
+            raise QuotaAdmissionError(
+                "quota_protocol", "dispatcher 没有返回 lease_id"
+            )
         return lease_id
 
     async def release_quota(self, lease_id: str) -> bool:

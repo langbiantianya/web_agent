@@ -228,7 +228,14 @@ class Orchestrator:
             # 必须早于任何生成动作建立，否则别的实例在它之前启动过一次
             # recover_stale_runs 就会把这条 run 标成 error。
             await self.hub.claim(run_id)
-            await run_repo_mark_running(run_id)
+            if not await run_repo_mark_running(run_id):
+                # run 已到终态（多半是用户在建好之后立刻点了停止）。
+                # 终态不可覆盖：不再开跑，直接收尾。
+                logger.info("run %s 已是终态，不再启动执行", run_id)
+                await self._finish(
+                    run_id, RunStatus.CANCELLED, 0, "run 在启动前已到终态"
+                )
+                return
 
             context = await self._load_conversation_context(
                 plan, definition, agents, run_id
@@ -400,7 +407,13 @@ class Orchestrator:
         # 暂停点本身在 checkpointer 里，与租约无关——换实例也能恢复。
         last_seq = await self.hub.finalize(run_id)
         async with SessionLocal() as db:
-            await run_repo.pause(db, run_id, last_seq, node_id)
+            paused = await run_repo.pause(db, run_id, last_seq, node_id)
+            if not paused:
+                # run 已经到终态（多半是被用户取消了）：别留一条永远等不到
+                # 决策的审批记录——审批超时巡检会一直盯着它。
+                await run_approval_repo.cancel_pending(db, run_id)
+                logger.info("run %s 已是终态，放弃停在审批节点", run_id)
+                return
         logger.info("run %s 暂停在审批节点 %s，等待人工决策", run_id, node_id)
 
     async def resume(self, run_id: int, decision: dict) -> None:
@@ -488,7 +501,12 @@ class Orchestrator:
         # seq 计数器从暂停处续接
         self.hub.register(run_id, start_seq=plan["start_seq"])
         await self.hub.claim(run_id)
-        await run_repo_mark_running(run_id)
+        if not await run_repo_mark_running(run_id):
+            # run 已到终态（多半是用户在审批等待期间点了停止）。终态不可覆盖：
+            # 不能把它复活成 running 继续烧 token。
+            logger.info("run %s 已到终态，放弃恢复执行", run_id)
+            await self.hub.finalize(run_id)
+            return
 
         runner = NodeRunner(
             run_id=run_id,
@@ -975,15 +993,19 @@ class Orchestrator:
 # ---- 模块级小函数：每次开一个短连接，避免跨整个 run 持有事务 ----
 
 
-async def run_repo_mark_running(run_id: int) -> None:
+async def run_repo_mark_running(run_id: int) -> bool:
     """把 run 置为 running（每次尝试开始时调用）。
 
     用独立短事务而不是并进 ``_load_plan`` 那个 Session：run 的生成可能持续几分钟，
     把连接攥在手里不放会迅速耗尽连接池。V2 断点续跑时这里也是唯一的「重新标记」
     入口，所以执行前必须已读到 ``run.last_seq`` 并注册过 hub 状态。
+
+    Returns:
+        是否真的推进了。``False`` 表示 run 已是终态（多半被用户取消了），
+        调用方必须停手——否则会把一条已取消的 run 复活成 running。
     """
     async with SessionLocal() as db:
-        await run_repo.mark_running(db, run_id)
+        return await run_repo.mark_running(db, run_id)
 
 
 async def run_repo_set_node(run_id: int, node_id: str) -> None:

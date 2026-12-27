@@ -189,6 +189,10 @@ def _english_workflow_message(message: str) -> str:
             r"Node \1 is an agent node and cannot include approval fields",
         ),
         (
+            r"^节点 (.+) 的 requiredApprovals 只支持 1：.+$",
+            r"Node \1 supports at most one approver (requiredApprovals=1); multi-approver quorum is not available",
+        ),
+        (
             r"^节点 (.+) 是审批节点，不能同时指定 outputKey 或 inputTemplate$",
             r"Node \1 is an approval node and cannot specify outputKey or inputTemplate",
         ),

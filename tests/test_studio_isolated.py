@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 import time
 
@@ -24,6 +25,10 @@ import grpc
 import pytest
 
 from services.studio.config import StudioConfig
+from services.studio.dispatcher_runtime import (
+    DispatcherRuntime,
+    QuotaAdmissionError,
+)
 from services.studio.executor import ExecOutcome
 from services.studio.launcher import ExecSpec, IsolatedLauncher
 from services.studio.server import StudioService
@@ -101,17 +106,20 @@ class _FakeIsolatedRuntime:
 class _FakeAdmission:
     """跨实例配额控制面的测试替身。"""
 
-    def __init__(self, deny: bool = False) -> None:
-        """Record admission calls and optionally deny acquisition."""
+    def __init__(self, deny: bool = False, *, unavailable: bool = False) -> None:
+        """Record admission calls and optionally deny or fail acquisition."""
         self.deny = deny
+        self.unavailable = unavailable
         self.acquired: list[dict] = []
         self.released: list[str] = []
 
     async def acquire_quota(self, **kwargs) -> str:
         """Record one acquisition and return a fixed lease."""
         self.acquired.append(kwargs)
+        if self.unavailable:
+            raise QuotaAdmissionError("quota_unavailable", "dispatcher 不可达")
         if self.deny:
-            raise RuntimeError("tenant_budget 已满")
+            raise QuotaAdmissionError("quota_exceeded", "tenant_budget 已满")
         return "lease-1"
 
     async def release_quota(self, lease_id: str) -> bool:
@@ -422,40 +430,121 @@ async def test_sandbox_resource_usage_and_estimated_cost_are_recorded():
         await server.stop(grace=1)
 
 
-async def test_shared_admission_receives_tenant_and_releases_lease():
-    """Fast and isolated requests both use the shared tenant quota plane."""
+async def test_isolated_admission_receives_tenant_and_releases_lease():
+    """isolated 请求使用共享租户配额面，并在执行后释放租约。"""
     admission = _FakeAdmission()
-    service = StudioService(_config(), admission_runtime=admission)
+    service = StudioService(
+        _config(isolated_skill_codes=("iso-skill",)),
+        isolated_runtime=_FakeIsolatedRuntime(),
+        admission_runtime=admission,
+    )
     stub, server = await _start(service)
     try:
         response = await _exec(
             stub,
-            skill="plain",
+            skill="iso-skill",
             tenant_id="tenant-blue",
             request_id="quota-ok",
         )
         assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
         assert admission.acquired[0]["tenant_id"] == "tenant-blue"
-        assert admission.acquired[0]["skill"] == "plain"
+        assert admission.acquired[0]["skill"] == "iso-skill"
         assert admission.acquired[0]["cost"] >= 1
         assert admission.released == ["lease-1"]
     finally:
         await server.stop(grace=1)
 
 
-async def test_shared_admission_denial_fails_closed():
-    """A denied shared lease must not fall back to an unlimited execution."""
+async def test_isolated_admission_denial_fails_closed():
+    """isolated 租约被拒（quota_exceeded）时不能降级为无限执行。"""
+    admission = _FakeAdmission(deny=True)
+    runtime = _FakeIsolatedRuntime()
+    service = StudioService(
+        _config(isolated_skill_codes=("iso-skill",)),
+        isolated_runtime=runtime,
+        admission_runtime=admission,
+    )
+    stub, server = await _start(service)
+    try:
+        with pytest.raises(grpc.aio.AioRpcError) as excinfo:
+            await _exec(
+                stub, skill="iso-skill", tenant_id="tenant-red", request_id="q-deny"
+            )
+        assert excinfo.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+        assert "quota_exceeded" in excinfo.value.details()
+        assert 'reason="quota_exceeded"' in service.metrics.registry.render()
+        assert runtime.calls == []
+    finally:
+        await server.stop(grace=1)
+
+
+async def test_fast_profile_does_not_depend_on_shared_admission():
+    """fast 档不经过共享配额准入，准入拒绝/不可用都不影响 fast。"""
     admission = _FakeAdmission(deny=True)
     service = StudioService(_config(), admission_runtime=admission)
     stub, server = await _start(service)
     try:
-        with pytest.raises(grpc.aio.AioRpcError) as excinfo:
-            await _exec(stub, skill="plain", tenant_id="tenant-red")
-        assert excinfo.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
-        assert "quota_exceeded" in excinfo.value.details()
-        assert 'reason="quota_exceeded"' in service.metrics.registry.render()
+        response = await _exec(
+            stub, skill="plain-skill", tenant_id="tenant-red", request_id="q-fast"
+        )
+        assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
+        assert response.stdout.strip() == "ok"
+        assert admission.acquired == []
     finally:
         await server.stop(grace=1)
+
+
+async def test_isolated_admission_unavailable_fails_open_with_distinct_code(caplog):
+    """准入不可用时 fail-open 到本地限额，错误码是 quota_unavailable 而非超限。"""
+    admission = _FakeAdmission(unavailable=True)
+    runtime = _FakeIsolatedRuntime()
+    service = StudioService(
+        _config(isolated_skill_codes=("iso-skill",)),
+        isolated_runtime=runtime,
+        admission_runtime=admission,
+    )
+    stub, server = await _start(service)
+    try:
+        with caplog.at_level(logging.WARNING, logger="services.studio.server"):
+            response = await _exec(
+                stub, skill="iso-skill", request_id="q-unavailable"
+            )
+        assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
+        assert response.stdout == "isolated ok"
+        assert len(runtime.calls) == 1
+        text = service.metrics.registry.render()
+        assert 'reason="quota_exceeded"' not in text
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("quota_unavailable" in message for message in messages)
+    finally:
+        await server.stop(grace=1)
+
+
+async def test_dispatcher_admission_errors_distinguish_unavailable_and_exceeded(
+    monkeypatch,
+):
+    """dispatcher 客户端把不可达与配额超限归成不同的错误码。"""
+    runtime = DispatcherRuntime("127.0.0.1:1")
+
+    async def _unreachable(*args, **kwargs):
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(runtime, "_post", _unreachable)
+    with pytest.raises(QuotaAdmissionError) as excinfo:
+        await runtime.acquire_quota(
+            tenant_id="t", skill="s", cost=1.0, lease_ms=1000
+        )
+    assert excinfo.value.code == "quota_unavailable"
+
+    async def _denied(*args, **kwargs):
+        return 429, {"error_code": "quota_exceeded", "error": "tenant_budget 已满"}
+
+    monkeypatch.setattr(runtime, "_post", _denied)
+    with pytest.raises(QuotaAdmissionError) as excinfo:
+        await runtime.acquire_quota(
+            tenant_id="t", skill="s", cost=1.0, lease_ms=1000
+        )
+    assert excinfo.value.code == "quota_exceeded"
 
 
 # ------------------------------------------------------- 请求档位 / 回显 / 能力

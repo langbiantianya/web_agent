@@ -20,6 +20,7 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
+    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.common import can_edit_resource
@@ -61,8 +62,10 @@ def register(app: Any) -> None:
                 resource_type, code = await undo_deletion(
                     db,
                     entry_id=entry_id,
+                    actor_kind=principal.kind,
                     actor_id=principal.principal_id,
                     actor_username=principal.username,
+                    tenant_id=tenant_of(principal),
                 )
             except UndoNotAvailable as exc:
                 raise ApiError(

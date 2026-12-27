@@ -47,6 +47,9 @@ class FakeConnection:
     def execute(self, statement, *args, **kwargs):
         text = str(statement)
         self.statements.append(text)
+        if "pg_depend" in text:
+            # 序列查询：这个库没有序列，返回空。
+            return FakeResult()
         if "pg_class" in text:
             return FakeResult([(name,) for name in self._tables])
         return FakeResult()

@@ -129,7 +129,12 @@ async def test_timeout_is_selectable_and_fail_closed_by_default(db):
 
 
 def test_workflow_validates_quorum_and_timeout_fields():
-    """审批节点可配置会签与超时，agent 节点不能误配。"""
+    """审批节点可配置超时；会签（requiredApprovals>1）在保存期被拒绝。
+
+    会签在当前权限模型下结构上不可达：投票人只能是会话 owner，而
+    (approval_id, decided_by) 唯一约束让第二个审批人不存在。所以保存期直接
+    拒绝，不再承诺兑现不了的能力；agent 节点也不能误配审批字段。
+    """
     definition = WorkflowDefinition.model_validate(
         {
             "entry": "gate",
@@ -138,14 +143,29 @@ def test_workflow_validates_quorum_and_timeout_fields():
                     "id": "gate",
                     "type": "approval",
                     "prompt": "批准？",
-                    "requiredApprovals": 2,
+                    "requiredApprovals": 1,
                     "approvalTimeoutSec": 60,
                     "approvalTimeoutAction": "approve",
                 }
             ],
         }
     )
-    assert definition.nodes[0].requiredApprovals == 2
+    assert definition.nodes[0].requiredApprovals == 1
+
+    with pytest.raises(ValueError, match="requiredApprovals 只支持 1"):
+        WorkflowDefinition.model_validate(
+            {
+                "entry": "gate",
+                "nodes": [
+                    {
+                        "id": "gate",
+                        "type": "approval",
+                        "prompt": "批准？",
+                        "requiredApprovals": 2,
+                    }
+                ],
+            }
+        )
 
     with pytest.raises(ValueError):
         WorkflowDefinition.model_validate(
@@ -161,3 +181,29 @@ def test_workflow_validates_quorum_and_timeout_fields():
                 ],
             }
         )
+
+
+def test_workflow_validation_endpoint_surfaces_quorum_rejection():
+    """管理面校验端点对会签给出可读的拒绝信息（中文 / 英文）。"""
+    from services.admin_web.workflow_validation import _definition_errors
+
+    definition = {
+        "entry": "gate",
+        "nodes": [
+            {
+                "id": "gate",
+                "type": "approval",
+                "prompt": "批准？",
+                "requiredApprovals": 2,
+            }
+        ],
+    }
+    zh = _definition_errors(definition)
+    assert any(
+        "requiredApprovals 只支持 1" in item["message"] for item in zh
+    ), zh
+    assert any(item.get("node") == "gate" for item in zh), zh
+
+    en = _definition_errors(definition, locale="en")
+    messages = [item["message"] for item in en]
+    assert any("requiredApprovals=1" in message for message in messages), en

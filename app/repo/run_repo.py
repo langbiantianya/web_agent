@@ -13,6 +13,14 @@ from app.models.conversation import Conversation
 from app.models.enums import RunStatus, StepStatus
 from app.models.run import Run, RunStep
 
+#: 终态集合：run 到这里就不再接受任何状态推进。
+#:
+#: 写成常量而不是每次现算：状态守卫是「状态机收口」的一部分，散在各处
+#: 现算就会出现两套口径——一处算对了、另一处漏了一个状态。
+TERMINAL_STATUSES: tuple[str, ...] = tuple(
+    status.value for status in RunStatus if status.terminal
+)
+
 # upsert 允许写入的列。``run_id`` / ``node_id`` 是冲突键本身，不能出现在
 # SET 子句里——方言对「把冲突键改成新值」有的直接报错，有的会写出无意义的
 # 自赋值。
@@ -87,19 +95,33 @@ class RunRepo:
         )
         return await db.scalar(stmt.limit(1))
 
-    async def mark_running(self, db: AsyncSession, run_id: int) -> None:
-        """把 run 从 pending 推进到 running 并记 started_at（一个 run 只应走到这一步一次）。
+    async def mark_running(self, db: AsyncSession, run_id: int) -> bool:
+        """把 run 从 pending / waiting 推进到 running。
+
+        **带前置条件**：只有还在 ``pending`` / ``waiting`` 的 run 才推得动。
+        终态（done / error / cancelled / rejected）是**不可覆盖**的——否则用户
+        取消掉的 run 会被迟到的审批超时扫描复活成 running，继续烧 token。
 
         时间戳一律走 :func:`~app.models.base.utcnow`（UTC 裸值）：同一张表的
         ``created_at`` 是数据库 ``now()`` 写的 UTC，用本地时间写 ``started_at``
         会让同一行里混进两个相差 8 小时的时间戳。
+
+        Returns:
+            是否真的推进了。``False`` 表示 run 已是终态，调用方应当停手。
         """
-        await db.execute(
+        result = await db.execute(
             sa.update(Run)
-            .where(Run.id == run_id)
+            .where(
+                Run.id == run_id,
+                Run.status.in_([
+                    RunStatus.PENDING.value,
+                    RunStatus.WAITING.value,
+                ]),
+            )
             .values(status=RunStatus.RUNNING.value, started_at=utcnow())
         )
         await db.commit()
+        return bool(result.rowcount)
 
     async def set_current_node(self, db: AsyncSession, run_id: int, node_id: str) -> None:
         """记录当前执行到的节点，供进度查询与进程崩溃后的人工排查。"""
@@ -113,11 +135,22 @@ class RunRepo:
         status: RunStatus,
         last_seq: int,
         error_msg: str | None = None,
-    ) -> None:
-        """结束 run 并统一回写 last_seq（避免每 token UPDATE 造成写放大）。"""
-        await db.execute(
+    ) -> bool:
+        """结束 run 并统一回写 last_seq（避免每 token UPDATE 造成写放大）。
+
+        **不覆盖终态**：已经是终态的 run 不许被再次改写。三条改状态的路径
+        （收尾、取消、启动恢复扫描）互不知情，没有这道守卫时，先到的那条
+        会被后到的抹掉——用户点「停止」的结果可能被迟到的收尾改成 done。
+
+        Returns:
+            是否真的写入了终态。``False`` 表示 run 此前已到终态。
+        """
+        result = await db.execute(
             sa.update(Run)
-            .where(Run.id == run_id)
+            .where(
+                Run.id == run_id,
+                Run.status.not_in(TERMINAL_STATUSES),
+            )
             .values(
                 status=status.value,
                 last_seq=last_seq,
@@ -126,19 +159,29 @@ class RunRepo:
             )
         )
         await db.commit()
+        return bool(result.rowcount)
 
     async def pause(
         self, db: AsyncSession, run_id: int, last_seq: int, node_id: str
-    ) -> None:
+    ) -> bool:
         """把 run 置为 waiting（V3.1：暂停在审批节点上等人决策）。
 
         **不是终态**：run 还会被恢复继续跑，所以 ``finished_at`` 保持为空、
         ``error_msg`` 不写。``last_seq`` 必须写准——恢复执行时新实例要靠它把
         seq 计数器接上，写错了会与 ``run_event`` 的 ``uk_run_seq`` 撞车。
+
+        同样带前置条件：终态的 run 不许被拉回 waiting（取消之后又冒出一个
+        「正在等人审批」的 run，比被复活成 running 更难解释）。
+
+        Returns:
+            是否真的暂停了。
         """
-        await db.execute(
+        result = await db.execute(
             sa.update(Run)
-            .where(Run.id == run_id)
+            .where(
+                Run.id == run_id,
+                Run.status.not_in(TERMINAL_STATUSES),
+            )
             .values(
                 status=RunStatus.WAITING.value,
                 last_seq=last_seq,
@@ -146,6 +189,7 @@ class RunRepo:
             )
         )
         await db.commit()
+        return bool(result.rowcount)
 
     async def find_stale_running(self, db: AsyncSession) -> list[Run]:
         """启动时扫描上次进程遗留的 running run（设计文档 §9）。"""
