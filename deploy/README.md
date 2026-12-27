@@ -63,6 +63,12 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
 `ADMIN_UI_DIST_DIR` 指向它）。从源码目录直接跑 admin-web 时不设该变量，默认读
 仓库内的 `services/admin_ui/build`；目录不存在时 `/admin/**` 一律 404，API 不受影响。
 
+`admin-web` 启动期会像客户端一样探活一次 studio（`STUDIO_EXEC_ADDR`，V4.23），决定
+`skill_exec` / `run_code` 这两样 studio 代码执行工具在「工具配置」页是否上架；探活失败
+只记 WARNING、**不阻止管理端启动**（部署问题由客户端的 `STUDIO_EXEC_REQUIRED=true`
+暴露）。一体化栈里 `admin-web` 已加 `depends_on: studio (service_healthy)`，避免冷启动
+就探活失败；只跑 `docker-compose.admin.yml` 时没有 studio，`STUDIO_EXEC_ADDR` 留空即可。
+
 **回退**：**Python 不再渲染任何前端页面**（V4.10 阶段 E 下线 Ludic 视图层，
 画布随后迁进 SvelteKit）。回退方式是按 tag 重建镜像（`v4.10-pre-stage-e` 是
 阶段 E 之前的基线）。鉴权与授权始终在 Python 侧，回退不需要迁任何数据。

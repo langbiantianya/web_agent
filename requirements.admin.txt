@@ -30,3 +30,11 @@ cryptography>=42.0
 aliyun-python-sdk-core>=2.16
 aliyun-python-sdk-dysmsapi>=2.0
 tencentcloud-sdk-python-sms>=3.0
+
+# ---- studio gRPC（V4.23）----
+# 管理端启动期要探活 studio，决定「studio 代码执行类工具」（skill_exec /
+# run_code）是否上架——上架与保存期校验必须和客户端进程同一份判断。用的就是
+# 客户端那份 app.core.studio 客户端实现（同一个契约，不写第二套）。
+# 版本与 requirements.txt 保持一致：protobuf 必须与生成桩（webagent/studio/v1）匹配。
+grpcio==1.76.0
+protobuf==6.31.1

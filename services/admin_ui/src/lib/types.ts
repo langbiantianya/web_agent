@@ -79,12 +79,12 @@ export interface AdminAgent {
 	updatedAt: string | null;
 }
 
-/** Agent 表单里的「工具」下拉候选项（内置 + MCP，V4.22）。 */
+/** Agent 表单里的「工具」下拉候选项（内置 + studio 代码执行 + MCP，V4.22/V4.23）。 */
 export interface ToolOption {
-	/** 工具名：内置名（calc）或 MCP 限定名（mcp__server__tool）。 */
+	/** 工具名：内置名（calc）、studio 名（run_code）或 MCP 限定名（mcp__server__tool）。 */
 	name: string;
 	description: string;
-	source: 'builtin' | 'mcp';
+	source: 'builtin' | 'studio' | 'mcp';
 	serverCode: string | null;
 	serverName: string | null;
 	/** 在「工具配置」页对智能体开放？ */
@@ -116,7 +116,7 @@ export interface ToolCatalogItem {
 	name: string;
 	description: string;
 	parameters: Record<string, unknown>;
-	source: 'builtin' | 'mcp';
+	source: 'builtin' | 'studio' | 'mcp';
 	serverCode: string | null;
 	serverName: string | null;
 	enabled: boolean;

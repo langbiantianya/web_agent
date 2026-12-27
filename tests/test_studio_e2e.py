@@ -263,6 +263,7 @@ async def _make_agent(
     *,
     tools: list[str] | None = None,
     skills: list[str] | None = None,
+    skill_mode: str | None = None,
 ):
     """建一个指向假 LLM 的 Agent。
 
@@ -272,6 +273,7 @@ async def _make_agent(
         llm: 假 LLM。
         tools: 工具白名单。
         skills: 绑定的技能 code 列表。
+        skill_mode: 技能注入模式（``eager`` / ``progressive``）。
 
     Returns:
         服务端返回的配置体。
@@ -288,6 +290,8 @@ async def _make_agent(
         payload["tools"] = tools
     if skills is not None:
         payload["skills"] = skills
+    if skill_mode is not None:
+        payload["skill_mode"] = skill_mode
     r = await client.post("/api/agents", json=payload)
     assert r.status_code == 201, r.text
     return r.json()
@@ -945,3 +949,166 @@ async def test_stdin_reaches_the_script(
     assert run is not None and run.status == "done"
 
 
+async def test_agent_calls_skills_and_tools_end_to_end(
+    client: httpx.AsyncClient, llm_factory, studio: _StudioHandle
+):
+    """整条链路：一个智能体真的把「技能 + 工具」全调起来（V4.23）。
+
+    模型是假的（:class:`FakeLLM` 按调用序排好了工具调用），但**执行侧全是真的**：
+    真 HTTP → 真编排 → 真 AgentRunner → 真工具注册表 → 真 studio 子进程。
+
+    「智能体能否正确调用 skill 和工具」拆成四个可证伪的事实：
+
+    1. **看得见**——首轮请求的 ``tools`` 里有五个工具；系统消息是渐进技能目录
+       （只有目录、没有正文）；
+    2. **调得动**——``skill_read`` / ``skill_resource`` / ``calc`` /
+       ``skill_exec`` / ``run_code`` 五个工具都有 ``tool_result`` 且 ``ok=true``；
+    3. **回灌了**——技能正文、资源文本、42、脚本输出、代码输出都进了后续请求的
+       ``messages``（断了这一步模型只能瞎编）；
+    4. **留了痕**——工具审计表里正好五条记录，``run_code`` 的来源是 ``studio``，
+       且 run 正常 ``done``。
+    """
+    skill_code = f"{PREFIX}-full"
+    created = await client.post(
+        "/api/skills",
+        json={
+            "code": skill_code,
+            "description": "端到端全链路技能",
+            "body": "SKILL-BODY-FULL-E2E：把输入乘三，细节见 references/guide.md。",
+        },
+        headers=ADMIN_HEADERS,
+    )
+    assert created.status_code == 201, created.text
+    for path, text, mime in (
+        (
+            "scripts/triple.py",
+            "import sys\nprint('triple:' + str(int(sys.argv[1]) * 3))\n",
+            "application/octet-stream",
+        ),
+        ("references/guide.md", "GUIDE-FULL-E2E：用 scripts/triple.py 算。\n", "application/octet-stream"),
+    ):
+        uploaded = await client.post(
+            f"/api/skills/{skill_code}/resources",
+            params={"path": path},
+            content=text.encode("utf-8"),
+            headers={**ADMIN_HEADERS, "Content-Type": mime},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+
+    llm = await llm_factory(
+        texts=["占位", "占位", "占位", "全部完成"],
+        tool_calls_plan=[
+            [
+                {
+                    "id": "call_read",
+                    "name": "skill_read",
+                    "arguments": json.dumps({"skill": skill_code}),
+                },
+                {
+                    "id": "call_calc",
+                    "name": "calc",
+                    "arguments": json.dumps({"expression": "6 * 7"}),
+                },
+            ],
+            [
+                {
+                    "id": "call_res",
+                    "name": "skill_resource",
+                    "arguments": json.dumps(
+                        {"skill": skill_code, "path": "references/guide.md"}
+                    ),
+                },
+                {
+                    "id": "call_exec",
+                    "name": "skill_exec",
+                    "arguments": json.dumps(
+                        {
+                            "skill": skill_code,
+                            "script": "scripts/triple.py",
+                            "args": ["7"],
+                        }
+                    ),
+                },
+            ],
+            [
+                {
+                    "id": "call_code",
+                    "name": "run_code",
+                    "arguments": json.dumps(
+                        {"language": "python", "code": "print(2 ** 10)"}
+                    ),
+                }
+            ],
+        ],
+    )
+
+    agent_code = f"{PREFIX}_agent_full"
+    await _make_agent(
+        client,
+        agent_code,
+        llm,
+        tools=["skill_read", "skill_resource", "skill_exec", "run_code", "calc"],
+        skills=[skill_code],
+        skill_mode="progressive",
+    )
+    _, run_id, events = await _run_once(client, llm, agent_code)
+
+    # 1) 看得见：首轮请求里五个工具都在，系统消息是渐进技能目录（还没有正文）
+    first = llm.calls[0]
+    offered = sorted(t["function"]["name"] for t in first.get("tools") or [])
+    assert offered == [
+        "calc",
+        "run_code",
+        "skill_exec",
+        "skill_read",
+        "skill_resource",
+    ], offered
+    first_blob = json.dumps(first["messages"], ensure_ascii=False)
+    assert "【可用技能】" in first_blob
+    assert skill_code in first_blob
+    assert "SKILL-BODY-FULL-E2E" not in first_blob
+
+    # 2) 调得动：五个工具都有成功结果
+    results = {d["tool"]: d for d in _tool_results(events)}
+    assert set(results) == {
+        "skill_read",
+        "skill_resource",
+        "skill_exec",
+        "run_code",
+        "calc",
+    }, results.keys()
+    assert all(item["ok"] for item in results.values()), results
+    assert "SKILL-BODY-FULL-E2E" in results["skill_read"]["summary"]
+    assert "GUIDE-FULL-E2E" in results["skill_resource"]["summary"]
+    assert "42" in results["calc"]["summary"]
+    assert "triple:21" in results["skill_exec"]["summary"]
+    assert "1024" in results["run_code"]["summary"]
+
+    # 脚本真的在 studio 容器里跑了（skill_exec 一次、run_code 一次）
+    assert studio.service.exec_calls == 2, studio.service.exec_calls
+
+    # 3) 回灌了：最后一轮请求的 messages 里能看到全部五份工具结果
+    last_blob = json.dumps(llm.calls[-1]["messages"], ensure_ascii=False)
+    for needle in ("SKILL-BODY-FULL-E2E", "GUIDE-FULL-E2E", "42", "triple:21", "1024"):
+        assert needle in last_blob, needle
+
+    # 4) 留了痕：工具审计五条，run_code 的来源标成 studio
+    from app.repo.tool_audit_repo import tool_audit_repo
+
+    async with SessionLocal() as db:
+        rows, total = await tool_audit_repo.list(db, run_id=run_id, limit=20)
+    assert total == 5, [(r.tool_name, r.ok) for r in rows]
+    by_name = {row.tool_name: row for row in rows}
+    assert set(by_name) == {
+        "skill_read",
+        "skill_resource",
+        "skill_exec",
+        "run_code",
+        "calc",
+    }
+    assert all(row.ok for row in rows)
+    assert by_name["run_code"].source == "studio"
+    assert by_name["skill_exec"].source == "skill"
+
+    run = await _wait_run_status(run_id, {"done", "error"})
+    assert run is not None and run.status == "done", "run 未正常结束"

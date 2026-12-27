@@ -25,7 +25,7 @@ from services.admin_web.listing import parse_list_params
 PAGE_CODE = "audit"
 COMPONENT_CODE = "audit_table"
 
-SOURCES = ("builtin", "skill", "mcp")
+SOURCES = ("builtin", "skill", "studio", "mcp")
 
 
 def _normalize_source(raw: str | None) -> str | None:

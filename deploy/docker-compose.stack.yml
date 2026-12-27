@@ -151,6 +151,12 @@ services:
       # http 直连时 .env 里必须把 ADMIN_SESSION_COOKIE_SECURE 设为 false：
       # true 时浏览器不会回传会话 Cookie，表现是「登录成功但立刻掉回登录页」。
       ADMIN_WEB_PORT: "8001"
+    # studio 可用才把「代码执行类工具」（skill_exec / run_code）上架（V4.23）。
+    # 管理端自己不会因为 studio 不可达而起不来（只把这几样工具标成不可用），
+    # 这里等它 healthy 只是为了避免冷启动时就探活失败。
+    depends_on:
+      studio:
+        condition: service_healthy
     read_only: true
     tmpfs:
       - /tmp:size=64m

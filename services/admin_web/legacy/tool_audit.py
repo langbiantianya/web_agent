@@ -57,7 +57,7 @@ async def list_tool_audits(
     run_id: int | None = Query(None, ge=1),
     node_id: str | None = Query(None, max_length=64),
     tool_name: str | None = Query(None, max_length=255),
-    source: str | None = Query(None, pattern=r"^(builtin|skill|mcp)$"),
+    source: str | None = Query(None, pattern=r"^(builtin|skill|studio|mcp)$"),
     ok: bool | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),

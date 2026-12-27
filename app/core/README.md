@@ -53,6 +53,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 - `agent.tool_policy` 可进一步控制单个工具是否启用、同名工具并发和超时；禁用工具不会
   出现在模型工具清单中。
 - `skill_resource` 从数据库读取技能资源；`skill_exec` 通过 gRPC 调用独立 studio，主进程不执行技能脚本。
+- `run_code`（V4.23）让模型现场写代码（python / bash / node）交给同一个 studio 跑；与 `skill_exec` 同属可选工具，studio 不可用就不注册。
 - MCP 支持 stdio 与 Streamable HTTP，工具名格式为 `mcp__<server>__<tool>`；同时支持
   resources、resource templates、prompts 和工具目录变更通知。
 - 工具失败会作为 `tool_result` 回灌给模型，通常不会直接失败整个 run。
@@ -149,7 +150,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `trace.py` | W3C traceparent 校验、生成与上下文传播 |
 | `skill_*.py` | Skill 解析、导入、提示词注入和资源读取 |
 | `mcp/` | MCP 传输、连接管理和命名映射 |
-| `studio.py`、`skill_exec.py` | studio gRPC 客户端及执行前校验 |
+| `studio.py`、`skill_exec.py`、`code_exec.py` | studio gRPC 客户端、技能脚本校验与通用代码执行（V4.23） |
 
 ## 相关文档
 

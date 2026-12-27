@@ -46,6 +46,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.15 | [Agent 运行时组合、渐进技能与长会话记忆](v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算补齐暴露 |
 | V4.16 | [常用 Agent 工作流模板](v4.16-agent-workflow-templates.md) | 新建工作流可选单步对话、计划执行总结、初稿优化、并行评审、人工审批等常用骨架 |
 | V4.17 | [JSON Schema 校验与上游结构化输出](v4.17-json-schema-and-upstream-fields.md) | 输出不合 Schema 触发节点重试；`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 模板寻址 |
+| V4.23 | [studio 代码执行工具与工具配置页 studio 分组](v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 与可用性 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -72,4 +73,5 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 修改节点级 Agent 覆盖、技能渐进披露（`skill_read`）与会话滚动摘要：读 V4.15。
 - 增加或修改 Agent 流模板：读 V4.16。
 - 修改 JSON Schema 校验策略、上游 JSON 字段寻址或失败重试语义：读 V4.17。
+- 修改 studio 代码执行工具（`run_code` / `skill_exec`）或工具配置页的 studio 分组：读 V4.23。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

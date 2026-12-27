@@ -16,6 +16,7 @@
 | 常用 Agent 工作流模板 | V4.16 | **已完成**：新建工作流可直接选择单步、计划-执行-总结、初稿-优化、并行评审、人工审批五类骨架，创建后进画布继续编辑 |
 | JSON Schema 校验与上游结构化字段 | V4.17 | **已完成**：模型输出按 Schema 服务端校验，不合规触发节点重试；下游模板可用 `{{upstream.<outputKey>.<field>}}` 读取上游 JSON 字段 |
 | 智能体配置表单与工具配置页 | V4.22 | **已完成**：智能体表单分六节、每个输入旁 `?` 悬浮显示说明与示例；工具与技能改为带搜索的下拉多选（候选项来自已有配置）；新增 `/admin/tools` 工具配置页（`tool_setting` 开关，停用后不能再绑给智能体） |
+| studio 代码执行工具与工具配置页 studio 分组 | V4.23 | **已完成**：新增可选工具 `run_code`（模型现场写代码 → studio fast 档）；管理端启动期也探活 studio，`skill_exec` / `run_code` 在工具配置页与智能体表单里以「Studio 代码执行」分组出现（不可用时置灰）；端到端验证智能体调用技能与工具 |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
@@ -60,6 +61,7 @@
 | [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算 |
 | [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md) | 新建工作流选择常用多节点骨架，后端展开并校验 |
 | [V4.17：JSON Schema 服务端校验与上游结构化输出](../../app/design/v4.17-json-schema-and-upstream-fields.md) | Schema 语法/实例校验、失败重试策略、`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 寻址 |
+| [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 
 ### studio 服务
 
@@ -115,6 +117,7 @@
 | V4.15 | Agent 运行时组合、渐进技能与长会话记忆 | 节点级 `agentOverrides`、`skill_read` 按需读技能、`conversation.context_summary` 滚动摘要、模型参数与工具轮次预算；校验仍在后端 | 已完成 |
 | V4.16 | 常用 Agent 工作流模板 | 新建工作流可选五类常用骨架；模板定义在后端，创建后可在画布继续调整 | 已完成 |
 | V4.17 | JSON Schema 校验与上游结构化字段 | 不合 Schema 触发节点重试；`upstream_json` 保存解析结果，模板可按 `upstream.<outputKey>.<field>` 取字段 | 已完成 |
+| V4.23 | studio 代码执行工具 `run_code` 与工具配置页 studio 分组 | 模型现场写的代码走 studio fast 档；管理端与客户端同一份 studio 可用性判断，工具目录新增 `studio` 来源与可用状态 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -187,6 +190,7 @@
 | Agent 节点级覆盖、渐进技能、会话滚动摘要 | [V4.15](../../app/design/v4.15-agent-runtime-composition.md) |
 | 新建 Agent 流时选择常用模板 | [V4.16](../../app/design/v4.16-agent-workflow-templates.md) |
 | JSON Schema 校验失败、或下游模板引用上游 JSON 字段 | [V4.17](../../app/design/v4.17-json-schema-and-upstream-fields.md) |
+| 让智能体在 studio 沙箱里跑代码（`run_code` / `skill_exec`）、工具配置页的 studio 分组 | [V4.23](../../app/design/v4.23-studio-code-tools.md) |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |
 

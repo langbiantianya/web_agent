@@ -145,7 +145,8 @@ def classify_tool_source(tool_name: str) -> tuple[str, str | None]:
 
     Returns:
         ``(source, server)``。Skill 管理工具标为 ``skill``，外部 MCP 工具标为
-        ``mcp``，其余内置工具标为 ``builtin``。
+        ``mcp``，走 studio 沙箱跑模型代码的 ``run_code``（V4.23）标为
+        ``studio``，其余内置工具标为 ``builtin``。
     """
     if is_mcp_name(tool_name):
         try:
@@ -155,6 +156,8 @@ def classify_tool_source(tool_name: str) -> tuple[str, str | None]:
         return "mcp", server
     if tool_name in {"skill_exec", "skill_resource"}:
         return "skill", None
+    if tool_name == "run_code":
+        return "studio", None
     return "builtin", None
 
 

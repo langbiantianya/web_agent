@@ -291,6 +291,54 @@ async def _skill_exec(args: dict) -> str:
     return text
 
 
+async def _run_code(args: dict) -> str:
+    """在 studio 沙箱里执行模型现场写的一段代码（V4.23）。
+
+    与 :func:`_skill_exec` 同源同边界：执行只发生在 studio 容器里（web_agent
+    进程内不起任何子进程），超时上限由配置写死，结果回灌前过敏感词兜底。
+    区别只在代码从哪来——``skill_exec`` 跑的是技能包里的脚本资源，这里跑的是
+    **模型自己写的正文**（随工具参数来，不落库）。
+
+    Args:
+        args: 需含 ``language``（python / bash / node）与 ``code``（代码正文）；
+            可选 ``stdin``、``timeout_ms``。
+
+    Returns:
+        给模型看的文本：退出码 + stdout + stderr。
+
+    Raises:
+        ToolCallError: 参数不合法、studio 不可用、代码执行失败。异常由
+            :func:`execute_tool` 统一转成「失败结果」回灌给模型。
+    """
+    from app.core.code_exec import exec_code
+
+    language = args.get("language")
+    code = args.get("code")
+    if not isinstance(language, str) or not language.strip():
+        raise ToolCallError("缺少 language 参数（python / bash / node）")
+    if not isinstance(code, str) or not code.strip():
+        raise ToolCallError("缺少 code 参数（要执行的代码正文）")
+    stdin = args.get("stdin") or ""
+    if not isinstance(stdin, str):
+        raise ToolCallError("stdin 必须是字符串")
+    raw_timeout = args.get("timeout_ms")
+    if raw_timeout is not None and (
+        not isinstance(raw_timeout, int) or isinstance(raw_timeout, bool)
+    ):
+        raise ToolCallError("timeout_ms 必须是整数")
+    if raw_timeout is not None and raw_timeout <= 0:
+        raise ToolCallError("timeout_ms 必须是正整数")
+
+    ok, text = await exec_code(
+        language=language.strip(), code=code, stdin=stdin, timeout_ms=raw_timeout
+    )
+    # 与 skill_exec 同一口径：无论成败，回灌前都过一遍敏感词兜底（§22.13）。
+    _screen_tool_output(text, "run_code")
+    if not ok:
+        raise ToolCallError(text)
+    return text
+
+
 def _screen_tool_output(text: str, tool_name: str) -> None:
     """工具结果回灌前的敏感词兜底（§20、§21.10 第 ④ 条、§22.13）。
 
@@ -400,12 +448,16 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
 }
 
 
-# 可选工具：**只有在 studio 可用时才注册**（§22.8.6）。
+# 可选工具：**只有在 studio 可用时才注册**（§22.8.6、V4.23）。
 #
-# 为什么它不在 TOOL_REGISTRY 里直接写死：studio 没配置、或者配置了但连不上时，
-# 脚本执行能力**整体不存在**——这时 `skill_exec` 应当**根本不出现**（模型看不见、
-# 配置期也拒），而不是「能勾上但每次调用都失败」。后者会让模型反复重试同一个
-# 坏工具，白烧轮次与 token。
+# 为什么它们不在 TOOL_REGISTRY 里直接写死：studio 没配置、或者配置了但连不上时，
+# 脚本执行能力**整体不存在**——这时 `skill_exec` / `run_code` 应当**根本不出现**
+# （模型看不见、配置期也拒），而不是「能勾上但每次调用都失败」。后者会让模型反复
+# 重试同一个坏工具，白烧轮次与 token。
+#
+# 两个工具跑的是同一条 studio 契约（`Exec` 的 `content` 随请求走）：
+# - `skill_exec`：跑技能包 `scripts/` 下的脚本（正文从 skill_resource 读）；
+# - `run_code`（V4.23）：跑模型现场写的代码（正文就是工具参数）。
 OPTIONAL_TOOLS: dict[str, ToolSpec] = {
     "skill_exec": ToolSpec(
         name="skill_exec",
@@ -446,14 +498,49 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
         },
         handler=_skill_exec,
     ),
+    "run_code": ToolSpec(
+        name="run_code",
+        description=(
+            "在 studio 沙箱容器里运行一段代码（python / bash / node）。"
+            "沙箱没有凭据、不能出网，有时长与资源上限，跑挂了也不会影响主服务。"
+            "适合需要计算、文本处理或脚本化验证的任务；毫秒级纯算术优先用 calc。"
+            "stdin 会作为标准输入喂给程序，返回退出码与 stdout/stderr。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "language": {
+                    "type": "string",
+                    "enum": ["python", "bash", "node"],
+                    "description": "运行时：python / bash / node",
+                },
+                "code": {
+                    "type": "string",
+                    "description": "要执行的代码正文（脚本源码，不要带文件名）",
+                },
+                "stdin": {
+                    "type": "string",
+                    "description": "标准输入（文本）",
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "description": "执行时限（毫秒）。服务端还有一道更严的上限，模型改不了",
+                },
+            },
+            "required": ["language", "code"],
+            "additionalProperties": False,
+        },
+        handler=_run_code,
+    ),
 }
 
 
 def set_optional_tools_enabled(enabled: bool) -> None:
     """按开关注册 / 注销可选工具。
 
-    启动期调一次：studio 不可用就**不注册** ``skill_exec``（§22.8.6）。这样
-    模型看不见它、配置期也拒——不会留下「配了但调不通」的哑配置。
+    启动期调一次：studio 不可用就**不注册** ``skill_exec`` / ``run_code``
+    （§22.8.6、V4.23）。这样模型看不见它们、配置期也拒——不会留下「配了但调
+    不通」的哑配置。
 
     Args:
         enabled: 是否启用。

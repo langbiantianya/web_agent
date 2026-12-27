@@ -90,16 +90,26 @@
 		})
 	);
 
-	/** 工具下拉：内置工具与各台 MCP 服务器分组；停用或来源不可用的置灰。 */
+	/**
+	 * 工具下拉：内置工具、studio 代码执行与各台 MCP 服务器分组；停用或来源
+	 * 不可用的置灰（V4.22 / V4.23）。
+	 */
 	const toolOptions = $derived<SelectOption[]>(
 		options.tools.map((tool) => {
 			const selectable = tool.enabled && tool.available;
 			const group =
 				tool.source === 'builtin'
 					? t(locale, 'agents.tool.groupBuiltin')
-					: `${t(locale, 'agents.tool.groupMcp')} · ${tool.serverName ?? tool.serverCode ?? ''}`;
+					: tool.source === 'studio'
+						? t(locale, 'agents.tool.groupStudio')
+						: `${t(locale, 'agents.tool.groupMcp')} · ${tool.serverName ?? tool.serverCode ?? ''}`;
 			const badge = !tool.available
-				? t(locale, 'agents.tool.serverDisabledBadge')
+				? t(
+						locale,
+						tool.source === 'studio'
+							? 'agents.tool.studioUnavailableBadge'
+							: 'agents.tool.serverDisabledBadge'
+					)
 				: !tool.enabled
 					? t(locale, 'agents.tool.disabledBadge')
 					: undefined;

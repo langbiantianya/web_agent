@@ -354,6 +354,7 @@ export type MessageKey =
 	| 'audit.source.builtin'
 	| 'audit.source.skill'
 	| 'audit.source.mcp'
+	| 'audit.source.studio'
 	| 'llm.preset.label'
 	| 'llm.preset.placeholder'
 	| 'llm.preset.hint'
@@ -432,9 +433,11 @@ export type MessageKey =
 	| 'agents.example.enabled'
 	| 'agents.code.auto'
 	| 'agents.tool.groupBuiltin'
+	| 'agents.tool.groupStudio'
 	| 'agents.tool.groupMcp'
 	| 'agents.tool.disabledBadge'
 	| 'agents.tool.serverDisabledBadge'
+	| 'agents.tool.studioUnavailableBadge'
 	| 'agents.skill.disabledBadge'
 	| 'agents.skill.draftBadge'
 	| 'agents.link.tools'
@@ -446,25 +449,31 @@ export type MessageKey =
 	| 'tools.summary'
 	| 'tools.filter.placeholder'
 	| 'tools.group.builtin'
+	| 'tools.group.studio'
 	| 'tools.group.mcp'
 	| 'tools.column.tool'
 	| 'tools.column.source'
 	| 'tools.column.availability'
 	| 'tools.column.usedBy'
 	| 'tools.source.builtin'
+	| 'tools.source.studio'
 	| 'tools.source.mcpServer'
 	| 'tools.state.available'
 	| 'tools.state.disabled'
 	| 'tools.state.serverDisabled'
+	| 'tools.state.studioUnavailable'
 	| 'tools.action.enable'
 	| 'tools.action.disable'
 	| 'tools.action.enableBlocked'
+	| 'tools.action.enableBlockedStudio'
 	| 'tools.inUseHint'
 	| 'tools.params.none'
 	| 'tools.params.count'
 	| 'tools.params.toggle'
 	| 'tools.mcp.empty'
 	| 'tools.link.mcp'
+	| 'tools.studio.hint'
+	| 'tools.studio.unavailable'
 	| 'tools.help.availability'
 	| 'tools.noMatch';
 
@@ -808,6 +817,7 @@ const EN: Record<MessageKey, string> = {
 	'audit.source.builtin': 'Built-in',
 	'audit.source.skill': 'Skill',
 	'audit.source.mcp': 'MCP',
+	'audit.source.studio': 'Studio',
 	'llm.preset.label': 'Provider preset',
 	'llm.preset.placeholder': 'Choose a preset to fill code, name and base URL',
 	'llm.preset.hint': 'Choosing a preset fills the code, name and base URL only — never the API key or the model.',
@@ -887,9 +897,11 @@ const EN: Record<MessageKey, string> = {
 	'agents.example.enabled': 'e.g. turn it off while the prompt is still a draft',
 	'agents.code.auto': 'The agent code is generated from the name (e.g. order-assistant) and stays fixed after creation.',
 	'agents.tool.groupBuiltin': 'Built-in tools',
+	'agents.tool.groupStudio': 'Studio code execution',
 	'agents.tool.groupMcp': 'MCP tools',
 	'agents.tool.disabledBadge': 'Disabled for agents',
 	'agents.tool.serverDisabledBadge': 'MCP server disabled',
+	'agents.tool.studioUnavailableBadge': 'Studio unavailable',
 	'agents.skill.disabledBadge': 'Disabled',
 	'agents.skill.draftBadge': 'Draft',
 	'agents.link.tools': 'Manage tools on the Tool configuration page',
@@ -897,29 +909,35 @@ const EN: Record<MessageKey, string> = {
 	'agents.skills.empty': 'No skills yet.',
 	'agents.tools.empty': 'No tools in the catalog yet.',
 	'tools.title': 'Tool configuration',
-	'tools.description': 'Choose which tools agents may use. Tools themselves come from the built-in registry and MCP server catalogs; this page only switches whether agents can select them.',
+	'tools.description': 'Choose which tools agents may use. Tools themselves come from the built-in registry, studio code execution and MCP server catalogs; this page only switches whether agents can select them.',
 	'tools.summary': '{enabled} of {total} tools available to agents',
 	'tools.filter.placeholder': 'Filter tools by name or description',
 	'tools.group.builtin': 'Built-in tools',
+	'tools.group.studio': 'Studio code execution',
 	'tools.group.mcp': 'MCP tools',
 	'tools.column.tool': 'Tool',
 	'tools.column.source': 'Source',
 	'tools.column.availability': 'Available to agents',
 	'tools.column.usedBy': 'Used by agents',
 	'tools.source.builtin': 'Built-in',
+	'tools.source.studio': 'Studio',
 	'tools.source.mcpServer': 'MCP · {server}',
 	'tools.state.available': 'Available',
 	'tools.state.disabled': 'Disabled',
 	'tools.state.serverDisabled': 'MCP server disabled',
+	'tools.state.studioUnavailable': 'Studio unavailable',
 	'tools.action.enable': 'Enable',
 	'tools.action.disable': 'Disable',
 	'tools.action.enableBlocked': 'Enable the MCP server on the MCP servers page first',
+	'tools.action.enableBlockedStudio': 'Studio is not ready (not configured or unreachable)',
 	'tools.inUseHint': 'Referenced by agents; remove the binding from those agents before disabling.',
 	'tools.params.none': 'No parameters',
 	'tools.params.count': '{count} parameters',
 	'tools.params.toggle': 'View parameter schema',
 	'tools.mcp.empty': 'No MCP tools discovered yet. Add or refresh a server on the MCP servers page.',
 	'tools.link.mcp': 'Go to MCP servers',
+	'tools.studio.hint': 'These tools run code in the sandboxed studio container: model-written code never executes inside the main service. They are selectable only while studio is ready.',
+	'tools.studio.unavailable': 'Studio is not ready (not configured or unreachable). The tools below are listed but cannot be enabled or bound to agents right now.',
 	'tools.help.availability': 'When a tool is disabled here, agents cannot select it any more and saving an agent that still binds it fails.',
 	'tools.noMatch': 'No tools match the current filter.',
 };
@@ -1260,6 +1278,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'audit.source.builtin': '内置',
 	'audit.source.skill': '技能',
 	'audit.source.mcp': 'MCP',
+	'audit.source.studio': 'Studio',
 	'llm.preset.label': '服务商预设',
 	'llm.preset.placeholder': '选择预设以填入编码、名称与接口地址',
 	'llm.preset.hint': '选择预设只会填编码、名称和接口地址，不会填 API Key 与模型。',
@@ -1339,9 +1358,11 @@ const ZH_CN: Record<MessageKey, string> = {
 	'agents.example.enabled': '例如：提示词还没定稿时可以先停用',
 	'agents.code.auto': '智能体编码会按名称自动生成（例如 order-assistant），创建后不再变更。',
 	'agents.tool.groupBuiltin': '内置工具',
+	'agents.tool.groupStudio': 'Studio 代码执行',
 	'agents.tool.groupMcp': 'MCP 工具',
 	'agents.tool.disabledBadge': '已对智能体停用',
 	'agents.tool.serverDisabledBadge': 'MCP 服务器已停用',
+	'agents.tool.studioUnavailableBadge': 'Studio 未就绪',
 	'agents.skill.disabledBadge': '已停用',
 	'agents.skill.draftBadge': '草稿',
 	'agents.link.tools': '前往「工具配置」页管理工具',
@@ -1349,29 +1370,35 @@ const ZH_CN: Record<MessageKey, string> = {
 	'agents.skills.empty': '还没有技能。',
 	'agents.tools.empty': '工具目录还是空的。',
 	'tools.title': '工具配置',
-	'tools.description': '配置智能体可以使用哪些工具。工具本身来自内置注册表与 MCP 服务器目录，这里只控制「智能体是否可选」。',
+	'tools.description': '配置智能体可以使用哪些工具。工具本身来自内置注册表、studio 代码执行与 MCP 服务器目录，这里只控制「智能体是否可选」。',
 	'tools.summary': '共 {total} 个工具，其中 {enabled} 个对智能体开放',
 	'tools.filter.placeholder': '按名称或描述筛选工具',
 	'tools.group.builtin': '内置工具',
+	'tools.group.studio': 'Studio 代码执行',
 	'tools.group.mcp': 'MCP 工具',
 	'tools.column.tool': '工具',
 	'tools.column.source': '来源',
 	'tools.column.availability': '智能体可用',
 	'tools.column.usedBy': '引用它的智能体',
 	'tools.source.builtin': '内置',
+	'tools.source.studio': 'Studio',
 	'tools.source.mcpServer': 'MCP · {server}',
 	'tools.state.available': '已开放',
 	'tools.state.disabled': '已停用',
 	'tools.state.serverDisabled': '所属 MCP 服务器已停用',
+	'tools.state.studioUnavailable': 'Studio 未就绪',
 	'tools.action.enable': '启用',
 	'tools.action.disable': '停用',
 	'tools.action.enableBlocked': '请先到「MCP 服务器」页启用所属服务器',
+	'tools.action.enableBlockedStudio': 'studio 未就绪（未配置或连不上），先修好 studio 再启用',
 	'tools.inUseHint': '仍被智能体引用，先在那些智能体里解除绑定才能停用。',
 	'tools.params.none': '无参数',
 	'tools.params.count': '{count} 个参数',
 	'tools.params.toggle': '查看参数 Schema',
 	'tools.mcp.empty': '还没有发现任何 MCP 工具；先到「MCP 服务器」页添加或刷新服务器。',
 	'tools.link.mcp': '前往 MCP 服务器',
+	'tools.studio.hint': '这些工具把代码交给 studio 沙箱容器执行：模型写的代码不会在主服务进程里跑；studio 就绪时才可选。',
+	'tools.studio.unavailable': 'studio 未就绪（未配置或连不上）：以下工具仍会列出，但现在不能启用，也不能绑定给智能体。',
 	'tools.help.availability': '停用后，智能体表单里不能再选这个工具；仍绑定它的智能体保存时会被后端拒绝。',
 	'tools.noMatch': '没有符合筛选条件的工具。',
 };

@@ -371,3 +371,84 @@ async def test_mcp_tool_availability_follows_server_enabled() -> None:
             tools=(tool_name,),
             mcp_servers=(server_code,),
         )
+
+async def test_studio_tools_listed_and_follow_studio_availability() -> None:
+    """studio 代码执行类工具（V4.23）：不可用时**列出但置灰**，可用时能绑给智能体。
+
+    管理端和客户端进程同一份判断：``OPTIONAL_TOOLS`` 只有在 studio 就绪时才
+    注册进 ``TOOL_REGISTRY``。工具目录始终把这两样列出来（``source=studio``），
+    但 ``available`` 反映真实状态——不可用时既不能启用，也不能绑给智能体。
+    """
+    from app.core.tools import set_optional_tools_enabled
+
+    client, endpoint_code = await _client()
+    tag = uuid.uuid4().hex[:8]
+    agent_code = f"agent-{tag}"
+    try:
+        # ---- studio 未就绪（默认：可选工具未注册）----
+        listed = await client.get("/admin/api/tools")
+        assert listed.status_code == 200
+        items = {row["name"]: row for row in listed.json()["items"]}
+        for name in ("skill_exec", "run_code"):
+            assert name in items, items.keys()
+            assert items[name]["source"] == "studio"
+            assert items[name]["available"] is False
+            assert items[name]["enabled"] is True
+
+        refused = await client.post(
+            "/admin/api/tools/run_code/toggle",
+            headers=_headers(client),
+            json={"enabled": True},
+        )
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "tool_unavailable"
+        assert "studio" in refused.json()["message"]
+
+        rejected = await client.post(
+            "/admin/api/agents",
+            headers=_headers(client),
+            json=_agent_body(agent_code, endpoint_code, tools=["run_code"]),
+        )
+        assert rejected.status_code == 400
+        assert "tools" in rejected.json()["fieldErrors"]
+
+        # ---- studio 就绪（可选工具已注册）----
+        set_optional_tools_enabled(True)
+        listed = await client.get("/admin/api/tools")
+        items = {row["name"]: row for row in listed.json()["items"]}
+        assert items["run_code"]["available"] is True
+        assert items["skill_exec"]["available"] is True
+
+        created = await client.post(
+            "/admin/api/agents",
+            headers=_headers(client),
+            json=_agent_body(
+                agent_code, endpoint_code, tools=["run_code", "skill_exec", "calc"]
+            ),
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["item"]["tools"] == ["run_code", "skill_exec", "calc"]
+
+        agents = await client.get("/admin/api/agents")
+        options = {row["name"]: row for row in agents.json()["options"]["tools"]}
+        assert options["run_code"]["source"] == "studio"
+        assert options["run_code"]["available"] is True
+        assert options["run_code"]["enabled"] is True
+
+        usage = await client.get("/admin/api/tools")
+        usage_items = {row["name"]: row for row in usage.json()["items"]}
+        assert agent_code in usage_items["run_code"]["usedBy"]
+
+        in_use = await client.post(
+            "/admin/api/tools/run_code/toggle",
+            headers=_headers(client),
+            json={"enabled": False},
+        )
+        assert in_use.status_code == 409
+        assert in_use.json()["code"] == "tool_in_use"
+    finally:
+        set_optional_tools_enabled(False)
+        async with AdminSessionLocal() as db:
+            await agent_repo.delete(db, agent_code)
+            await db.commit()
+        await _cleanup(client, endpoint_code, tools=("run_code", "skill_exec"))

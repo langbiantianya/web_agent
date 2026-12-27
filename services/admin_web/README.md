@@ -164,6 +164,13 @@ uvicorn services.admin_web.app:app --host 0.0.0.0 --port 8001
 唯一例外是「命令失败但库已经是 head」——那说明多副本里的另一个实例刚迁移完。
 迁移由外部流水线负责时，用 `ADMIN_MIGRATE_ON_START=0` 关掉自动迁移。
 
+lifespan 里还会探活一次 studio（`_init_studio_tools`，V4.23）：通了就把
+`skill_exec` / `run_code` 注册进 `TOOL_REGISTRY`，工具配置页与智能体保存期
+才认这两个工具；没通只记一条 WARNING，**不阻止管理端启动**（管理端只用来
+上架与配置工具，studio 挂了也得能打开后台；同一份部署问题由客户端的
+`STUDIO_EXEC_REQUIRED=true` 暴露）。这一判断与客户端进程**必须同源**——两边
+各自探活同一个 `STUDIO_EXEC_ADDR`，读到的是同一份事实。
+
 首次启动时，如果 `super_admin_account` 中还没有固定 owner `superAdmin`，服务会生成
 8 位随机密码、写入 Argon2id 摘要并输出一条 `WARNING` 日志：
 
@@ -223,10 +230,14 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
   六节排布，每个输入旁的 `?` 悬浮显示字段说明与填写示例（`HelpTip.svelte`）；
   工具与技能从已有配置里下拉多选（`MultiSelect.svelte`，候选项来自 `options.tools` /
   `options.skills`），停用或未发布的候选项置灰并标出原因。
-- `/admin/tools`：工具配置（V4.22）。列出内置工具（`app.core.tools.TOOL_REGISTRY`）
-  与 MCP 工具快照（`tool_catalog.py`），切换每个工具是否「对智能体开放」
+- `/admin/tools`：工具配置（V4.22 / V4.23）。目录分三组：内置工具
+  （`app.core.tools.TOOL_REGISTRY`）、**studio 代码执行**（`OPTIONAL_TOOLS`：
+  `skill_exec` 跑技能包脚本、`run_code` 跑模型现场写的代码，都是 studio 可用才
+  注册）与 MCP 工具快照（`tool_catalog.py`）。切换每个工具是否「对智能体开放」
   （`tool_setting` 表，没有行 = 默认启用）。停用仍被智能体引用的工具会 409
-  `tool_in_use`；所属 MCP 服务器已停用的工具不能单独启用（409 `tool_unavailable`）。
+  `tool_in_use`；来源不可用的工具不能单独启用（409 `tool_unavailable`：MCP 服务器
+  停用，或 studio 未就绪）。studio 类工具**不可用时也会列出来**（`available=false`），
+  勾不到也绑不上——与「studio 没配就根本不注册」的运行时口径一致。
   **工具本身不在这里定义**——配置里不能写执行逻辑的底线不变（见 `app/core/tools.py`）。
 - `/admin/skills`：技能草稿/发布状态、正文修订和归档。
 - `/admin/mcp`：MCP 连接、启停、删除和工具目录刷新。

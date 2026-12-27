@@ -46,6 +46,9 @@ RUN groupadd --system --gid 10001 webagent \
 COPY app/ ./app/
 COPY services/admin_web/ ./services/admin_web/
 COPY services/__init__.py ./services/__init__.py
+# studio 的 gRPC 桩（V4.23）：管理端启动期探活 studio 要用 app.core.studio，
+# 而它 import 的就是这里的生成代码。只拷桩，不拷 studio 服务端。
+COPY webagent/ ./webagent/
 # admin-ui 的 SSG 构建产物：由 services/admin_web/routes/admin_ui.py 分发。
 COPY --from=admin-ui-build /ui/build ./admin_static
 # 迁移在入口里跑（`scripts/admin_entrypoint.py`），所以 alembic 与 scripts 包

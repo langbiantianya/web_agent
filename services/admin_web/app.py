@@ -15,6 +15,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from app.core.oauth_login_guard import start_attempt_cleanup, stop_attempt_cleanup
+from app.core.studio import (
+    StudioStartupError,
+    close_studio_client,
+    init_studio,
+)
+from app.core.tools import set_optional_tools_enabled
 from services.admin_web.accounts import (
     ensure_owner_super_admin,
     rotate_expired_super_admins,
@@ -61,9 +67,32 @@ async def _rotation_loop() -> None:
         await asyncio.sleep(3600)
 
 
+async def _init_studio_tools() -> bool:
+    """启动期探活 studio，决定「studio 代码执行类工具」是否上架（V4.23）。
+
+    管理端要和客户端进程**同一份判断**：客户端那边 studio 可用才把
+    ``skill_exec`` / ``run_code`` 注册进注册表，所以工具配置页与智能体保存期
+    也必须按同一份事实来——否则会出现「后台能选、客户端跑不了」的哑配置。
+
+    与客户端不同的是：这里**不因为 studio 不可达而启动失败**。管理端只用来
+    上架与配置工具，studio 挂了也得能打开后台；部署问题由客户端的
+    ``STUDIO_EXEC_REQUIRED=true`` 暴露。
+
+    Returns:
+        studio 是否可用（= 可选工具已注册进 ``TOOL_REGISTRY``）。
+    """
+    try:
+        enabled = await init_studio()
+    except StudioStartupError as exc:
+        logger.warning("studio 不可用，代码执行类工具在管理端暂不可选：%s", exc)
+        enabled = False
+    set_optional_tools_enabled(enabled)
+    return enabled
+
+
 @asynccontextmanager
 async def lifespan(_: LudicApp):
-    """初始化 owner、registry/Casbin，并启动密码轮换任务。"""
+    """初始化 owner、registry/Casbin，启动密码轮换任务，并探活 studio。"""
     _ensure_app_logging()
     async with AdminSessionLocal() as db:
         initial_password = await ensure_owner_super_admin(db)
@@ -79,12 +108,20 @@ async def lifespan(_: LudicApp):
     # 管理端也有自己的 OAuth 登录事务表（管理库，与客户端主库分开）。
     # 它同时是失败限频的计数来源，不清理就会一直涨。
     start_attempt_cleanup(AdminSessionLocal)
+    # studio 代码执行类工具（V4.23）：探活决定「skill_exec / run_code」是否
+    # 上架。不因为它失败而拒绝启动（见 :func:`_init_studio_tools` 的说明）。
+    try:
+        await _init_studio_tools()
+    except Exception:  # noqa: BLE001 - 探活失败只是让这几样工具不可选
+        logger.exception("管理端初始化 studio 工具失败")
+        set_optional_tools_enabled(False)
     try:
         yield
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await stop_attempt_cleanup()
+        await close_studio_client()
         await dispose_admin_engine()
 
 

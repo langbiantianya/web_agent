@@ -184,13 +184,18 @@ src/
 `/admin/tools`「工具配置」页决定哪些工具**对智能体可见**：
 
 - 数据来自 `GET /admin/api/tools`（`types.ts` 的 `ToolCatalogItem`），按「内置工具 /
-  MCP 工具」两块展示：名字、描述、参数 Schema（`<details>` 折叠）、来源、引用它的
-  智能体、是否对智能体开放；
+  Studio 代码执行 / MCP 工具」三块展示：名字、描述、参数 Schema（`<details>` 折叠）、
+  来源、引用它的智能体、是否对智能体开放；
+- **Studio 代码执行**分组（V4.23）是 `source: 'studio'` 的工具（`skill_exec` 跑技能包
+  脚本、`run_code` 跑模型现场写的代码）。它们**始终列出**，但 `available: false` 时整组
+  上方给一条红色横幅、启用按钮置灰（`studio 未就绪`）——与后端「studio 没配就不注册」
+  的口径一致；智能体表单里同款分组、不可用项置灰并带「Studio 未就绪」徽标；
 - 切换开关走 `POST /admin/api/tools/{name}/toggle`（`api.ts` 的 `toggleTool`），
-  成功后 `invalidateAll()` 重新拉目录；后端 409（仍被引用 / MCP 服务器停用）的
-  文案显示在页面顶部横幅；
-- 工具本身不在这里定义（内置工具在 `app/core/tools.py`，MCP 工具在「MCP 服务器」页
-  刷新出的快照里），页面只改 `tool_setting` 里的开关——没有行 = 默认启用。
+  成功后 `invalidateAll()` 重新拉目录；后端 409（仍被引用 / 来源不可用）的文案显示在
+  页面顶部横幅；
+- 工具本身不在这里定义（内置与 studio 类工具在 `app/core/tools.py`，MCP 工具在
+  「MCP 服务器」页刷新出的快照里），页面只改 `tool_setting` 里的开关——没有行 =
+  默认启用；「共 N 个工具，其中 M 个对智能体开放」只统计**可用且启用**的工具。
 
 ## 删除后能撤销
 
@@ -205,6 +210,7 @@ Agent、模型配置、MCP 服务器、工作流与平台超级管理员的删�
 - [V4.12：admin-ui 改为 SSG，由 admin-web 同源托管](../../app/design/v4.12-admin-ui-ssg.md)（静态站点、后端校验归位）
 - [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md)（权限树页面与智能体页的编排工作流字段）
 - [V4.10 § 智能体表单与工具配置](../../app/design/v4.10-sveltekit-admin-ui.md#智能体表单与工具配置v422)（V4.22：六节表单、`?` 说明浮层、工具/技能下拉多选、`/admin/tools` 工具配置页）
+- [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md)（`run_code`、工具目录 `source=studio` 与可用性）
 - [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md)（智能体运行时参数、工作流节点覆盖编辑框）
 - [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md)（新建工作流的模板选择器）
 - [services/admin_web/README.md](../admin_web/README.md)：API、鉴权与静态分发

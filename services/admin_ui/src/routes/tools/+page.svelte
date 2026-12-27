@@ -38,9 +38,16 @@
 		);
 	});
 	const builtin = $derived(filtered.filter((item) => item.source === 'builtin'));
+	const studio = $derived(filtered.filter((item) => item.source === 'studio'));
 	const mcp = $derived(filtered.filter((item) => item.source === 'mcp'));
 	const hasMcp = $derived(payload.items.some((item) => item.source === 'mcp'));
-	const enabledCount = $derived(payload.items.filter((item) => item.enabled).length);
+	/** studio 未就绪时，studio 类工具会以「不可用」出现（V4.23）。 */
+	const studioUnavailable = $derived(
+		payload.items.some((item) => item.source === 'studio' && !item.available)
+	);
+	const enabledCount = $derived(
+		payload.items.filter((item) => item.enabled && item.available).length
+	);
 
 	$effect(() => {
 		void data.payload;
@@ -54,9 +61,10 @@
 		return Object.keys(properties as Record<string, unknown>).length;
 	}
 
-	/** 来源列：内置 / MCP · 服务器名。 */
+	/** 来源列：内置 / studio / MCP · 服务器名。 */
 	function sourceLabel(item: ToolCatalogItem): string {
 		if (item.source === 'builtin') return t(locale, 'tools.source.builtin');
+		if (item.source === 'studio') return t(locale, 'tools.source.studio');
 		const server = item.serverName ?? item.serverCode ?? 'MCP';
 		return t(locale, 'tools.source.mcpServer', { server });
 	}
@@ -67,7 +75,11 @@
 	}
 
 	function actionTitle(item: ToolCatalogItem): string | undefined {
-		if (enableBlocked(item)) return t(locale, 'tools.action.enableBlocked');
+		if (enableBlocked(item)) {
+			return item.source === 'studio'
+				? t(locale, 'tools.action.enableBlockedStudio')
+				: t(locale, 'tools.action.enableBlocked');
+		}
 		if (item.enabled && item.usedBy.length > 0) return t(locale, 'tools.inUseHint');
 		return undefined;
 	}
@@ -172,7 +184,11 @@
 							</td>
 							<td class="py-2 pr-4 text-xs">
 								{#if !item.available}
-									<span class="text-danger">{t(locale, 'tools.state.serverDisabled')}</span>
+									<span class="text-danger">
+										{item.source === 'studio'
+											? t(locale, 'tools.state.studioUnavailable')
+											: t(locale, 'tools.state.serverDisabled')}
+									</span>
 								{:else if item.enabled}
 									<span>{t(locale, 'tools.state.available')}</span>
 								{:else}
@@ -212,6 +228,22 @@
 			</p>
 		{:else}
 			{@render catalogTable(builtin)}
+		{/if}
+	</Panel>
+
+	<Panel title={t(locale, 'tools.group.studio')}>
+		<p class="mb-3 text-xs text-ink-muted">{t(locale, 'tools.studio.hint')}</p>
+		{#if studioUnavailable}
+			<p
+				class="mb-3 rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger"
+			>
+				{t(locale, 'tools.studio.unavailable')}
+			</p>
+		{/if}
+		{#if studio.length === 0}
+			<p class="text-sm text-ink-muted">{t(locale, 'tools.noMatch')}</p>
+		{:else}
+			{@render catalogTable(studio)}
 		{/if}
 	</Panel>
 

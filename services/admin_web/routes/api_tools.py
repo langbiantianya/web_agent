@@ -1,11 +1,13 @@
 """工具目录的 JSON API（V4.22）。
 
-- ``GET  /admin/api/tools`` —— 工具目录（内置 + MCP）与「智能体可用」开关；
+- ``GET  /admin/api/tools`` —— 工具目录（内置 + studio 代码执行 + MCP）与
+  「智能体可用」开关；
 - ``POST /admin/api/tools/{name}/toggle`` —— 切换某个工具的开关。
 
 工具本身不能在这里定义：内置工具在代码里（``app.core.tools.TOOL_REGISTRY``）、
-MCP 工具在 ``mcp_tool`` 快照里——「配置里不能写执行逻辑」是这套工具契约的
-底线（理由见 ``app.core.tools``）。这里只改 ``tool_setting`` 里的开关。
+studio 类工具是 ``OPTIONAL_TOOLS``（studio 可用才注册）、MCP 工具在
+``mcp_tool`` 快照里——「配置里不能写执行逻辑」是这套工具契约的底线（理由见
+``app.core.tools``）。这里只改 ``tool_setting`` 里的开关。
 
 权限复用「智能体」的读 / 写（:data:`PAGE_CODE` 的页面与组件也在注册表里
 绑定了 ``agent.read`` / ``agent.write``）：工具配置是智能体配置的一部分。
@@ -79,11 +81,14 @@ def register(app: Any) -> None:
                     status_code=409,
                 )
             if enabled and not item["available"]:
-                raise ApiError(
-                    "tool_unavailable",
-                    "所属 MCP 服务器已停用，请先在「MCP 服务器」里启用它",
-                    status_code=409,
+                # 不可用的原因分两种：MCP 服务器被停用，或 studio 未就绪
+                # （未配置 / 连不上）。两者都只能先修来源，不能硬启用。
+                message = (
+                    "studio 未就绪（未配置或连不上），代码执行类工具暂时不可用"
+                    if item["source"] == "studio"
+                    else "所属 MCP 服务器已停用，请先在「MCP 服务器」里启用它"
                 )
+                raise ApiError("tool_unavailable", message, status_code=409)
             await tool_setting_repo.set_enabled(db, name, enabled)
             await audit_principal_action(
                 db,
