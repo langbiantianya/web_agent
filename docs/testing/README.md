@@ -20,6 +20,7 @@
 - [admin-ux-review-2026-11-10.md](../archive/reviews/admin-ux-review-2026-11-10.md)（交互与设计问题、P0/P1 修复记录）
 - [admin-ui-layout-audit-2026-11-11.md](../archive/reviews/admin-ui-layout-audit-2026-11-11.md)（布局与主题校验，第 5–7 轮）
 - [admin-e2e-test-cases.md](../archive/reviews/admin-e2e-test-cases.md)（按钮级验收用例与多轮实测记录）
+- [design-review-2026-12-27.md](../archive/reviews/design-review-2026-12-27.md)（全仓设计审查 35 条：S/I/M 已随 V4.24 与阶段 1 处置完毕）
 
 这些记录里的文件名（`admin-ui.js`、`views/...`）与测试路径（`tests/js/admin-ui-*.test.mjs`）
 是当时的快照，已随 V4.10 收尾删除——功能迁到了 `services/admin_ui/tests/`
