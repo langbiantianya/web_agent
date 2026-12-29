@@ -35,7 +35,7 @@ const TREE: AccessTreeGroup[] = [
 						label: 'Agent editor',
 						kind: 'editor',
 						required: [leaf('agent.write')],
-						permissions: [leaf('agent.write'), leaf('cross_tenant.read', false)]
+						permissions: [leaf('agent.write'), leaf('billing.manage', false)]
 					}
 				]
 			}
@@ -102,7 +102,7 @@ describe('buildRoleTree', () => {
 						title: 'Agents',
 						route: '/admin/agents',
 						critical: false,
-						required: [leaf('agent.read'), leaf('cross_tenant.read', false)],
+						required: [leaf('agent.read'), leaf('billing.manage', false)],
 						permissions: [],
 						components: []
 					}
@@ -111,7 +111,7 @@ describe('buildRoleTree', () => {
 		];
 		const groups = buildRoleTree(tree, [], new Set(), 'Other');
 		const page = groups[0].pages[0];
-		const locked = page.leaves.find((item) => item.id === 'cross_tenant.read');
+		const locked = page.leaves.find((item) => item.id === 'billing.manage');
 		expect(locked?.disabled).toBe(true);
 		expect(locked?.targets).toEqual([]);
 		expect(page.targets[0].ids).toEqual(['agent.read']);
@@ -165,35 +165,39 @@ describe('buildBindingTree', () => {
 	it('不可绑的候选叶子置灰、不进联动目标', () => {
 		const groups = buildBindingTree(TREE, {});
 		const component = groups[0].pages[0].components[0];
-		const locked = component.leaves.find((item) => item.id === 'cross_tenant.read');
+		const locked = component.leaves.find((item) => item.id === 'billing.manage');
 		expect(locked?.disabled).toBe(true);
 		expect(component.targets[0].ids).toEqual(['agent.write']);
 	});
 });
 
 describe('selectionFromBindings / bindingPayload', () => {
-	it('按范围取显式绑定，没有该范围时回落到空（由后端回落全局）', () => {
+	it('取显式绑定，没有绑定时回落到空', () => {
 		const selection = selectionFromBindings(
 			TREE,
-			{ agents: [{ tenantId: null, permissions: ['agent.read'] }, { tenantId: 'acme', permissions: ['agent.write'] }] },
-			{ 'agents/agent_editor': [{ tenantId: null, permissions: ['agent.write'] }] },
-			null
+			{ agents: [{ permissions: ['agent.read'] }] },
+			{ 'agents/agent_editor': [{ permissions: ['agent.write'] }] }
 		);
 		expect(selection.agents).toEqual(['agent.read']);
 		expect(selection['agents/agent_editor']).toEqual(['agent.write']);
 
-		const tenant = selectionFromBindings(
+		const empty = selectionFromBindings(TREE, {}, {});
+		expect(empty.agents).toEqual([]);
+		expect(empty['agents/agent_editor']).toEqual([]);
+	});
+
+	it('不传 scope 也能取到绑定，每键取首条', () => {
+		const selection = selectionFromBindings(
 			TREE,
-			{ agents: [{ tenantId: null, permissions: ['agent.read'] }, { tenantId: 'acme', permissions: ['agent.write'] }] },
-			{ 'agents/agent_editor': [{ tenantId: null, permissions: ['agent.write'] }] },
-			'acme'
+			{ agents: [{ permissions: ['agent.read'] }, { permissions: ['agent.write'] }] },
+			{ 'agents/agent_editor': [{ permissions: ['agent.write'] }] }
 		);
-		expect(tenant.agents).toEqual(['agent.write']);
-		expect(tenant['agents/agent_editor']).toEqual([]);
+		expect(selection.agents).toEqual(['agent.read']);
+		expect(selection['agents/agent_editor']).toEqual(['agent.write']);
 	});
 
 	it('请求体只带有可绑候选的节点，空数组照常保留', () => {
-		const selection = selectionFromBindings(TREE, {}, {}, null);
+		const selection = selectionFromBindings(TREE, {}, {});
 		selection.agents = ['agent.read'];
 		const body = bindingPayload(TREE, selection);
 		expect(body.pages).toEqual({ agents: ['agent.read'] });

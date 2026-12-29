@@ -1,8 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Button from '../../../lib/components/Button.svelte';
 	import Field from '../../../lib/components/Field.svelte';
 	import Panel from '../../../lib/components/Panel.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { createMapping, deleteMapping, updateMapping } from '#lib/api';
 	import { actionName, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
@@ -17,6 +21,7 @@
 	let roleCode = $state('');
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let createForm = $state<HTMLFormElement | null>(null);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
 	$effect(() => {
@@ -33,6 +38,16 @@
 		formState = null;
 	});
 
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
 	async function onSubmit(event: SubmitEvent) {
 		const form = event.target;
 		if (!(form instanceof HTMLFormElement)) return;
@@ -42,6 +57,21 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteMappingId = 0;
+		if (action === 'delete') {
+			deleteMappingId = Number(fieldText(fd, 'mappingId'));
+			const roleCode = fieldText(fd, 'roleCode').trim();
+			const ok = await askConfirm({
+				title: '删除角色映射',
+				description: roleCode
+					? `命中该映射的 OAuth 用户将不再获得「${roleCode}」角色。不可撤销。`
+					: '命中该映射的 OAuth 用户将不再获得对应角色。不可撤销。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -58,8 +88,16 @@
 					enabled: fd.get('enabled') === 'on'
 				});
 			} else if (action === 'delete') {
-				await deleteMapping(Number(fieldText(fd, 'mappingId')));
+				await deleteMapping(deleteMappingId);
 			}
+			const successKey =
+				action === 'create'
+					? 'toast.created'
+					: action === 'update'
+						? 'toast.toggled'
+						: 'toast.deleted';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/access/mappings'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -126,7 +164,7 @@
 												name="enabled"
 												value={item.enabled ? 'off' : 'on'}
 											/>
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.disabled')
 													: t(locale, 'common.enabled')}
@@ -134,9 +172,11 @@
 										</form>
 										<form method="POST" action="?/delete">
 											<input type="hidden" name="mappingId" value={item.id} />
+											<input type="hidden" name="roleCode" value={item.roleCode} />
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -152,7 +192,7 @@
 	</Panel>
 
 	<Panel title={t(locale, 'common.create')}>
-		<form class="flex flex-col gap-3" method="POST" action="?/create">
+		<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 			<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'access.mappings.field.provider')}</span>
@@ -196,9 +236,9 @@
 				/>
 			</div>
 			<div class="flex gap-2">
-				<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
+				<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 					{t(locale, 'common.create')}
-				</button>
+				</Button>
 			</div>
 		</form>
 	</Panel>

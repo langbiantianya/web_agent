@@ -1,9 +1,13 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import AgentForm from './AgentForm.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { createAgent, deleteAgent, toggleAgent, undoDelete, updateAgent } from '#lib/api';
 	import type { AgentInput } from '#lib/types';
 	import { actionName, fieldList, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
@@ -18,6 +22,8 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let editForm = $state<HTMLFormElement | null>(null);
+	let createForm = $state<HTMLFormElement | null>(null);
 	/** 新建成功后自增，用来 `{#key}` 重建新建表单、清掉上一次填的值。 */
 	let createEpoch = $state(0);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
@@ -35,6 +41,26 @@
 	$effect(() => {
 		void data.payload;
 		formState = null;
+	});
+
+	$effect(() => {
+		if (!editForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(editForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	/** 把表单读成 Agent 写入形状；业务校验全部由后端完成（含 responseSchema 解析）。 */
@@ -75,6 +101,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteCode = '';
+		if (action === 'delete') {
+			deleteCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `删除 Agent「${deleteCode}」`,
+				description: '删除后该智能体不再可用，引用它的会话入口会失效。可在删除后的提示里撤销。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -88,12 +126,30 @@
 			} else if (action === 'toggle') {
 				await toggleAgent(fieldText(fd, 'code'), fd.get('enabled') === 'on');
 			} else if (action === 'delete') {
-				const undoId = await deleteAgent(fieldText(fd, 'code'));
-				await goto(appPath('/agents') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				const undoId = await deleteAgent(deleteCode);
+				pushToast({
+					kind: 'success',
+					message: t(locale, 'toast.deleted'),
+					timeout: 0,
+					action: undoId
+						? {
+								label: t(locale, 'common.undo'),
+								failedMessage: t(locale, 'toast.actionFailed'),
+								run: async () => {
+									await undoDelete(undoId);
+									await invalidateAll();
+								}
+							}
+						: undefined
+				});
+				setDirty(false);
+				await invalidateAll();
 				return;
-			} else if (action === 'undo') {
-				await undoDelete(Number(fd.get('undoId') ?? '0'));
 			}
+			const successKey =
+				action === 'create' ? 'toast.created' : action === 'toggle' ? 'toast.toggled' : 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/agents'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -117,20 +173,6 @@
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
 			{formState.message}
 		</p>
-	{/if}
-
-	{#if data.undoId}
-		<form
-			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			method="POST"
-			action="?/undo"
-		>
-			<input type="hidden" name="undoId" value={data.undoId} />
-			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
-			<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
-				{t(locale, 'common.undo')}
-			</button>
-		</form>
 	{/if}
 
 	<Panel>
@@ -187,7 +229,7 @@
 										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.enabled')
 													: t(locale, 'common.disabled')}
@@ -204,6 +246,7 @@
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -220,7 +263,7 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-4" method="POST" action="?/update">
+			<form class="flex flex-col gap-4" method="POST" action="?/update" bind:this={editForm}>
 				<input type="hidden" name="code" value={editing.code} />
 				{#key editing.code}
 					<AgentForm
@@ -232,9 +275,9 @@
 					/>
 				{/key}
 				<div class="flex gap-2">
-					<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
-					</button>
+					</Button>
 					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/agents">
 						{t(locale, 'common.cancel')}
 					</a>
@@ -243,14 +286,14 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-4" method="POST" action="?/create">
+			<form class="flex flex-col gap-4" method="POST" action="?/create" bind:this={createForm}>
 				{#key createEpoch}
 					<AgentForm {locale} mode="create" options={payload.options} errors={fieldErrors} />
 				{/key}
 				<div class="flex gap-2">
-					<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Panel>

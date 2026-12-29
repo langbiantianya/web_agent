@@ -1,9 +1,13 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import {
 		createMcpServer,
 		deleteMcpServer,
@@ -25,6 +29,8 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let editForm = $state<HTMLFormElement | null>(null);
+	let createForm = $state<HTMLFormElement | null>(null);
 	/** 创建表单的传输方式：只显示对应那一个连接字段（URL / 命令）。 */
 	let createTransport = $state<'http' | 'stdio'>('http');
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
@@ -38,6 +44,26 @@
 	$effect(() => {
 		void data.payload;
 		formState = null;
+	});
+
+	$effect(() => {
+		if (!editForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(editForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	/** 表单 → MCP 写入载荷；传输方式、地址/命令与超时由后端校验。 */
@@ -61,6 +87,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteCode = '';
+		if (action === 'delete') {
+			deleteCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `删除 MCP 服务器「${deleteCode}」`,
+				description: '它提供的工具会从工具目录消失，已引用这些工具的 Agent 将无法调用。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -75,12 +113,34 @@
 			} else if (action === 'refresh') {
 				await refreshMcpCatalog(fieldText(fd, 'code'));
 			} else if (action === 'delete') {
-				const undoId = await deleteMcpServer(fieldText(fd, 'code'));
-				await goto(appPath('/mcp') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				const undoId = await deleteMcpServer(deleteCode);
+				pushToast({
+					kind: 'success',
+					message: t(locale, 'toast.deleted'),
+					timeout: 0,
+					action: undoId
+						? {
+								label: t(locale, 'common.undo'),
+								failedMessage: t(locale, 'toast.actionFailed'),
+								run: async () => {
+									await undoDelete(undoId);
+									await invalidateAll();
+								}
+							}
+						: undefined
+				});
+				setDirty(false);
+				await invalidateAll();
 				return;
-			} else if (action === 'undo') {
-				await undoDelete(Number(fd.get('undoId') ?? '0'));
 			}
+			const successKey =
+				action === 'create'
+					? 'toast.created'
+					: action === 'toggle' || action === 'refresh'
+						? 'toast.toggled'
+						: 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/mcp'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -104,21 +164,6 @@
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
 			{formState.message}
 		</p>
-	{/if}
-
-	{#if data.undoId}
-		<form
-			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			method="POST"
-			action="?/undo"
-
-		>
-			<input type="hidden" name="undoId" value={data.undoId} />
-			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
-			<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
-				{t(locale, 'common.undo')}
-			</button>
-		</form>
 	{/if}
 
 	<Panel>
@@ -169,7 +214,7 @@
 										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.enabled')
 													: t(locale, 'common.disabled')}
@@ -177,7 +222,7 @@
 										</form>
 										<form method="POST" action="?/refresh">
 											<input type="hidden" name="code" value={item.code} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{t(locale, 'common.refresh')}
 											</button>
 										</form>
@@ -192,6 +237,7 @@
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -208,7 +254,7 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update">
+			<form class="flex flex-col gap-3" method="POST" action="?/update" bind:this={editForm}>
 				<input type="hidden" name="code" value={editing.code} />
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
 					<Field
@@ -256,12 +302,9 @@
 					<span>{t(locale, 'mcp.field.enabled')}</span>
 				</label>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
-					</button>
+					</Button>
 					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/mcp">
 						{t(locale, 'common.cancel')}
 					</a>
@@ -270,7 +313,7 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create">
+			<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
 						label={t(locale, 'mcp.field.name')}
@@ -324,12 +367,9 @@
 					</div>
 				</details>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Panel>

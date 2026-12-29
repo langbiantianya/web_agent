@@ -1,9 +1,13 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { createWorkflow, deleteWorkflow, toggleWorkflow, undoDelete } from '#lib/api';
 	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
@@ -40,6 +44,18 @@
 		formState = null;
 	});
 
+	let createForm = $state<HTMLFormElement | null>(null);
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
 	/** 表单 → 工作流创建载荷；名称与初始 Agent 合法性由后端校验。 */
 	function readInput(fd: FormData): WorkflowInput {
 		const input: WorkflowInput = {
@@ -62,6 +78,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteCode = '';
+		if (action === 'delete') {
+			deleteCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `删除工作流「${deleteCode}」`,
+				description: '绑定它的 Agent 会失去编排，运行时按单 Agent 兜底。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -70,12 +98,34 @@
 			} else if (action === 'toggle') {
 				await toggleWorkflow(fieldText(fd, 'code'), fd.get('enabled') === 'on');
 			} else if (action === 'delete') {
-				const undoId = await deleteWorkflow(fieldText(fd, 'code'));
-				await goto(appPath('/workflows') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				const undoId = await deleteWorkflow(deleteCode);
+				pushToast({
+					kind: 'success',
+					message: t(locale, 'toast.deleted'),
+					timeout: 0,
+					action: undoId
+						? {
+								label: t(locale, 'common.undo'),
+								failedMessage: t(locale, 'toast.actionFailed'),
+								run: async () => {
+									await undoDelete(undoId);
+									await invalidateAll();
+								}
+							}
+						: undefined
+				});
+				setDirty(false);
+				await invalidateAll();
 				return;
-			} else if (action === 'undo') {
-				await undoDelete(Number(fd.get('undoId') ?? '0'));
 			}
+			const successKey =
+				action === 'create'
+					? 'toast.created'
+					: action === 'toggle'
+						? 'toast.toggled'
+						: 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/workflows'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -99,20 +149,6 @@
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
 			{formState.message}
 		</p>
-	{/if}
-
-	{#if data.undoId}
-		<form
-			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			method="POST"
-			action="?/undo"
-		>
-			<input type="hidden" name="undoId" value={data.undoId} />
-			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
-			<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
-				{t(locale, 'common.undo')}
-			</button>
-		</form>
 	{/if}
 
 	<Panel>
@@ -163,7 +199,7 @@
 										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.enabled')
 													: t(locale, 'common.disabled')}
@@ -174,6 +210,7 @@
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -189,7 +226,7 @@
 	</Panel>
 
 	<Panel title={t(locale, 'common.create')}>
-		<form class="flex flex-col gap-3" method="POST" action="?/create">
+		<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 			<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'workflows.field.agent')}</span>
@@ -252,12 +289,9 @@
 				</div>
 			</details>
 			<div class="flex gap-2">
-				<button
-					class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-					type="submit"
-				>
+				<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 					{t(locale, 'common.create')}
-				</button>
+				</Button>
 			</div>
 		</form>
 	</Panel>

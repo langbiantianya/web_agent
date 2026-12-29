@@ -13,6 +13,8 @@
 	import Panel from '../../lib/components/Panel.svelte';
 	import HelpTip from '../../lib/components/HelpTip.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty } from '#lib/dirty.svelte';
 	import { toggleTool } from '#lib/api';
 	import { actionName, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
@@ -96,6 +98,8 @@
 		formState = null;
 		try {
 			await toggleTool(fieldText(fd, 'name'), fd.get('enabled') === 'on');
+			pushToast({ kind: 'success', message: t(locale, 'toast.toggled') });
+			setDirty(false);
 			await invalidateAll();
 		} catch (cause) {
 			formState = await formFailure(cause);

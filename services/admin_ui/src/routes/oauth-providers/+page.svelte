@@ -1,8 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import ProviderForm from './ProviderForm.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import {
 		createOAuthProvider,
 		deleteOAuthProvider,
@@ -21,11 +25,33 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let editForm = $state<HTMLFormElement | null>(null);
+	let createForm = $state<HTMLFormElement | null>(null);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
 	$effect(() => {
 		void data.payload;
 		formState = null;
+	});
+
+	$effect(() => {
+		if (!editForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(editForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	/**
@@ -66,6 +92,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteCode = '';
+		if (action === 'delete') {
+			deleteCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `删除身份提供方「${deleteCode}」`,
+				description: '使用它登录的用户将无法登录，此操作不可撤销。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -81,8 +119,18 @@
 			} else if (action === 'toggle') {
 				await toggleOAuthProvider(fieldText(fd, 'code'), fd.get('enabled') === 'on');
 			} else if (action === 'delete') {
-				await deleteOAuthProvider(fieldText(fd, 'code'));
+				await deleteOAuthProvider(deleteCode);
 			}
+			const successKey =
+				action === 'create'
+					? 'toast.created'
+					: action === 'toggle'
+						? 'toast.toggled'
+						: action === 'delete'
+							? 'toast.deleted'
+							: 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/oauth-providers'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -152,7 +200,7 @@
 										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.enabled')
 													: t(locale, 'common.disabled')}
@@ -169,6 +217,7 @@
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -185,16 +234,13 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update">
+			<form class="flex flex-col gap-3" method="POST" action="?/update" bind:this={editForm}>
 				<input type="hidden" name="code" value={editing.code} />
 				<ProviderForm {locale} mode="edit" values={editing} errors={fieldErrors} />
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
-					</button>
+					</Button>
 					<a
 						class="rounded-card border border-line px-3 py-2 text-sm"
 						href="/admin/oauth-providers"
@@ -206,15 +252,12 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create">
+			<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 				<ProviderForm {locale} mode="create" errors={fieldErrors} />
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Panel>

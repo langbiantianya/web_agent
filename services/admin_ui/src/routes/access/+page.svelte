@@ -2,9 +2,14 @@
 	import { invalidateAll } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import AccessTree from '../../lib/components/AccessTree.svelte';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
-	import { t, type Locale } from '#lib/i18n';
+	import { t, type Locale, type MessageKey } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
+	import { shouldResetBindingDraft, shouldResetRoleDraft } from '#lib/access-draft';
 	import {
 		createRole,
 		deleteRole,
@@ -30,8 +35,6 @@
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
-	const session = $derived(data.session);
-	const isSuperAdmin = $derived(Boolean(session?.principal.isPlatformSuperAdmin));
 
 	/** 两个视图：给角色授权（角色 × 权限树）/ 配页面与组件的所需权限。 */
 	let tab = $state<'roles' | 'bindings'>('roles');
@@ -40,10 +43,15 @@
 	let roleDraft = $state<Set<string>>(new Set());
 	let parentsDraft = $state<string[]>([]);
 	let createSource = $state('');
-	let bindingScope = $state('');
 	let bindingSelection = $state<BindingSelection>({});
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let createForm = $state<HTMLFormElement | null>(null);
+	/** 上一次把草稿同步成服务端状态时的角色 code / 数据版本。 */
+	let lastCode = $state('');
+	let payloadVersion = $state(0);
+	let lastVersion = $state(0);
+	let bindingsLoaded = $state(false);
 
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
@@ -78,21 +86,6 @@
 	);
 
 	const bindingTree = $derived(buildBindingTree(payload.tree, bindingSelection));
-
-	const scopeOptions = $derived.by(() => {
-		const tenants = payload.tenantOptions.map((tenant) => ({
-			value: tenant,
-			label: tenant
-		}));
-		return isSuperAdmin
-			? [{ value: '', label: t(locale, 'common.globalScope') }, ...tenants]
-			: tenants;
-	});
-
-	function defaultScope(): string {
-		if (isSuperAdmin) return '';
-		return session?.principal.tenantId ?? '';
-	}
 
 	const bindingCount = $derived(
 		Object.values(bindingSelection).reduce((sum, ids) => sum + ids.length, 0)
@@ -137,10 +130,13 @@
 	});
 
 	$effect(() => {
-		// 切换角色或刷新数据：草稿回到服务端状态。
+		// 只在「角色」标签下选中角色变化时重置草稿；切标签、保存绑定引发的数据刷新不覆盖。
 		const role = selectedRole;
+		const code = role?.code ?? '';
+		if (!shouldResetRoleDraft({ tab, selectedCode: code, lastCode })) return;
 		roleDraft = new Set(role ? role.permissions : []);
 		parentsDraft = role ? [...role.parents] : [];
+		lastCode = code;
 	});
 
 	$effect(() => {
@@ -152,28 +148,51 @@
 	});
 
 	$effect(() => {
-		// 「所需权限」草稿：跟随范围切换 / 数据刷新。
-		void payload;
-		const current = untrack(() => bindingScope);
-		const scope = scopeOptions.some((option) => option.value === current)
-			? current
-			: defaultScope();
-		bindingScope = scope;
-		bindingSelection = selectionFromBindings(
-			payload.tree,
-			payload.bindings.pages,
-			payload.bindings.components,
-			scope === '' ? null : scope
-		);
+		// 「所需权限」草稿：首次加载同步一次；之后只在 bindings 标签下、版本前进（自己保存成功）时重置。
+		// 在 roles 标签下数据刷新只同步基线版本，不动草稿；切回 bindings 时不会因此覆盖草稿。
+		const version = payloadVersion;
+		if (!bindingsLoaded) {
+			bindingSelection = selectionFromBindings(
+				payload.tree,
+				payload.bindings.pages,
+				payload.bindings.components
+			);
+			bindingsLoaded = true;
+			lastVersion = version;
+			return;
+		}
+		if (shouldResetBindingDraft({ tab, payloadVersion: version, lastVersion })) {
+			bindingSelection = selectionFromBindings(
+				payload.tree,
+				payload.bindings.pages,
+				payload.bindings.components
+			);
+			lastVersion = version;
+		} else if (tab !== 'bindings') {
+			lastVersion = version;
+		}
 	});
 
-	async function run(action: () => Promise<unknown>): Promise<void> {
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	async function run(action: () => Promise<unknown>, successKey: MessageKey): Promise<void> {
 		if (busy) return;
 		busy = true;
 		formState = null;
 		try {
 			await action();
 			await invalidateAll();
+			payloadVersion += 1;
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 		} catch (cause) {
 			formState = await formFailure(cause);
 		} finally {
@@ -186,54 +205,59 @@
 		formState = null;
 	}
 
+	function selectTab(next: 'roles' | 'bindings'): void {
+		if (tab === next) return;
+		tab = next;
+	}
+
 	function onRoleToggle(targets: ToggleTarget[], checked: boolean): void {
 		const ids = targets.flatMap((target) => target.ids);
 		roleDraft = withToggled(roleDraft, ids, checked);
+		setDirty(true);
 	}
 
 	function onBindingToggle(targets: ToggleTarget[], checked: boolean): void {
 		bindingSelection = applyToggle(bindingSelection, targets, checked);
-	}
-
-	function changeScope(value: string): void {
-		bindingScope = value;
-		bindingSelection = selectionFromBindings(
-			payload.tree,
-			payload.bindings.pages,
-			payload.bindings.components,
-			value === '' ? null : value
-		);
-		formState = null;
+		setDirty(true);
 	}
 
 	async function savePermissions(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
-		await run(() => updateRole(role.code, { permissions: [...roleDraft].sort() }));
+		await run(() => updateRole(role.code, { permissions: [...roleDraft].sort() }), 'toast.saved');
 	}
 
 	async function saveInheritance(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
-		await run(() =>
-			updateRoleInheritance(role.code, { parents: [...parentsDraft].sort() })
+		await run(
+			() => updateRoleInheritance(role.code, { parents: [...parentsDraft].sort() }),
+			'toast.saved'
 		);
 	}
 
 	async function removeRole(): Promise<void> {
 		const role = selectedRole;
 		if (!role) return;
-		await run(() => deleteRole(role.code));
+		const ok = await askConfirm({
+			title: `删除角色「${role.code}」`,
+			description: '该角色的用户会立刻失去对应权限；角色继承关系一并删除。不可撤销。',
+			confirmLabel: '删除',
+			danger: true
+		});
+		if (!ok) return;
+		await run(() => deleteRole(role.code), 'toast.deleted');
 	}
 
 	async function saveBindings(): Promise<void> {
 		const body = bindingPayload(payload.tree, bindingSelection);
-		await run(() =>
-			saveAccessBindings({
-				tenantId: bindingScope === '' ? null : bindingScope,
-				pages: body.pages,
-				components: body.components
-			})
+		await run(
+			() =>
+				saveAccessBindings({
+					pages: body.pages,
+					components: body.components
+				}),
+			'toast.saved'
 		);
 	}
 
@@ -250,7 +274,7 @@
 			});
 			selectedCode = created.code;
 			tab = 'roles';
-		});
+		}, 'toast.created');
 	}
 </script>
 
@@ -281,7 +305,7 @@
 			class="rounded-card border px-3 py-1.5 text-sm {tab === 'roles'
 				? 'border-accent bg-accent text-accent-ink'
 				: 'border-line bg-surface'}"
-			onclick={() => (tab = 'roles')}
+			onclick={() => selectTab('roles')}
 		>
 			{t(locale, 'access.workspace.tab.roles')}
 		</button>
@@ -292,7 +316,7 @@
 			class="rounded-card border px-3 py-1.5 text-sm {tab === 'bindings'
 				? 'border-accent bg-accent text-accent-ink'
 				: 'border-line bg-surface'}"
-			onclick={() => (tab = 'bindings')}
+			onclick={() => selectTab('bindings')}
 		>
 			{t(locale, 'access.workspace.tab.bindings')}
 		</button>
@@ -349,7 +373,7 @@
 				</Panel>
 
 				<Panel title={t(locale, 'access.workspace.roles.create')}>
-					<form class="flex flex-col gap-3" onsubmit={onCreateRole}>
+					<form class="flex flex-col gap-3" onsubmit={onCreateRole} bind:this={createForm}>
 						<Field
 							label={t(locale, 'access.workspace.roles.code')}
 							name="code"
@@ -367,13 +391,15 @@
 								{/each}
 							</select>
 						</label>
-						<button
-							class="self-start rounded-card bg-accent px-3 py-2 text-sm text-accent-ink disabled:opacity-60"
+						<Button
+							variant="primary"
 							type="submit"
+							class="self-start"
+							busy={busy}
 							disabled={busy || createSources.length === 0}
 						>
 							{t(locale, 'access.workspace.roles.createSubmit')}
-						</button>
+						</Button>
 					</form>
 				</Panel>
 			</div>
@@ -414,14 +440,15 @@
 								</p>
 							{/if}
 							<div class="flex flex-wrap items-center gap-3">
-								<button
-									class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink disabled:opacity-60"
+								<Button
+									variant="primary"
 									type="button"
+									busy={busy}
 									disabled={busy}
 									onclick={savePermissions}
 								>
 									{t(locale, 'access.workspace.editor.save')}
-								</button>
+								</Button>
 								<span class="text-xs text-ink-muted">
 									{t(locale, 'access.workspace.editor.selected', { count: roleDraft.size })}
 								</span>
@@ -435,7 +462,12 @@
 									<label
 										class="flex items-center gap-2 rounded-card border border-line px-2 py-1 text-sm"
 									>
-										<input type="checkbox" value={candidate} bind:group={parentsDraft} />
+										<input
+											type="checkbox"
+											value={candidate}
+											bind:group={parentsDraft}
+											onchange={() => setDirty(true)}
+										/>
 										<span class="font-mono text-xs">{candidate}</span>
 									</label>
 								{:else}
@@ -445,23 +477,23 @@
 								{/each}
 							</div>
 							<div class="flex flex-wrap items-center gap-3">
-								<button
-									class="rounded-card border border-line px-3 py-2 text-sm disabled:opacity-60"
+								<Button
 									type="button"
+									busy={busy}
 									disabled={busy || parentCandidates.length === 0}
 									onclick={saveInheritance}
 								>
 									{t(locale, 'access.workspace.editor.saveInheritance')}
-								</button>
+								</Button>
 								{#if selectedRole.canDelete}
-									<button
-										class="rounded-card border border-danger px-3 py-2 text-sm text-danger disabled:opacity-60"
+									<Button
+										variant="danger"
 										type="button"
 										disabled={busy}
 										onclick={removeRole}
 									>
 										{t(locale, 'access.workspace.editor.delete')}
-									</button>
+									</Button>
 								{/if}
 							</div>
 						</div>
@@ -473,25 +505,8 @@
 		</div>
 	{:else}
 		<Panel>
-			<div class="flex flex-wrap items-end gap-3">
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="font-medium">{t(locale, 'access.workspace.bindings.scope')}</span>
-					<select
-						class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-						value={bindingScope}
-						onchange={(event) => changeScope(event.currentTarget.value)}
-					>
-						{#each scopeOptions as option (option.value)}
-							<option value={option.value}>{option.label}</option>
-						{/each}
-					</select>
-				</label>
-				<div class="flex max-w-2xl flex-col gap-1 text-xs text-ink-muted">
-					<p>{t(locale, 'access.workspace.bindings.hint')}</p>
-					{#if bindingScope !== ''}
-						<p>{t(locale, 'access.workspace.bindings.tenantHint')}</p>
-					{/if}
-				</div>
+			<div class="flex max-w-2xl flex-col gap-1 text-xs text-ink-muted">
+				<p>{t(locale, 'access.workspace.bindings.hint')}</p>
 			</div>
 		</Panel>
 
@@ -503,14 +518,15 @@
 				onchange={onBindingToggle}
 			/>
 			<div class="mt-4 flex flex-wrap items-center gap-3">
-				<button
-					class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink disabled:opacity-60"
+				<Button
+					variant="primary"
 					type="button"
+					busy={busy}
 					disabled={busy}
 					onclick={saveBindings}
 				>
 					{t(locale, 'access.workspace.bindings.save')}
-				</button>
+				</Button>
 				<span class="text-xs text-ink-muted">
 					{t(locale, 'access.workspace.bindings.selected', { count: bindingCount })}
 				</span>

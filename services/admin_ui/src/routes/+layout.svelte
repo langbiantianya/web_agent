@@ -3,6 +3,9 @@
 	import favicon from '../lib/assets/favicon.svg';
 	import Sidebar from '../lib/components/Sidebar.svelte';
 	import Topbar from '../lib/components/Topbar.svelte';
+	import ToastHost from '../lib/components/ToastHost.svelte';
+	import ConfirmHost from '../lib/components/ConfirmHost.svelte';
+	import DirtyGuard from '../lib/components/DirtyGuard.svelte';
 	import { groupTitle, pageTitle, t, type Locale } from '#lib/i18n';
 	import type { LayoutProps } from './$types';
 
@@ -44,6 +47,12 @@
 		</div>
 	</div>
 {/if}
+
+<ToastHost />
+
+<ConfirmHost />
+
+<DirtyGuard />
 
 <style>
 	:global(body) {

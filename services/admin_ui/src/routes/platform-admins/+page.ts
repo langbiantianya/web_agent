@@ -9,6 +9,5 @@ export const load: PageLoad = async ({ url }) => ({
 			page: Number(url.searchParams.get('page') ?? '1') || 1,
 			size: Number(url.searchParams.get('size') ?? '20') || 20
 		})
-	),
-	undoId: url.searchParams.get('undo') ?? ''
+	)
 });

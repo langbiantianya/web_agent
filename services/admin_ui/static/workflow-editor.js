@@ -2130,6 +2130,7 @@
       const next = form.querySelector('input[name="next"]');
       const target = (next && next.value) || "/admin/workflows";
       const separator = target.includes("?") ? "&" : "?";
+      state.dirty = false;
       globalThis.location.href = `${target}${separator}notice=updated`;
     } catch (err) {
       showIssues([tr("保存失败", "Save failed")]);

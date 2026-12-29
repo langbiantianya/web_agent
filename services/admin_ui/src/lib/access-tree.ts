@@ -299,16 +299,15 @@ export function buildBindingTree(
 	});
 }
 
-/** 从某范围的显式绑定还原选中态（「所需权限」视图的初始草稿）。 */
+/** 从显式绑定还原选中态（「所需权限」视图的初始草稿）；每个节点取首条绑定。 */
 export function selectionFromBindings(
 	tree: AccessTreeGroup[],
 	pagesBindings: Record<string, PermissionBinding[]>,
-	componentBindings: Record<string, PermissionBinding[]>,
-	scope: string | null
+	componentBindings: Record<string, PermissionBinding[]>
 ): BindingSelection {
 	const selection: BindingSelection = {};
 	const pick = (bindings: PermissionBinding[] | undefined): string[] => {
-		const hit = (bindings ?? []).find((binding) => binding.tenantId === scope);
+		const hit = (bindings ?? [])[0];
 		return hit ? [...hit.permissions] : [];
 	};
 	for (const group of tree) {

@@ -9,6 +9,7 @@
 	const locale = $derived(data.locale as Locale);
 	let showPassword = $state(false);
 	let showReset = $state(false);
+	let submitting = $state(false);
 
 	/** 切换界面语言：写非 HttpOnly Cookie 后重跑布局/页面加载。 */
 	async function switchLocale(next: Locale) {
@@ -117,8 +118,15 @@
 							<form
 								method="POST"
 								action={pythonPath(`/login/oauth/${encodeURIComponent(provider.code)}`)}
+								onsubmit={() => {
+									submitting = true;
+								}}
 							>
-								<button class="{buttonClass} w-full border-accent bg-accent text-accent-ink hover:opacity-90" type="submit">
+								<button
+									class="{buttonClass} w-full border-accent bg-accent text-accent-ink hover:opacity-90"
+									type="submit"
+									disabled={submitting}
+								>
 									Continue with {provider.displayName}
 								</button>
 							</form>
@@ -139,13 +147,20 @@
 						method="POST"
 						action={pythonPath('/super-admin/forgot-password')}
 						class="mt-3 space-y-3"
+						onsubmit={() => {
+							submitting = true;
+						}}
 					>
 						<label class="block text-xs font-medium text-ink-muted">
 							{t(locale, 'login.username')}
 							<input class={inputClass} name="username" autocomplete="username" required />
 						</label>
 						<div class="flex flex-wrap gap-2">
-							<button class="{buttonClass} border-accent bg-accent text-accent-ink" type="submit">
+							<button
+								class="{buttonClass} border-accent bg-accent text-accent-ink"
+								type="submit"
+								disabled={submitting}
+							>
 								{t(locale, 'login.sendNewPassword')}
 							</button>
 							<button
@@ -168,6 +183,9 @@
 						method="POST"
 						action={pythonPath('/login/super-admin')}
 						class="mt-3 space-y-3"
+						onsubmit={() => {
+							submitting = true;
+						}}
 					>
 						<label class="block text-xs font-medium text-ink-muted">
 							{t(locale, 'login.username')}
@@ -185,7 +203,11 @@
 						</label>
 						<input type="hidden" name="next" value="/admin/" />
 						<div class="flex flex-wrap gap-2">
-							<button class="{buttonClass} border-accent bg-accent text-accent-ink" type="submit">
+							<button
+								class="{buttonClass} border-accent bg-accent text-accent-ink"
+								type="submit"
+								disabled={submitting}
+							>
 								{t(locale, 'login.signIn')}
 							</button>
 							<button

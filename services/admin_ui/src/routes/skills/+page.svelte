@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { archiveSkill, createSkill, updateSkill } from '#lib/api';
 	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
@@ -18,6 +22,8 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let editForm = $state<HTMLFormElement | null>(null);
+	let createForm = $state<HTMLFormElement | null>(null);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'skills.sort.default') },
@@ -29,6 +35,26 @@
 	$effect(() => {
 		void data.payload;
 		formState = null;
+	});
+
+	$effect(() => {
+		if (!editForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(editForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	/** 表单 → 技能写入载荷；allowedTools 文本由后端切分与归一，其余约束同样在后端校验。 */
@@ -51,6 +77,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let archiveCode = '';
+		if (action === 'archive') {
+			archiveCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `归档技能「${archiveCode}」`,
+				description: '归档后技能停用，已引用它的 Agent 将无法加载该技能。',
+				confirmLabel: '归档',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -64,8 +102,16 @@
 			} else if (action === 'update') {
 				await updateSkill(fieldText(fd, 'code').trim(), readInput(fd));
 			} else if (action === 'archive') {
-				await archiveSkill(fieldText(fd, 'code'));
+				await archiveSkill(archiveCode);
 			}
+			const successKey =
+				action === 'create'
+					? 'toast.created'
+					: action === 'archive'
+						? 'toast.toggled'
+						: 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/skills'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -144,7 +190,7 @@
 										</a>
 										<form method="POST" action="?/archive">
 											<input type="hidden" name="code" value={item.code} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{t(locale, 'common.archive')}
 											</button>
 										</form>
@@ -160,7 +206,7 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update">
+			<form class="flex flex-col gap-3" method="POST" action="?/update" bind:this={editForm}>
 				<input type="hidden" name="code" value={editing.code} />
 				<Field
 					label={t(locale, 'agents.field.description')}
@@ -204,12 +250,9 @@
 					</label>
 				</div>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
-					</button>
+					</Button>
 					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/skills">
 						{t(locale, 'common.cancel')}
 					</a>
@@ -218,7 +261,7 @@
 		</Panel>
 	{:else}
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create">
+			<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 					<Field
 						label={t(locale, 'skills.field.name')}
@@ -270,12 +313,9 @@
 					</div>
 				</details>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Panel>

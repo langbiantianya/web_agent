@@ -690,14 +690,12 @@ export async function loadAccessWorkspace(): Promise<AccessWorkspacePayload> {
 }
 
 /**
- * 整树保存某个范围的页面 / 组件「所需权限」（V4.18）。
+ * 整树保存页面 / 组件「所需权限」（V4.18）。
  *
- * ``pages`` / ``components`` 都是「节点键 → 权限 id 数组」：全局范围下空数组
- * = 该节点不要求任何权限（关键页面会被后端拒绝）；租户范围下空数组 = 删掉
- * 该租户的覆盖、回落全局。
+ * ``pages`` / ``components`` 都是「节点键 → 权限 id 数组」：空数组
+ * = 该节点不要求任何权限（关键页面会被后端拒绝）。
  */
 export async function saveAccessBindings(input: {
-	tenantId: string | null;
 	pages: Record<string, string[]>;
 	components: Record<string, string[]>;
 }): Promise<void> {

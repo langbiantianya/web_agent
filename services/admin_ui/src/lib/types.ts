@@ -5,7 +5,6 @@ export interface AdminPrincipal {
 	kind: string;
 	principalId: number;
 	username: string;
-	tenantId: string | null;
 	isOwner: boolean;
 	isPlatformSuperAdmin: boolean;
 }
@@ -415,9 +414,8 @@ export interface PermissionOption {
 	description: string;
 }
 
-/** 某个租户范围下的权限绑定。 */
+/** 页面 / 组件的权限绑定。 */
 export interface PermissionBinding {
-	tenantId: string | null;
 	permissions: string[];
 }
 
@@ -468,7 +466,6 @@ export interface AccessWorkspacePayload {
 	/** 全部角色（不分页；前端本地筛选）。角色不分域名，也没有后选组。 */
 	roles: RoleItem[];
 	permissionOptions: PermissionOption[];
-	tenantOptions: string[];
 	bindings: {
 		pages: Record<string, PermissionBinding[]>;
 		components: Record<string, PermissionBinding[]>;
@@ -493,7 +490,6 @@ export interface MappingItem {
 	providerId: number;
 	providerCode: string;
 	providerName: string;
-	tenantId: string | null;
 	claimName: string;
 	externalValue: string;
 	roleCode: string;
@@ -503,7 +499,7 @@ export interface MappingItem {
 /** OAuth 角色映射响应。 */
 export interface MappingListPayload {
 	items: MappingItem[];
-	providers: { id: number; code: string; name: string; tenantId: string | null }[];
+	providers: { id: number; code: string; name: string }[];
 	roleCodes: string[];
 }
 

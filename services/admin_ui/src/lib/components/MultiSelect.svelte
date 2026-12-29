@@ -87,6 +87,7 @@
 
 	function removeValue(item: string): void {
 		value = value.filter((current) => current !== item);
+		root?.dispatchEvent(new Event('change', { bubbles: true }));
 	}
 
 	/** chip 上的显示名：候选项里找得到就用它，找不到（已被删除）就显示原值。 */

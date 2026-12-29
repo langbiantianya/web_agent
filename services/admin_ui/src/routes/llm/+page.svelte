@@ -1,10 +1,14 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import LlmModelField from '../../lib/components/LlmModelField.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { probeErrorText, t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { LLM_PRESETS, applyLlmPreset } from '#lib/llm-presets';
 	import { defaultModelAfterFetch, mergeProbeModels } from '#lib/llm-models';
 	import {
@@ -51,6 +55,26 @@
 	let presetValue = $state('');
 	let createForm = $state<HTMLFormElement | undefined>(undefined);
 	let editForm = $state<HTMLFormElement | undefined>(undefined);
+
+	$effect(() => {
+		if (!editForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(editForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
+	});
 	/** 默认模型：下拉选择与手动输入共用同一个值。 */
 	let createModel = $state('');
 	let editModel = $state('');
@@ -220,6 +244,18 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let deleteCode = '';
+		if (action === 'delete') {
+			deleteCode = fieldText(fd, 'code');
+			const ok = await askConfirm({
+				title: `删除模型配置「${deleteCode}」`,
+				description: '引用它的 Agent 会回落到其它启用端点；没有可用端点时 Agent 无法运行。',
+				confirmLabel: '删除',
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -230,12 +266,30 @@
 			} else if (action === 'toggle') {
 				await toggleLlmEndpoint(fieldText(fd, 'code'), fd.get('enabled') === 'on');
 			} else if (action === 'delete') {
-				const undoId = await deleteLlmEndpoint(fieldText(fd, 'code'));
-				await goto(appPath('/llm') + (undoId ? `?undo=${undoId}` : ''), { invalidateAll: true });
+				const undoId = await deleteLlmEndpoint(deleteCode);
+				pushToast({
+					kind: 'success',
+					message: t(locale, 'toast.deleted'),
+					timeout: 0,
+					action: undoId
+						? {
+								label: t(locale, 'common.undo'),
+								failedMessage: t(locale, 'toast.actionFailed'),
+								run: async () => {
+									await undoDelete(undoId);
+									await invalidateAll();
+								}
+							}
+						: undefined
+				});
+				setDirty(false);
+				await invalidateAll();
 				return;
-			} else if (action === 'undo') {
-				await undoDelete(Number(fd.get('undoId') ?? '0'));
 			}
+			const successKey =
+				action === 'create' ? 'toast.created' : action === 'toggle' ? 'toast.toggled' : 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/llm'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -259,20 +313,6 @@
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
 			{formState.message}
 		</p>
-	{/if}
-
-	{#if data.undoId}
-		<form
-			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			method="POST"
-			action="?/undo"
-		>
-			<input type="hidden" name="undoId" value={data.undoId} />
-			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
-			<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
-				{t(locale, 'common.undo')}
-			</button>
-		</form>
 	{/if}
 
 	<Panel>
@@ -321,7 +361,7 @@
 										<form method="POST" action="?/toggle">
 											<input type="hidden" name="code" value={item.code} />
 											<input type="hidden" name="enabled" value={item.enabled ? 'off' : 'on'} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{item.enabled
 													? t(locale, 'common.enabled')
 													: t(locale, 'common.disabled')}
@@ -338,6 +378,7 @@
 											<button
 												class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 												type="submit"
+												disabled={busy}
 											>
 												{t(locale, 'common.delete')}
 											</button>
@@ -406,22 +447,20 @@
 					<span>{t(locale, 'llm.field.enabled')}</span>
 				</label>
 				<div class="flex flex-wrap items-center gap-2">
-					<button
-						class="rounded-card border border-line px-3 py-2 text-sm"
+					<Button
 						type="button"
 						disabled={editProbe.status === 'busy'}
 						onclick={() => runProbe('edit', 'models')}
 					>
 						{t(locale, 'llm.probe.models')}
-					</button>
-					<button
-						class="rounded-card border border-line px-3 py-2 text-sm"
+					</Button>
+					<Button
 						type="button"
 						disabled={editProbe.status === 'busy'}
 						onclick={() => runProbe('edit', 'test')}
 					>
 						{t(locale, 'llm.probe.test')}
-					</button>
+					</Button>
 					{#if editProbeText}
 						<span
 							class={[
@@ -437,12 +476,9 @@
 					{/if}
 				</div>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
-					</button>
+					</Button>
 					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/llm">
 						{t(locale, 'common.cancel')}
 					</a>
@@ -529,22 +565,20 @@
 					</div>
 				</details>
 				<div class="flex flex-wrap items-center gap-2">
-					<button
-						class="rounded-card border border-line px-3 py-2 text-sm"
+					<Button
 						type="button"
 						disabled={createProbe.status === 'busy'}
 						onclick={() => runProbe('create', 'models')}
 					>
 						{t(locale, 'llm.probe.models')}
-					</button>
-					<button
-						class="rounded-card border border-line px-3 py-2 text-sm"
+					</Button>
+					<Button
 						type="button"
 						disabled={createProbe.status === 'busy'}
 						onclick={() => runProbe('create', 'test')}
 					>
 						{t(locale, 'llm.probe.test')}
-					</button>
+					</Button>
 					{#if createProbeText}
 						<span
 							class={[
@@ -560,12 +594,9 @@
 					{/if}
 				</div>
 				<div class="flex gap-2">
-					<button
-						class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink"
-						type="submit"
-					>
+					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Panel>

@@ -99,7 +99,7 @@ npm run dev
 
 ```bash
 npm run check   # svelte-kit sync + svelte-check
-npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树）
+npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树 / 权限页草稿）
 npm run build   # 生产构建（SSG）
 ```
 
@@ -197,12 +197,39 @@ src/
   「MCP 服务器」页刷新出的快照里），页面只改 `tool_setting` 里的开关——没有行 =
   默认启用；「共 N 个工具，其中 M 个对智能体开放」只统计**可用且启用**的工具。
 
+## 安全网
+
+- **破坏性操作先确认**：删除 / 归档 / 重置等操作必须
+  `await askConfirm({ title, description, confirmLabel, danger: true })`
+  （`src/lib/confirm.svelte.ts`）：先确认再 `run` / 发请求，取消不执行、不转 busy；
+  禁止原生 `confirm(`。确认文案写清**资源名 + 后果**。
+- **提交反馈**：提交按钮用
+  `<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">`
+  （`src/lib/components/Button.svelte`：`variant` 为 primary / secondary / danger，
+  `busy` / `disabled` 控制状态，默认 `type="button"` 防误提交）；成功分支
+  `pushToast({ kind: 'success', message: t(locale, 'toast.saved' | 'toast.created' | 'toast.deleted' | 'toast.toggled') })`
+  并 `setDirty(false)`（`src/lib/toast.svelte.ts`；`ToastHost` 挂在根布局，toast 自动
+  消失，`timeout: 0` 常驻、可带 `action`）。
+- **脏状态守卫**：根布局挂 `<DirtyGuard />`；录入表单用 `bind:this` + `$effect`
+  里 `trackFormDirty(form)`（清理时 `stop()` + `setDirty(false)`）；画布用
+  `setDirtyProbe(() => …state.dirty)`；离开有未保存修改的页面时弹确认
+  （`beforeunload` 走原生确认）。
+- **结构守卫**：[`tests/test_admin_ui_safety_guards.py`](../../tests/test_admin_ui_safety_guards.py)
+  在 pytest 里钉住这些约定——有破坏性操作（`?/delete`、`?/archive`、`?/reset`、
+  `removeRole`、`deleteMapping`）的页面必须含 `askConfirm(`；有数据录入写表单的
+  页面必须含 `trackFormDirty(`（只有 `?/toggle` 等即时动作表单的页面，如 tools，除外）；
+  不允许原生 `confirm(`；根布局必须挂
+  ToastHost / ConfirmHost / DirtyGuard 三个宿主。新增这类页面时若失败，按提示
+  接入即可。
+
 ## 删除后能撤销
 
 Agent、模型配置、MCP 服务器、工作流与平台超级管理员的删除是**硬删除**，但
-删除前会留快照：删除响应带回 `undoId`，前端把它放进 `?undo=<id>` 并显示
-「撤销删除」条。撤销端点是 `POST /admin/api/undo/{entry_id}`，它按**资源
-类型**判定写权限——撤销一个模型配置不该要求 Agent 编辑权。
+删除前会留快照：删除响应仍带回 `undoId`，撤销端点仍是
+`POST /admin/api/undo/{entry_id}`（按**资源类型**判定写权限——撤销一个模型配置
+不该要求 Agent 编辑权）。前端不再跳 `?undo=<id>` 显示撤销条，而是弹出**常驻成功
+toast**（`timeout: 0`），点「撤销删除」按钮后调用 `undoDelete(undoId)` 并
+`invalidateAll()` 刷新列表。撤销失败会关闭原 toast，并弹出错误 toast（「操作失败」）。
 
 ## 相关文档
 

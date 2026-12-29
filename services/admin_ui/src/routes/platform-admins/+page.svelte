@@ -1,9 +1,13 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import {
 		createPlatformAdmin,
 		deletePlatformAdmin,
@@ -21,11 +25,22 @@
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let createForm = $state<HTMLFormElement | null>(null);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 
 	$effect(() => {
 		void data.payload;
 		formState = null;
+	});
+
+	$effect(() => {
+		if (!createForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(createForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	async function onSubmit(event: SubmitEvent) {
@@ -37,6 +52,29 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		let accountId = 0;
+		let username = '';
+		if (action === 'delete' || action === 'reset') {
+			accountId = Number(fd.get('accountId') ?? '0');
+			username = fieldText(fd, 'username').trim() || '该账号';
+			const ok = await askConfirm(
+				action === 'delete'
+					? {
+							title: `删除平台管理员「${username}」`,
+							description: '该账号立即无法登录管理端。',
+							confirmLabel: '删除',
+							danger: true
+						}
+					: {
+							title: `重置「${username}」的口令`,
+							description: '新口令会发送到其预留联系方式，原口令立即失效。',
+							confirmLabel: '重置',
+							danger: true
+						}
+			);
+			if (!ok) return;
+			if (busy) return;
+		}
 		busy = true;
 		formState = null;
 		try {
@@ -47,15 +85,31 @@
 					phone: fieldText(fd, 'phone').trim()
 				});
 			} else if (action === 'delete') {
-				const undoId = await deletePlatformAdmin(Number(fd.get('accountId') ?? '0'));
-				const target = appPath('/platform-admins') + (undoId ? `?undo=${undoId}` : '');
-				await goto(target, { invalidateAll: true });
+				const undoId = await deletePlatformAdmin(accountId);
+				pushToast({
+					kind: 'success',
+					message: t(locale, 'toast.deleted'),
+					timeout: 0,
+					action: undoId
+						? {
+								label: t(locale, 'common.undo'),
+								failedMessage: t(locale, 'toast.actionFailed'),
+								run: async () => {
+									await undoDelete(undoId);
+									await invalidateAll();
+								}
+							}
+						: undefined
+				});
+				setDirty(false);
+				await invalidateAll();
 				return;
-			} else if (action === 'undo') {
-				await undoDelete(Number(fd.get('undoId') ?? '0'));
 			} else if (action === 'reset') {
-				await resetPlatformAdminPassword(Number(fd.get('accountId') ?? '0'));
+				await resetPlatformAdminPassword(accountId);
 			}
+			const successKey = action === 'create' ? 'toast.created' : 'toast.saved';
+			pushToast({ kind: 'success', message: t(locale, successKey) });
+			setDirty(false);
 			await goto(appPath('/platform-admins'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -79,21 +133,6 @@
 		<p class="rounded-card border border-danger bg-surface px-3 py-2 text-sm text-danger">
 			{formState.message}
 		</p>
-	{/if}
-
-	{#if data.undoId}
-		<form
-			class="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm"
-			method="POST"
-			action="?/undo"
-
-		>
-			<input type="hidden" name="undoId" value={data.undoId} />
-			<span class="text-ink-muted">{t(locale, 'common.undoHint')}</span>
-			<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
-				{t(locale, 'common.undo')}
-			</button>
-		</form>
 	{/if}
 
 	<Panel>
@@ -148,16 +187,19 @@
 									<div class="flex flex-wrap items-center gap-2">
 										<form method="POST" action="?/reset">
 											<input type="hidden" name="accountId" value={item.id} />
-											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit">
+											<input type="hidden" name="username" value={item.username} />
+											<button class="rounded-card border border-line px-2 py-1 text-xs" type="submit" disabled={busy}>
 												{t(locale, 'common.resetPassword')}
 											</button>
 										</form>
 										{#if !item.ownerSlot}
 											<form method="POST" action="?/delete">
 												<input type="hidden" name="accountId" value={item.id} />
+												<input type="hidden" name="username" value={item.username} />
 												<button
 													class="rounded-card border border-danger px-2 py-1 text-xs text-danger"
 													type="submit"
+													disabled={busy}
 												>
 													{t(locale, 'common.delete')}
 												</button>
@@ -174,7 +216,7 @@
 	</Panel>
 
 	<Panel title={t(locale, 'platformAdmins.create')}>
-		<form class="flex flex-col gap-3" method="POST" action="?/create">
+		<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
 			<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
 				<Field
 					label={t(locale, 'platformAdmins.field.username')}
@@ -195,9 +237,9 @@
 				/>
 			</div>
 			<div class="flex gap-2">
-				<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
+				<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 					{t(locale, 'platformAdmins.create')}
-				</button>
+				</Button>
 			</div>
 		</form>
 	</Panel>

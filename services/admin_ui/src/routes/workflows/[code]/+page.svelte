@@ -3,6 +3,7 @@
 	import '../../../lib/workflow-editor.css';
 	import { ADMIN_BASE, appPath } from '#lib/paths';
 	import { t, type Locale } from '#lib/i18n';
+	import { setDirtyProbe } from '#lib/dirty.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -30,7 +31,11 @@
 	const csrfToken = $derived(data.session?.csrfToken ?? '');
 
 	interface EditorWindow extends Window {
-		WorkflowEditor?: { mount: () => void; destroy?: () => void };
+		WorkflowEditor?: {
+			mount: () => void;
+			destroy?: () => void;
+			state?: { dirty?: boolean };
+		};
 		WorkflowEditorCore?: unknown;
 		__WORKFLOW_EDITOR_DISABLE_AUTO_INIT__?: boolean;
 	}
@@ -83,11 +88,13 @@
 				if (cancelled) return;
 				const w = window as EditorWindow;
 				w.WorkflowEditor?.mount();
+				setDirtyProbe(() => Boolean(w.WorkflowEditor?.state?.dirty));
 				cleanup = () => w.WorkflowEditor?.destroy?.();
 			})
 			.catch((cause) => console.error('[workflow-editor]', cause));
 		return () => {
 			cancelled = true;
+			setDirtyProbe(null);
 			cleanup?.();
 		};
 	});

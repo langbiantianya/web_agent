@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import Button from '../../lib/components/Button.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import { t, type Locale } from '#lib/i18n';
+	import { pushToast } from '#lib/toast.svelte';
+	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { savePreferences } from '#lib/api';
 	import { fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
@@ -17,11 +20,22 @@
 	let density = $state('');
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
+	let prefForm = $state<HTMLFormElement | null>(null);
 
 	$effect(() => {
 		theme = payload.theme;
 		colorMode = payload.colorMode;
 		density = payload.density;
+	});
+
+	$effect(() => {
+		if (!prefForm) return;
+		setDirty(false);
+		const stop = trackFormDirty(prefForm);
+		return () => {
+			stop();
+			setDirty(false);
+		};
 	});
 
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
@@ -64,6 +78,8 @@
 				colorMode: fieldText(fd, 'colorMode'),
 				density: fieldText(fd, 'density')
 			});
+			pushToast({ kind: 'success', message: t(locale, 'toast.saved') });
+			setDirty(false);
 			await goto(appPath('/preferences'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause);
@@ -90,7 +106,7 @@
 	{/if}
 
 	<Panel>
-		<form class="flex flex-col gap-3" method="POST">
+		<form class="flex flex-col gap-3" method="POST" bind:this={prefForm}>
 			<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="font-medium">{t(locale, 'preferences.field.theme')}</span>
@@ -147,9 +163,9 @@
 				</p>
 			{/if}
 			<div class="flex flex-wrap items-center gap-3">
-				<button class="rounded-card bg-accent px-3 py-2 text-sm text-accent-ink" type="submit">
+				<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 					{t(locale, 'common.save')}
-				</button>
+				</Button>
 				<span class="text-xs text-ink-muted">{t(locale, 'preferences.previewHint')}</span>
 			</div>
 		</form>
