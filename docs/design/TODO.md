@@ -36,24 +36,9 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
   成功/失败（错误 toast）、脏表单/脏画布离开确认、Esc 取消、连续两次删除的
   确认队列——固化用例时优先补这几条。
 
-- [ ] **P1：脏状态标记的已知盲区**
-  阶段 1 评审确认了三处 `trackFormDirty`/`setDirtyProbe` 覆盖不到的路径：
-  ① 画布页 `workflows/[code]` 底部保存小表单的 name/description/enabled 改动
-  不置 `state.dirty`（只改名离开不会确认）；② `llm` 页探测后自动填入
-  `model`（bind:value 程序赋值不派发事件）不标脏；③ 编辑表单有草稿时点行内
-  启停/删除，成功分支 `setDirty(false)` 会静默丢弃编辑区未保存改动（需要提示
-  或保护草稿）。
-
 - [ ] **P2：「未保存」可见标识**
   设计规格 §6.6 的「脏状态可见」未落地：页面没有任何未保存徽标，只有离开时
   才弹确认。加一个读 `isDirty()` 的轻量徽标即可。
-
-- [ ] **P2：结构守卫的漏报面收紧**
-  `tests/test_admin_ui_safety_guards.py` 按字面量识别（`action="?/delete"` 等、
-  `removeRole`/`deleteMapping` 函数名）：单引号写法、改名（如 `onDeleteRole`）、
-  纯 JS onclick 的新破坏性动作会静默跳过；且只断言「整页有 `askConfirm(`」。
-  可扩关键字集合（delete/archive/reset/remove/revoke）并逐表单核对。
-  另有死键待清理：`common.undoHint` 已无引用（撤销条改成常驻 toast 后遗留）。
 
 - [ ] **P2：管理面 API 的错误文案要改成「机器码 + 前端词典」**
   Python 侧的校验失败目前直接返回**中文文案**（如「初始 Agent 不存在或已停用」

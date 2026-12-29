@@ -212,11 +212,16 @@ src/
   消失，`timeout: 0` 常驻、可带 `action`）。
 - **脏状态守卫**：根布局挂 `<DirtyGuard />`；录入表单用 `bind:this` + `$effect`
   里 `trackFormDirty(form)`（清理时 `stop()` + `setDirty(false)`）；画布用
-  `setDirtyProbe(() => …state.dirty)`；离开有未保存修改的页面时弹确认
-  （`beforeunload` 走原生确认）。
+  `setDirtyProbe(() => …state.dirty)`，底部保存小表单（名称/描述/启停）的改动
+  也监听回写 `state.dirty`，脏判定保持单一来源；LLM 页探测自动填入的默认模型
+  在赋值处补 `setDirty(true)`；列表页有未保存草稿时执行行内启停/删除等会清空
+  草稿的操作，先 `askConfirm`「丢弃未保存的编辑？」；离开有未保存修改的页面时
+  弹确认（`beforeunload` 走原生确认）。
 - **结构守卫**：[`tests/test_admin_ui_safety_guards.py`](../../tests/test_admin_ui_safety_guards.py)
-  在 pytest 里钉住这些约定——有破坏性操作（`?/delete`、`?/archive`、`?/reset`、
-  `removeRole`、`deleteMapping`）的页面必须含 `askConfirm(`；有数据录入写表单的
+  在 pytest 里钉住这些约定——有破坏性操作（表单 `?/delete`、`?/archive`、
+  `?/reset`、`?/remove`、`?/revoke`，单双引号都识别；或 `deleteXxx(`、
+  `archiveXxx(` 一类调用与 `removeRole`）的页面必须含 `askConfirm(`，且带破坏性
+  `action` 表单的页面必须有 `onSubmit` 拦截（不许纯静态提交）；有数据录入写表单的
   页面必须含 `trackFormDirty(`（只有 `?/toggle` 等即时动作表单的页面，如 tools，除外）；
   不允许原生 `confirm(`；根布局必须挂
   ToastHost / ConfirmHost / DirtyGuard 三个宿主。新增这类页面时若失败，按提示

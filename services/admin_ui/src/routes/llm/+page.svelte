@@ -8,7 +8,7 @@
 	import { probeErrorText, t, type Locale } from '#lib/i18n';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { pushToast } from '#lib/toast.svelte';
-	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
+	import { isDirty, setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { LLM_PRESETS, applyLlmPreset } from '#lib/llm-presets';
 	import { defaultModelAfterFetch, mergeProbeModels } from '#lib/llm-models';
 	import {
@@ -187,10 +187,20 @@
 	 */
 	function applyFetchedModels(kind: 'create' | 'edit', models: string[]) {
 		if (kind === 'create') {
-			createModel = defaultModelAfterFetch(models, createModel);
+			const next = defaultModelAfterFetch(models, createModel);
+			// 探测后自动填入默认模型是程序赋值（bind:value 不派发 input 事件），
+			// trackFormDirty 感知不到——值确实变了，这里补标脏。
+			if (next !== createModel) {
+				createModel = next;
+				setDirty(true);
+			}
 			createModelManual = false;
 		} else {
-			editModel = defaultModelAfterFetch(models, editModel);
+			const next = defaultModelAfterFetch(models, editModel);
+			if (next !== editModel) {
+				editModel = next;
+				setDirty(true);
+			}
 			editModelManual = false;
 		}
 	}
@@ -244,6 +254,16 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		// 评审盲区③：行内启停/删除成功后会清掉编辑/新建区的未保存草稿，先确认再执行。
+		if (isDirty() && form !== editForm && form !== createForm) {
+			const go = await askConfirm({
+				title: '丢弃未保存的编辑？',
+				description: '当前编辑/新建表单里有未保存的修改，继续这个操作会把它们丢弃。',
+				confirmLabel: '继续',
+				danger: true
+			});
+			if (!go) return;
+		}
 		let deleteCode = '';
 		if (action === 'delete') {
 			deleteCode = fieldText(fd, 'code');

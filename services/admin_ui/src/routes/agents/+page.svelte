@@ -7,7 +7,7 @@
 	import { t, type Locale } from '#lib/i18n';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { pushToast } from '#lib/toast.svelte';
-	import { setDirty, trackFormDirty } from '#lib/dirty.svelte';
+	import { isDirty, setDirty, trackFormDirty } from '#lib/dirty.svelte';
 	import { createAgent, deleteAgent, toggleAgent, undoDelete, updateAgent } from '#lib/api';
 	import type { AgentInput } from '#lib/types';
 	import { actionName, fieldList, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
@@ -101,6 +101,16 @@
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
+		// 评审盲区③：行内启停/删除成功后会清掉编辑/新建区的未保存草稿，先确认再执行。
+		if (isDirty() && form !== editForm && form !== createForm) {
+			const go = await askConfirm({
+				title: '丢弃未保存的编辑？',
+				description: '当前编辑/新建表单里有未保存的修改，继续这个操作会把它们丢弃。',
+				confirmLabel: '继续',
+				danger: true
+			});
+			if (!go) return;
+		}
 		let deleteCode = '';
 		if (action === 'delete') {
 			deleteCode = fieldText(fd, 'code');

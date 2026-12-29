@@ -89,7 +89,25 @@
 				const w = window as EditorWindow;
 				w.WorkflowEditor?.mount();
 				setDirtyProbe(() => Boolean(w.WorkflowEditor?.state?.dirty));
-				cleanup = () => w.WorkflowEditor?.destroy?.();
+				// 评审盲区①：底部保存小表单的名称/描述/启停不在画布撤销体系里，
+				// 改动不会置 state.dirty。这里监听并写回编辑器状态，脏判定保持单一
+				// 来源——保存成功后编辑器自己清零，不会有残留误报。
+				const saveForm = document.querySelector<HTMLFormElement>('form.workflow-editor-save-form');
+				const markFormDirty = () => {
+					const st = w.WorkflowEditor?.state;
+					if (st) st.dirty = true;
+				};
+				if (saveForm) {
+					saveForm.addEventListener('input', markFormDirty);
+					saveForm.addEventListener('change', markFormDirty);
+				}
+				cleanup = () => {
+					if (saveForm) {
+						saveForm.removeEventListener('input', markFormDirty);
+						saveForm.removeEventListener('change', markFormDirty);
+					}
+					w.WorkflowEditor?.destroy?.();
+				};
 			})
 			.catch((cause) => console.error('[workflow-editor]', cause));
 		return () => {

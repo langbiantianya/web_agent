@@ -103,7 +103,7 @@ Redis 用例；其余测试使用真实 Docker socket 启动 sibling sandbox。�
 | Skill/MCP | `test_skill_*.py`、`test_mcp_*.py` | 技能注入、资源读取、MCP 传输和工具调用 |
 | studio | `test_studio_*.py` | gRPC、超时、OOM、指标、启动检查和故障注入 |
 | 沙箱 | `test_sandbox_*.py`、`test_dispatcher*.py` | 控制帧、固定模板、HTTP 调度和隔离档 |
-| 管理端结构守卫（纯文本） | `test_admin_ui_safety_guards.py` | admin-ui 的破坏性操作接 `askConfirm`、无原生 `confirm(`、根布局挂三宿主、录入表单接 `trackFormDirty`（新增页面违反约定会在这里失败） |
+| 管理端结构守卫（纯文本） | `test_admin_ui_safety_guards.py` | admin-ui 的破坏性操作接 `askConfirm`、带破坏性 action 的表单必须有 `onSubmit` 拦截（不许纯静态提交）、无原生 `confirm(`、根布局挂三宿主、录入表单接 `trackFormDirty`；破坏性动作按正则识别（`?/delete`、`?/archive`、`?/reset`、`?/remove`、`?/revoke` 单双引号，及 `deleteXxx(`/`archiveXxx(`/`removeRole` 等）（新增页面违反约定会在这里失败） |
 | 调用点回归护栏 | `test_admin_agents_call_sites.py` | 静态解析 + 反射核对管理端签名改动没漏调调用点（不导入管理端 app，绕开历史导入问题） |
 | 上线预检 | `test_tenant_preflight.py` | `scripts.tenant_preflight` 的判定与退出码（V4.24 删租户迁移前置） |
 
