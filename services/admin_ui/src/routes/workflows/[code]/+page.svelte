@@ -3,7 +3,7 @@
 	import '../../../lib/workflow-editor.css';
 	import { ADMIN_BASE, appPath } from '#lib/paths';
 	import { t, type Locale } from '#lib/i18n';
-	import { setDirtyProbe } from '#lib/dirty.svelte';
+	import { notifyDirtyChange, setDirtyProbe } from '#lib/dirty.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -88,6 +88,24 @@
 				if (cancelled) return;
 				const w = window as EditorWindow;
 				w.WorkflowEditor?.mount();
+				// P2 未保存徽标：编辑器 `state.dirty` 是普通对象字段、无响应性。
+				// 把它包成访问器，画布拖拽/撤销/保存等任何翻转都能实时通知徽标；
+				// 脏判定与离开拦截仍以 `state.dirty` 为单一来源。
+				const st = w.WorkflowEditor?.state;
+				if (st) {
+					let dirtyValue = Boolean(st.dirty);
+					Object.defineProperty(st, 'dirty', {
+						get: () => dirtyValue,
+						set: (next: boolean) => {
+							const v = Boolean(next);
+							if (v !== dirtyValue) {
+								dirtyValue = v;
+								notifyDirtyChange();
+							}
+						},
+						configurable: true
+					});
+				}
 				setDirtyProbe(() => Boolean(w.WorkflowEditor?.state?.dirty));
 				// 评审盲区①：底部保存小表单的名称/描述/启停不在画布撤销体系里，
 				// 改动不会置 state.dirty。这里监听并写回编辑器状态，脏判定保持单一

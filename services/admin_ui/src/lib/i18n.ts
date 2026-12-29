@@ -252,6 +252,7 @@ export type MessageKey =
 	| 'workflows.sort.code'
 	| 'common.reset'
 	| 'common.undo'
+	| 'common.unsaved'
 	| 'common.resetPassword'
 	| 'common.scope'
 	| 'common.permissions'
@@ -713,6 +714,7 @@ const EN: Record<MessageKey, string> = {
 
 	'common.reset': 'Reset',
 	'common.undo': 'Undo delete',
+	'common.unsaved': 'Unsaved changes',
 	'common.resetPassword': 'Reset password',
 	'common.scope': 'Scope',
 	'common.permissions': 'Permissions',
@@ -1176,6 +1178,7 @@ const ZH_CN: Record<MessageKey, string> = {
 
 	'common.reset': '重置',
 	'common.undo': '撤销删除',
+	'common.unsaved': '有未保存的修改',
 	'common.resetPassword': '重置密码',
 	'common.scope': '生效范围',
 	'common.permissions': '权限',

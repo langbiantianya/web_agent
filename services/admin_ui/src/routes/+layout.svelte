@@ -6,6 +6,7 @@
 	import ToastHost from '../lib/components/ToastHost.svelte';
 	import ConfirmHost from '../lib/components/ConfirmHost.svelte';
 	import DirtyGuard from '../lib/components/DirtyGuard.svelte';
+	import UnsavedBadge from '../lib/components/UnsavedBadge.svelte';
 	import { groupTitle, pageTitle, t, type Locale } from '#lib/i18n';
 	import type { LayoutProps } from './$types';
 
@@ -53,6 +54,8 @@
 <ConfirmHost />
 
 <DirtyGuard />
+
+<UnsavedBadge {locale} />
 
 <style>
 	:global(body) {

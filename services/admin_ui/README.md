@@ -99,7 +99,7 @@ npm run dev
 
 ```bash
 npm run check   # svelte-kit sync + svelte-check
-npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树 / 权限页草稿 / toast / 确认框 / 脏状态）
+npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树 / 权限页草稿 / toast / 确认框 / 脏状态 / 未保存徽标接线）
 npm run build   # 生产构建（SSG）
 ```
 
@@ -216,7 +216,12 @@ src/
   也监听回写 `state.dirty`，脏判定保持单一来源；LLM 页探测自动填入的默认模型
   在赋值处补 `setDirty(true)`；列表页有未保存草稿时执行行内启停/删除等会清空
   草稿的操作，先 `askConfirm`「丢弃未保存的编辑？」；离开有未保存修改的页面时
-  弹确认（`beforeunload` 走原生确认）。
+  弹确认（`beforeunload` 走原生确认）。画布的 `state.dirty` 是普通字段无响应性，
+  页面把它包成访问器、翻转时调 `notifyDirtyChange()`（`dirty.svelte`），让派生订阅者重算。
+- **未保存徽标**：根布局挂 `<UnsavedBadge />`（`src/lib/components/UnsavedBadge.svelte`），
+  脏状态可见——`$derived(isDirty())` 为真时右下角浮出「有未保存的修改」小胶囊，
+  保存成功 / 放弃离开（`clearDirty`）后自动消失。接线由
+  [`tests/unsaved-badge.test.ts`](tests/unsaved-badge.test.ts) 源码契约钉住。
 - **结构守卫**：[`tests/test_admin_ui_safety_guards.py`](../../tests/test_admin_ui_safety_guards.py)
   在 pytest 里钉住这些约定——有破坏性操作（表单 `?/delete`、`?/archive`、
   `?/reset`、`?/remove`、`?/revoke`，单双引号都识别；或 `deleteXxx(`、
