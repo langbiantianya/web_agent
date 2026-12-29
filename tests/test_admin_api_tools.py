@@ -401,7 +401,7 @@ async def test_studio_tools_listed_and_follow_studio_availability() -> None:
         )
         assert refused.status_code == 409
         assert refused.json()["code"] == "tool_unavailable"
-        assert "studio" in refused.json()["message"]
+        assert "studio" in refused.json()["detail"]
 
         rejected = await client.post(
             "/admin/api/agents",

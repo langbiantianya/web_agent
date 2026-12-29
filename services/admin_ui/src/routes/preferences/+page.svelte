@@ -82,7 +82,7 @@
 			setDirty(false);
 			await goto(appPath('/preferences'), { invalidateAll: true });
 		} catch (cause) {
-			formState = await formFailure(cause);
+			formState = await formFailure(cause, locale);
 		} finally {
 			busy = false;
 		}

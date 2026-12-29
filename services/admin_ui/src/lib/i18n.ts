@@ -110,6 +110,51 @@ export type MessageKey =
 	| 'toast.deleted'
 	| 'toast.toggled'
 	| 'toast.actionFailed'
+	| 'err.unauthorized'
+	| 'err.invalid_origin'
+	| 'err.invalid_csrf'
+	| 'err.not_found'
+	| 'err.invalid_json'
+	| 'err.invalid_input'
+	| 'err.duplicate'
+	| 'err.missing'
+	| 'err.forbidden'
+	| 'err.in_use'
+	| 'err.agent_in_use'
+	| 'err.endpoint_in_use'
+	| 'err.tool_in_use'
+	| 'err.mcp_tools_in_use'
+	| 'err.tool_unavailable'
+	| 'err.workflow_in_use'
+	| 'err.required'
+	| 'err.base_url_required'
+	| 'err.llm_endpoint_required'
+	| 'err.agent_not_enabled'
+	| 'err.template_not_found'
+	| 'err.critical_page_locked'
+	| 'err.invalid_type'
+	| 'err.invalid_value'
+	| 'err.url_required'
+	| 'err.command_required'
+	| 'err.timeout_invalid'
+	| 'err.stdio_start_failed'
+	| 'err.http_url_invalid'
+	| 'err.connection_invalid'
+	| 'err.invalid_llm_endpoint'
+	| 'err.llm_model_required'
+	| 'err.invalid_skill_binding'
+	| 'err.invalid_tool_binding'
+	| 'err.invalid_response_format'
+	| 'err.invalid_response_schema'
+	| 'err.invalid_workflow_binding'
+	| 'err.operation_failed'
+	| 'err.invalid_generic'
+	| 'err.string_too_short'
+	| 'err.string_too_long'
+	| 'err.too_short'
+	| 'err.too_long'
+	| 'err.int_parsing'
+	| 'err.bool_parsing'
 	| 'agents.title'
 	| 'agents.description'
 	| 'agents.column.endpoint'
@@ -675,6 +720,51 @@ const EN: Record<MessageKey, string> = {
 	'toast.deleted': 'Deleted',
 	'toast.toggled': 'Status updated',
 	'toast.actionFailed': 'Action failed',
+	'err.unauthorized': 'Please sign in to the admin console first.',
+	'err.invalid_origin': 'The request origin is invalid.',
+	'err.invalid_csrf': 'Your session expired or failed verification. Reload and try again.',
+	'err.not_found': 'This record is unavailable or you lack permission to see it.',
+	'err.invalid_json': 'The request body is not valid JSON.',
+	'err.invalid_input': 'The submitted values are invalid. Check the highlighted fields.',
+	'err.duplicate': 'A record with this code already exists. Pick a different code.',
+	'err.missing': 'A required field is missing.',
+	'err.forbidden': 'You do not have permission for this action.',
+	'err.in_use': 'This resource is still referenced and cannot be removed.',
+	'err.agent_in_use': 'This agent is bound by a workflow or another agent and cannot be deleted.',
+	'err.endpoint_in_use': 'This model configuration is still used by agents.',
+	'err.tool_in_use': 'This tool is still referenced and cannot be removed.',
+	'err.mcp_tools_in_use': 'This MCP server still provides tools that are in use.',
+	'err.tool_unavailable': 'The tool is currently unavailable.',
+	'err.workflow_in_use': 'This workflow is set as an agent’s orchestration and cannot be removed.',
+	'err.required': 'This field is required.',
+	'err.base_url_required': 'Enter the base URL first.',
+	'err.llm_endpoint_required': 'Configure an enabled model configuration first.',
+	'err.agent_not_enabled': 'Select an enabled agent.',
+	'err.template_not_found': 'Select a valid workflow template.',
+	'err.critical_page_locked': 'Critical pages cannot be fully turned off.',
+	'err.invalid_type': 'Provide an array of permission values.',
+	'err.invalid_value': 'The value is not valid.',
+	'err.url_required': 'Enter the HTTP URL for this server.',
+	'err.command_required': 'Enter the stdio command for this server.',
+	'err.timeout_invalid': 'Timeout must be a whole number.',
+	'err.stdio_start_failed': 'The stdio command could not be started.',
+	'err.http_url_invalid': 'The HTTP URL could not be validated.',
+	'err.connection_invalid': 'The connection could not be validated.',
+	'err.invalid_llm_endpoint': 'Select an enabled LLM connection.',
+	'err.llm_model_required': 'This connection has no default model; enter one.',
+	'err.invalid_skill_binding': 'One or more selected skills no longer exist.',
+	'err.invalid_tool_binding': 'One or more selected tools are disabled or unavailable. Refresh and pick again.',
+	'err.invalid_response_format': 'Choose either plain text or JSON.',
+	'err.invalid_response_schema': 'The JSON Schema must be a valid JSON Schema object.',
+	'err.invalid_workflow_binding': 'Select an existing workflow as the orchestrator.',
+	'err.operation_failed': 'The action failed. Please try again.',
+	'err.invalid_generic': 'The request was rejected ({code}).',
+	'err.string_too_short': 'This value is too short.',
+	'err.string_too_long': 'This value is too long.',
+	'err.too_short': 'This value has too few items.',
+	'err.too_long': 'This value has too many items.',
+	'err.int_parsing': 'Enter a whole number.',
+	'err.bool_parsing': 'Enter true or false.',
 	'agents.title': 'Agents',
 	'agents.description':
 		'Each agent picks a configured model configuration and binds skills and tools explicitly.',
@@ -1140,6 +1230,51 @@ const ZH_CN: Record<MessageKey, string> = {
 	'toast.deleted': '已删除',
 	'toast.toggled': '已更新状态',
 	'toast.actionFailed': '操作失败',
+	'err.unauthorized': '请先登录管理后台。',
+	'err.invalid_origin': '请求来源无效。',
+	'err.invalid_csrf': '会话已过期或校验失败，请刷新页面后重试。',
+	'err.not_found': '记录不可用，或你没有查看权限。',
+	'err.invalid_json': '请求体不是合法 JSON。',
+	'err.invalid_input': '提交未通过校验，请检查下方标出的字段。',
+	'err.duplicate': '已存在相同编码的记录，请换一个编码。',
+	'err.missing': '缺少必填字段。',
+	'err.forbidden': '当前角色没有权限执行该操作。',
+	'err.in_use': '该资源仍被引用，不能直接移除。',
+	'err.agent_in_use': '该智能体被工作流或其它智能体绑定，暂时不能删除。',
+	'err.endpoint_in_use': '该模型配置仍被智能体使用。',
+	'err.tool_in_use': '该工具仍被引用，不能移除。',
+	'err.mcp_tools_in_use': '该 MCP 服务器提供的工具仍在使用中。',
+	'err.tool_unavailable': '该工具当前不可用。',
+	'err.workflow_in_use': '该工作流正被智能体设为编排，不能移除。',
+	'err.required': '此字段为必填项。',
+	'err.base_url_required': '请先填写 Base URL。',
+	'err.llm_endpoint_required': '请先配置一个启用的模型配置。',
+	'err.agent_not_enabled': '请选择一个已启用的智能体。',
+	'err.template_not_found': '请选择一个有效的工作流模板。',
+	'err.critical_page_locked': '关键页面不能被完全关闭。',
+	'err.invalid_type': '必须是权限值数组。',
+	'err.invalid_value': '取值不合法。',
+	'err.url_required': '请填写该服务器的 HTTP URL。',
+	'err.command_required': '请填写该服务器的 stdio 命令。',
+	'err.timeout_invalid': '超时秒数必须是整数。',
+	'err.stdio_start_failed': 'stdio 命令无法启动。',
+	'err.http_url_invalid': 'HTTP URL 校验失败。',
+	'err.connection_invalid': '连接校验失败。',
+	'err.invalid_llm_endpoint': '请选择一个已启用的模型连接。',
+	'err.llm_model_required': '该连接没有默认模型，请手动填写。',
+	'err.invalid_skill_binding': '所选技能中有已不存在的项。',
+	'err.invalid_tool_binding': '所选工具中有停用或不可用的项，请刷新后重选。',
+	'err.invalid_response_format': '请选择纯文本或 JSON 输出。',
+	'err.invalid_response_schema': 'JSON Schema 必须是合法的 schema 对象。',
+	'err.invalid_workflow_binding': '请选择一个存在的工作流作为编排。',
+	'err.operation_failed': '操作失败，请稍后重试。',
+	'err.invalid_generic': '请求未通过校验（{code}）。',
+	'err.string_too_short': '内容过短。',
+	'err.string_too_long': '内容过长。',
+	'err.too_short': '条目数量不足。',
+	'err.too_long': '条目数量过多。',
+	'err.int_parsing': '请输入整数。',
+	'err.bool_parsing': '请输入 true 或 false。',
 	'agents.title': '智能体',
 	'agents.description': '每个智能体选择一项模型配置，并明确绑定技能和工具。',
 	'agents.column.endpoint': '模型配置',
@@ -1476,6 +1611,76 @@ export function probeErrorText(locale: Locale, code: string | undefined, fallbac
 		return t(locale, 'llm.probe.error.http', { status: code.slice(5) });
 	}
 	return fallback || t(locale, 'llm.probe.error.unknown');
+}
+
+/**
+ * 管理面 API 错误码 → 词典键（P2「机器码 + 前端词典」）。
+ *
+ * 后端 `ApiError` 响应的 `code` 与 `fieldErrors` 的值都是稳定机器码；
+ * 服务端 `detail` 只承载无法枚举的兜底内容（动态资源名等），词典命中时
+ * 不参与渲染。键名与 `services/admin_web` 各抛出点同步维护，新增错误码
+ * 但忘了登记这里时，`errorText` 会用带码号的通用兜底而不是漏显。
+ */
+const API_ERROR_KEYS: Record<string, MessageKey> = {
+	unauthorized: 'err.unauthorized',
+	invalid_origin: 'err.invalid_origin',
+	invalid_csrf: 'err.invalid_csrf',
+	not_found: 'err.not_found',
+	invalid_json: 'err.invalid_json',
+	invalid_input: 'err.invalid_input',
+	duplicate: 'err.duplicate',
+	missing: 'err.missing',
+	forbidden: 'err.forbidden',
+	in_use: 'err.in_use',
+	agent_in_use: 'err.agent_in_use',
+	endpoint_in_use: 'err.endpoint_in_use',
+	tool_in_use: 'err.tool_in_use',
+	mcp_tools_in_use: 'err.mcp_tools_in_use',
+	tool_unavailable: 'err.tool_unavailable',
+	workflow_in_use: 'err.workflow_in_use',
+	required: 'err.required',
+	base_url_required: 'err.base_url_required',
+	llm_endpoint_required: 'err.llm_endpoint_required',
+	agent_not_enabled: 'err.agent_not_enabled',
+	template_not_found: 'err.template_not_found',
+	critical_page_locked: 'err.critical_page_locked',
+	invalid_type: 'err.invalid_type',
+	invalid_value: 'err.invalid_value',
+	url_required: 'err.url_required',
+	command_required: 'err.command_required',
+	timeout_invalid: 'err.timeout_invalid',
+	stdio_start_failed: 'err.stdio_start_failed',
+	http_url_invalid: 'err.http_url_invalid',
+	connection_invalid: 'err.connection_invalid',
+	invalid_llm_endpoint: 'err.invalid_llm_endpoint',
+	llm_model_required: 'err.llm_model_required',
+	invalid_skill_binding: 'err.invalid_skill_binding',
+	invalid_tool_binding: 'err.invalid_tool_binding',
+	invalid_response_format: 'err.invalid_response_format',
+	invalid_response_schema: 'err.invalid_response_schema',
+	invalid_workflow_binding: 'err.invalid_workflow_binding',
+	operation_failed: 'err.operation_failed',
+	string_too_short: 'err.string_too_short',
+	string_too_long: 'err.string_too_long',
+	too_short: 'err.too_short',
+	too_long: 'err.too_long',
+	int_parsing: 'err.int_parsing',
+	bool_parsing: 'err.bool_parsing'
+};
+
+/**
+ * 把管理面错误码翻成当前语言的说明。
+ *
+ * 已知码走词典；未知机器码走通用兜底并带上码号（方便报障）；不像机器码的
+ * 入参（旧服务端的自然语言文案）原样返回，兜底文本优先。
+ */
+export function errorText(locale: Locale, code: string, fallback = ''): string {
+	const key = code ? API_ERROR_KEYS[code] : undefined;
+	if (key) return t(locale, key);
+	if (code && /^[a-z][a-z0-9_]*$/.test(code)) {
+		return t(locale, 'err.invalid_generic', { code: code.replaceAll('_', ' ') });
+	}
+	return fallback || code;
 }
 
 /** 页面 code 到导航文案的映射（导航标题来自服务端注册表，这里只做兜底翻译）。 */

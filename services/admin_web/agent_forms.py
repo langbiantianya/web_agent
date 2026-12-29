@@ -89,39 +89,18 @@ def _business_field_errors(exc: ValueError) -> dict[str, str]:
 
     ``_agent_form_values`` 用 :class:`ValueError` 表达业务约束
     （连接不存在 / 连接已停用 / 没有可用模型），错误码本身就是字段名。
+    值返回**机器码**（P2 错误文案词典化），文案由前端 ``err.*`` 词典渲染。
     """
     code = str(exc)
-    messages = {
-        "invalid_llm_endpoint": (
-            "llm_endpoint_code",
-            "Select an enabled LLM connection.",
-        ),
-        "llm_model_required": (
-            "model",
-            "This connection has no default model; enter one.",
-        ),
-        "invalid_skill_binding": (
-            "skills",
-            "One or more selected skills no longer exist.",
-        ),
-        "invalid_tool_binding": (
-            "tools",
-            "One or more selected tools are disabled or unavailable. Refresh and pick again.",
-        ),
-        "invalid_response_format": (
-            "response_format",
-            "Choose either plain text or JSON.",
-        ),
-        "invalid_response_schema": (
-            "response_schema",
-            "The JSON Schema must be a valid JSON Schema object.",
-        ),
-        "invalid_workflow_binding": (
-            "workflow_code",
-            "Select an existing workflow as the orchestrator.",
-        ),
+    fields = {
+        "invalid_llm_endpoint": "llm_endpoint_code",
+        "llm_model_required": "model",
+        "invalid_skill_binding": "skills",
+        "invalid_tool_binding": "tools",
+        "invalid_response_format": "response_format",
+        "invalid_response_schema": "response_schema",
+        "invalid_workflow_binding": "workflow_code",
     }
-    if code in messages:
-        field, message = messages[code]
-        return {field: message}
-    return {"name": "The submitted values are invalid."}
+    if code in fields:
+        return {fields[code]: code}
+    return {"name": "invalid_value"}

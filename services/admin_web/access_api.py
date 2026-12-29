@@ -60,7 +60,7 @@ def parse_api_permissions(values: Any) -> list[tuple[str, str]]:
             "invalid_input",
             "permissions 必须是数组",
             status_code=400,
-            field_errors={"permissions": "必须是权限值数组"},
+            field_errors={"permissions": "invalid_type"},
         )
     try:
         return parse_permission_values([str(value) for value in values])

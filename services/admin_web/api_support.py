@@ -36,25 +36,30 @@ class ApiError(Exception):
 
     带 HTTP 状态码与稳定的机器码：前端据此决定是提示、重试还是跳登录页，
     不去解析错误文案——文案会改，机器码不会。
+
+    响应形状是「机器码 + 前端词典」（P2 错误文案词典化）：
+    ``code`` 交给前端 ``err.*`` 词典按当前语言渲染；``detail`` 只放服务端
+    无法枚举的兜底说明（动态资源名、明细列表等），**不承诺本地化**，
+    词典命中时前端不会展示它。字段级错误的值同样是机器码。
     """
 
     def __init__(
         self,
         code: str,
-        message: str,
+        detail: str,
         *,
         status_code: int = 400,
         field_errors: dict[str, str] | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(detail)
         self.code = code
-        self.message = message
+        self.detail = detail
         self.status_code = status_code
         self.field_errors = field_errors or {}
 
     def response(self) -> JSONResponse:
         """把错误渲染成 JSON 响应。"""
-        payload: dict[str, Any] = {"code": self.code, "message": self.message}
+        payload: dict[str, Any] = {"code": self.code, "detail": self.detail}
         if self.field_errors:
             payload["fieldErrors"] = self.field_errors
         return json_response(payload, status_code=self.status_code)
@@ -179,6 +184,6 @@ def parse_enabled(body: dict[str, Any]) -> bool:
             "invalid_input",
             "缺少 enabled 字段",
             status_code=400,
-            field_errors={"enabled": "必须显式传 true 或 false"},
+            field_errors={"enabled": "required"},
         )
     return as_bool(body.get("enabled"))

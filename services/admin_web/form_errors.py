@@ -15,7 +15,10 @@ from pydantic import ValidationError
 
 
 def field_errors(exc: ValidationError) -> dict[str, str]:
-    """把 pydantic 校验错误摊平成 ``{字段名: 文案}``。
+    """把 pydantic 校验错误摊平成 ``{字段名: 错误码}``。
+
+    值是 pydantic 的错误类型（``missing`` / ``string_too_short`` 一类**机器码**），
+    面向用户的文案由前端 ``err.*`` 词典按当前语言渲染（P2 错误文案词典化）。
 
     只保留**第一条**错误：同一个字段报多条时，全列出来反而更难读。
     字段名取定位元组的最后一段——嵌套结构的字段（如
@@ -29,7 +32,7 @@ def field_errors(exc: ValidationError) -> dict[str, str]:
         name = str(location[-1])
         if name in errors:
             continue
-        errors[name] = str(item.get("msg") or "Invalid value.")
+        errors[name] = str(item.get("type") or "invalid_value")
     return errors
 
 
@@ -50,7 +53,7 @@ def _mcp_field_errors(
             ``url`` 栏上，用户根本看不到错在哪（UX-33）。
 
     Returns:
-        字段名到文案的映射。
+        字段名到错误码的映射（前端 ``err.*`` 词典渲染文案）。
     """
     if isinstance(exc, ValidationError):
         errors = field_errors(exc)
@@ -58,18 +61,18 @@ def _mcp_field_errors(
             return errors
     code = str(exc)
     if code in {"url_required", "url_not_allowed_for_http"}:
-        return {"url": "Enter the HTTP URL for this server."}
+        return {"url": "url_required"}
     if code in {"command_required", "command_not_allowed_for_stdio"}:
-        return {"command": "Enter the stdio command for this server."}
+        return {"command": "command_required"}
     if code == "timeout_sec" or (
         isinstance(exc, ValueError) and "invalid literal for int" in code
     ):
-        return {"timeout_sec": "Timeout must be a whole number."}
+        return {"timeout_sec": "timeout_invalid"}
     if transport == "stdio":
-        return {"command": "The stdio command could not be started."}
+        return {"command": "stdio_start_failed"}
     if transport == "http":
-        return {"url": "The HTTP URL could not be validated."}
-    return {"url": "The connection could not be validated."}
+        return {"url": "http_url_invalid"}
+    return {"url": "connection_invalid"}
 
 
 __all__ = ["field_errors", "_mcp_field_errors"]

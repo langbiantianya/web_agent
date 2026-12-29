@@ -2117,8 +2117,8 @@
             return /^[a-z0-9_]+$/.test(text) ? machineText(text) : text;
           })
           .filter((text) => text !== "");
-        if (messages.length === 0 && payload && payload.message) {
-          const text = String(payload.message);
+        if (messages.length === 0 && payload && payload.detail) {
+          const text = String(payload.detail);
           messages.push(/^[a-z0-9_]+$/.test(text) ? machineText(text) : text);
         }
         showIssues(messages.length ? messages : [tr("保存失败", "Save failed")]);

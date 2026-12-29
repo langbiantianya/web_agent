@@ -57,7 +57,7 @@ export class AdminApiError extends Error {
 	/** 稳定的机器码（``unauthorized`` / ``not_found`` / ``duplicate`` …）。 */
 	readonly code: string;
 
-	/** 字段级错误：字段名 → 可直接展示的说明。 */
+	/** 字段级错误：字段名 → 机器码（由前端 `err.*` 词典渲染文案）。 */
 	readonly fieldErrors: Record<string, string>;
 
 	/** 结构化错误列表（例如工作流图定义校验失败）。 */
@@ -70,7 +70,7 @@ export class AdminApiError extends Error {
 	 * 构造错误。
 	 *
 	 * @param status HTTP 状态码。
-	 * @param message 可直接展示给管理员的错误说明。
+	 * @param message 服务端 `detail` 兜底说明；词典命中 `code` 时不参与渲染。
 	 * @param code 机器码；缺省时按状态码推断一个粗粒度的码。
 	 * @param fieldErrors 字段级错误。
 	 * @param errors 结构化错误列表。
@@ -167,12 +167,13 @@ export async function adminFetch<T>(
 		try {
 			payload = await response.json();
 			const body = payload as {
-				message?: string;
+				detail?: string;
 				code?: string;
 				fieldErrors?: Record<string, string>;
 				errors?: unknown[];
 			};
-			if (body?.message) message = body.message;
+			// 文案按 code 走前端 err.* 词典；detail 只是服务端兜底说明。
+			if (body?.detail) message = body.detail;
 			if (body?.code) code = body.code;
 			if (body?.fieldErrors) fieldErrors = body.fieldErrors;
 			if (Array.isArray(body?.errors)) errors = body.errors;

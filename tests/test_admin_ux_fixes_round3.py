@@ -260,7 +260,7 @@ def test_mcp_field_errors_use_transport_to_choose_field():
     assert set(stdio) == {"command"}
     http = _mcp_field_errors(McpTransportError("boom"), "http")
     assert set(http) == {"url"}
-    assert http["url"] == "The HTTP URL could not be validated."
+    assert http["url"] == "http_url_invalid"
     # 未指定传输方式时回落到 url（HTTP 是默认传输）。
     assert set(_mcp_field_errors(McpTransportError("boom"))) == {"url"}
 

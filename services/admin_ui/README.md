@@ -210,6 +210,14 @@ src/
   `pushToast({ kind: 'success', message: t(locale, 'toast.saved' | 'toast.created' | 'toast.deleted' | 'toast.toggled') })`
   并 `setDirty(false)`（`src/lib/toast.svelte.ts`；`ToastHost` 挂在根布局，toast 自动
   消失，`timeout: 0` 常驻、可带 `action`）。
+- **错误文案「机器码 + 前端词典」**：管理面 `ApiError` 响应形状为
+  `{code, detail, fieldErrors}`——`code` 与 `fieldErrors` 的值都是稳定机器码，
+  文案由 `errorText(locale, code)`（`src/lib/i18n.ts` 的 `err.*` 词典）按当前
+  语言渲染；`detail` 只承载无法枚举的服务端兜底说明（动态资源名等），词典命中时
+  不参与渲染。表单错误统一走 `formFailure(cause, locale)`：有字段级错误时横幅给
+  通用「请检查下方字段」提示、具体码落字段，避免同一段文案重复出现两次。
+  新增后端错误码/字段码时在 `API_ERROR_KEYS` 与 `err.*` 键组同步登记
+  （`tests/i18n.test.ts` 有逐码双语渲染断言）。
 - **脏状态守卫**：根布局挂 `<DirtyGuard />`；录入表单用 `bind:this` + `$effect`
   里 `trackFormDirty(form)`（清理时 `stop()` + `setDirty(false)`）；画布用
   `setDirtyProbe(() => …state.dirty)`，底部保存小表单（名称/描述/启停）的改动

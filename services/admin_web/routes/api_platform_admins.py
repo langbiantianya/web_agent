@@ -142,7 +142,7 @@ def register(app: Any) -> None:
                     "invalid_input",
                     "用户名不合法，且必须留一个可送达的邮箱或手机号",
                     status_code=400,
-                    field_errors={"username": "取值不合法"},
+                    field_errors={"username": "invalid_value"},
                 )
             try:
                 account, _delivery = await create_super_admin_account(

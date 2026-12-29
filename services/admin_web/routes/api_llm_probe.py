@@ -57,7 +57,7 @@ async def _resolve_target(db: Any, body: dict[str, Any]) -> tuple[str, str, str,
             "invalid_input",
             "请填写 Base URL",
             status_code=400,
-            field_errors={"baseUrl": "请填写 Base URL"},
+            field_errors={"baseUrl": "base_url_required"},
         )
     return code, base_url, api_key, model
 

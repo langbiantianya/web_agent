@@ -312,7 +312,7 @@
 			setDirty(false);
 			await goto(appPath('/llm'), { invalidateAll: true });
 		} catch (cause) {
-			formState = await formFailure(cause);
+			formState = await formFailure(cause, locale);
 		} finally {
 			busy = false;
 		}

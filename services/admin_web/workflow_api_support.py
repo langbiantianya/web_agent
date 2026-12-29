@@ -160,11 +160,11 @@ def workflow_create_error(error: str) -> ApiError:
             "invalid_input",
             "工作流模板不存在",
             status_code=400,
-            field_errors={"templateId": "请选择一个有效的工作流模板"},
+            field_errors={"templateId": "template_not_found"},
         )
     return ApiError(
         "invalid_input",
         "初始 Agent 不存在或已停用",
         status_code=400,
-        field_errors={"agentCode": "请选择一个已启用的智能体"},
+        field_errors={"agentCode": "agent_not_enabled"},
     )

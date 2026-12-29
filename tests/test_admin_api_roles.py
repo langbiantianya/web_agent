@@ -179,7 +179,7 @@ async def test_builtin_admin_role_cannot_drop_admin_ui_and_mapping_manage() -> N
         )
         assert dropped.status_code == 400, dropped.text
         assert dropped.json()["code"] == "invalid_input"
-        assert "管理员角色必须保留" in dropped.json()["message"]
+        assert "管理员角色必须保留" in dropped.json()["detail"]
     finally:
         await client.aclose()
 

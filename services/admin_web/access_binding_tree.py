@@ -58,7 +58,7 @@ async def save_binding_tree(
                 "invalid_input",
                 f"关键页面不能被完全关闭：{definition.code}",
                 status_code=400,
-                field_errors={"permissions": "关键页面不能被完全关闭"},
+                field_errors={"permissions": "critical_page_locked"},
             )
         if permissions and not await may_bind_permissions(db, principal, permissions):
             raise ApiError("forbidden", "不能绑定超出自身范围的权限", status_code=403)
