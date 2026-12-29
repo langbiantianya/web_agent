@@ -18,6 +18,7 @@
 | 智能体配置表单与工具配置页 | V4.22 | **已完成**：智能体表单分六节、每个输入旁 `?` 悬浮显示说明与示例；工具与技能改为带搜索的下拉多选（候选项来自已有配置）；新增 `/admin/tools` 工具配置页（`tool_setting` 开关，停用后不能再绑给智能体） |
 | studio 代码执行工具与工具配置页 studio 分组 | V4.23 | **已完成**：新增可选工具 `run_code`（模型现场写代码 → studio fast 档）；管理端启动期也探活 studio，`skill_exec` / `run_code` 在工具配置页与智能体表单里以「Studio 代码执行」分组出现（不可用时置灰）；端到端验证智能体调用技能与工具 |
 | 单租户收敛 | V4.24 | **已完成**：全仓删除多租户——各表 `tenant_id` 列与索引、`binding_scope`、Casbin 租户域、`?tenantId=` 与 `X-Tenant-ID` 全部移除；权限绑定只留全局，内置角色 `tenant_admin` 改名 `admin`，客户端可见范围改为全局；迁移 `0031_drop_tenant` 不可逆，预检脚本 `scripts/tenant_preflight.py` 保留 |
+| 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
@@ -205,6 +206,7 @@
 | 新建 Agent 流时选择常用模板 | [V4.16](../../app/design/v4.16-agent-workflow-templates.md) |
 | JSON Schema 校验失败、或下游模板引用上游 JSON 字段 | [V4.17](../../app/design/v4.17-json-schema-and-upstream-fields.md) |
 | 让智能体在 studio 沙箱里跑代码（`run_code` / `skill_exec`）、工具配置页的 studio 分组 | [V4.23](../../app/design/v4.23-studio-code-tools.md) |
+| 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |
 

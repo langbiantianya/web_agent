@@ -99,7 +99,7 @@ npm run dev
 
 ```bash
 npm run check   # svelte-kit sync + svelte-check
-npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树 / 权限页草稿）
+npm run test    # vitest（paths / i18n / 模型配置 / 画布 DOM 契约 / 权限树 / 权限页草稿 / toast / 确认框 / 脏状态）
 npm run build   # 生产构建（SSG）
 ```
 

@@ -48,6 +48,20 @@ python -m scripts.separate_db_accounts --apply
 表清单与判定规则见 `app/core/db_separation.py`，背景见
 [V4.11 权限域分离](../app/design/v4.11-account-separation.md)。
 
+## 单租户收敛上线：预检（V4.24）
+
+```bash
+python -m scripts.tenant_preflight [--allow-missing]
+```
+
+迁移 `0031_drop_tenant` **不可逆**，上线前必须先跑这个只读预检（只发 SELECT 与
+元数据查询，可在生产库副本上安全运行）：库里存在任何非 default 租户数据、权限
+绑定冲突或有目标没查到都会以退出码 `1` 中止迁移；`2` 表示预检本身跑不起来
+（缺驱动 / 连不上库）。`--allow-missing` 用于目标表本就不存在的新库。生产是
+**一个库、两个账号**，脚本会把客户端域与管理域两张网都扫一遍。
+上线顺序硬约束：**预检 → `alembic upgrade head` → 再发新版管理端**
+（见 [发布说明：单租户收敛](../docs/design/README.md#发布说明单租户收敛v424)）。
+
 ## 会话归属：盘点、显式映射与归档
 
 `conversation.owner_user_id` 已收紧为**必填**（V4.10）：会话的归属者是不可变的
