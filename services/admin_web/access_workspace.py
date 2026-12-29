@@ -12,8 +12,8 @@ admin 后台，例如若依，用的就是「角色列表 + 菜单权限树」�
   - ``permissions``：可勾选的候选权限——注册表推荐 ∪ 任一范围已绑定的权限，
     「所需权限」视图按它渲染（要能补绑，不能只显示已经绑过的）；
 - ``otherPermissions``：没有被任何页面 / 组件要求的可绑权限（例如
-  ``admin_user.read``、``cross_tenant.*``），角色权限树把它们收进
-  「其他权限」分组，否则角色身上的这些权限在树上无处可勾。
+  ``admin_user.read``），角色权限树把它们收进「其他权限」分组，否则角色
+  身上的这些权限在树上无处可勾。
 
 这个模块只做读取投影；保存语义在 ``access_binding_tree.py``，路由在
 ``routes/api_access_workspace.py``。
@@ -33,7 +33,6 @@ from app.models.admin_control import (
     AdminPagePermission,
 )
 from services.admin_web.access_api import (
-    available_tenants,
     bindable_permissions,
     mapping_counts,
     permission_catalog,
@@ -53,38 +52,23 @@ __all__ = ["workspace_payload"]
 def _group_scopes(
     rows: Iterable[Any], key_of: Callable[[Any], str]
 ) -> dict[str, list[dict[str, Any]]]:
-    """把绑定行按「页面 / 组件」聚合：key → [{tenantId, permissions}]。"""
-    grouped: dict[str, dict[str | None, set[str]]] = {}
+    """把绑定行按「页面 / 组件」聚合：key → [{"permissions": [...]}]。"""
+    grouped: dict[str, set[str]] = {}
     for row in rows:
-        scopes = grouped.setdefault(key_of(row), {})
-        scopes.setdefault(row.tenant_id, set()).add(
+        grouped.setdefault(key_of(row), set()).add(
             f"{row.object_name}.{row.action_name}"
         )
     return {
-        key: [
-            {"tenantId": tenant_id, "permissions": sorted(values)}
-            for tenant_id, values in sorted(
-                scopes.items(), key=lambda item: (item[0] is not None, item[0] or "")
-            )
-        ]
-        for key, scopes in grouped.items()
+        key: [{"permissions": sorted(values)}]
+        for key, values in grouped.items()
     }
 
 
 def _global_permissions(bindings: list[dict[str, Any]]) -> list[str]:
-    """取一组绑定里「全局」那一份的权限；没有全局绑定就退回升集。
-
-    权限树按全局绑定投影：租户覆盖只是「这个租户换一套要求」，不该改变
-    树本身长什么样。页面上没有任何全局绑定时（不该发生，但别让树空掉）
-    用所有范围里出现过的权限兜底，至少让管理员能看见并修。
-    """
-    for binding in bindings:
-        if binding["tenantId"] is None:
-            return list(binding["permissions"])
-    merged: set[str] = set()
-    for binding in bindings:
-        merged.update(binding["permissions"])
-    return sorted(merged)
+    """取一组绑定里的权限；没有绑定时返回空列表。"""
+    if not bindings:
+        return []
+    return list(bindings[0]["permissions"])
 
 
 def _leaf(permission: str, bindable_ids: set[str]) -> dict[str, Any]:
@@ -107,12 +91,12 @@ def _leaves(ids: Iterable[str], bindable_ids: set[str]) -> list[dict[str, Any]]:
 def _candidate_ids(
     spec_permissions: Iterable[tuple[str, str]], bindings: list[dict[str, Any]]
 ) -> list[str]:
-    """页面 / 组件可勾选的权限：注册表推荐 ∪ 任一范围已绑定。
+    """页面 / 组件可勾选的权限：注册表推荐 ∪ 已绑定的权限。
 
     「所需权限」必须能补绑，所以不能只投影已经绑定的权限；但也不能把全部
     权限摊到每一个页面下——推荐集合是注册表给的合理起点，再并上已经绑过
-    的（含租户覆盖时额外加的）权限。``permissionOptions`` 里剩下的可绑权限
-    由 ``otherPermissions`` 兜住，不会丢。
+    的权限。``permissionOptions`` 里剩下的可绑权限由 ``otherPermissions``
+    兜住，不会丢。
     """
     ids = {permission_id(permission) for permission in spec_permissions}
     for binding in bindings:
@@ -192,23 +176,8 @@ async def workspace_payload(db: Any, principal: Any) -> dict[str, Any]:
             )
         )
     )
-    page_statement = sa.select(AdminPagePermission)
-    component_statement = sa.select(AdminComponentPermission)
-    if not principal.is_platform_super_admin:
-        page_statement = page_statement.where(
-            sa.or_(
-                AdminPagePermission.tenant_id.is_(None),
-                AdminPagePermission.tenant_id == principal.tenant_id,
-            )
-        )
-        component_statement = component_statement.where(
-            sa.or_(
-                AdminComponentPermission.tenant_id.is_(None),
-                AdminComponentPermission.tenant_id == principal.tenant_id,
-            )
-        )
-    page_rows = list(await db.scalars(page_statement))
-    component_rows = list(await db.scalars(component_statement))
+    page_rows = list(await db.scalars(sa.select(AdminPagePermission)))
+    component_rows = list(await db.scalars(sa.select(AdminComponentPermission)))
     page_bindings = _group_scopes(page_rows, lambda row: row.page_code)
     component_bindings = _group_scopes(
         component_rows, lambda row: f"{row.page_code}/{row.component_code}"
@@ -242,12 +211,9 @@ async def workspace_payload(db: Any, principal: Any) -> dict[str, Any]:
         permission_id(item) for item in bindable if permission_id(item) not in covered
     ]
 
-    rules = await casbin_service.list_policies(
-        db,
-        tenant_id=(None if principal.is_platform_super_admin else principal.tenant_id),
-    )
+    rules = await casbin_service.list_policies(db)
     summaries = role_summary_rows(
-        rules, mapping_counts=await mapping_counts(db, principal)
+        rules, mapping_counts=await mapping_counts(db)
     )
     return {
         "tree": [
@@ -271,8 +237,5 @@ async def workspace_payload(db: Any, principal: Any) -> dict[str, Any]:
             for role in summaries
         ],
         "permissionOptions": permission_catalog(bindable),
-        "tenantOptions": await available_tenants(
-            db, principal, [*page_rows, *component_rows]
-        ),
         "bindings": {"pages": page_bindings, "components": component_bindings},
     }

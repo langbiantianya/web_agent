@@ -150,7 +150,7 @@ async def mcp_stdio(client: httpx.AsyncClient, monkeypatch):
                 str(name).startswith(f"mcp__{SERVER_CODE}__")
                 for name in (agent.tools or [])
             ):
-                await agent_repo.delete(db, agent.code, agent.tenant_id)
+                await agent_repo.delete(db, agent.code)
         await mcp_server_repo.delete(db, SERVER_CODE)
     created = await client.post(
         "/api/mcp/servers",

@@ -1,7 +1,7 @@
 """管理面 JSON API —— 访问控制矩阵（V4.10）。
 
-锁住四件事：**关键页面不能被清空**、**租户级绑定不能是空集**、
-**写操作缺 CSRF 头要被拒**、以及**越权绑定别人租户要被拒**。
+锁住四件事：**关键页面不能被清空**、**权限绑定整组替换**、
+**写操作缺 CSRF 头要被拒**、以及**越权绑定超出自身范围的权限要被拒**。
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ async def test_access_pages_list_and_save() -> None:
         saved = await client.put(
             "/admin/api/access/pages/agents",
             headers=_headers(client),
-            json={"tenantId": None, "permissions": ["agent.read"]},
+            json={"permissions": ["agent.read"]},
         )
         assert saved.status_code == 200, saved.text
         assert saved.json()["item"]["permissions"] == ["agent.read"]
@@ -85,10 +85,10 @@ async def test_access_pages_list_and_save() -> None:
         item = next(
             row for row in again.json()["items"] if row["code"] == "agents"
         )
-        global_binding = next(
-            binding for binding in item["bindings"] if binding["tenantId"] is None
-        )
-        assert global_binding["permissions"] == ["agent.read"]
+        bindings = item["bindings"]
+        assert len(bindings) == 1
+        assert bindings[0]["permissions"] == ["agent.read"]
+        assert "tenantId" not in bindings[0]
     finally:
         await client.aclose()
 
@@ -100,14 +100,14 @@ async def test_access_pages_rejects_empty_and_missing_csrf() -> None:
         critical = await client.put(
             "/admin/api/access/pages/dashboard",
             headers=_headers(client),
-            json={"tenantId": None, "permissions": []},
+            json={"permissions": []},
         )
         assert critical.status_code == 400, critical.text
         assert critical.json()["code"] == "invalid_input"
 
         without_csrf = await client.put(
             "/admin/api/access/pages/agents",
-            json={"tenantId": None, "permissions": ["agent.read"]},
+            json={"permissions": ["agent.read"]},
         )
         assert without_csrf.status_code == 403, without_csrf.text
         assert without_csrf.json()["code"] == "invalid_csrf"
@@ -115,7 +115,7 @@ async def test_access_pages_rejects_empty_and_missing_csrf() -> None:
         unknown = await client.put(
             "/admin/api/access/pages/agents",
             headers=_headers(client),
-            json={"tenantId": None, "permissions": ["not_a_permission.read"]},
+            json={"permissions": ["not_a_permission.read"]},
         )
         assert unknown.status_code == 400, unknown.text
         assert unknown.json()["code"] == "invalid_input"
@@ -138,7 +138,7 @@ async def test_access_components_list_and_save() -> None:
         saved = await client.put(
             "/admin/api/access/components/agents/agent_editor",
             headers=_headers(client),
-            json={"tenantId": None, "permissions": ["agent.write"]},
+            json={"permissions": ["agent.write"]},
         )
         assert saved.status_code == 200, saved.text
         assert saved.json()["item"]["permissions"] == ["agent.write"]
@@ -146,24 +146,9 @@ async def test_access_components_list_and_save() -> None:
         missing = await client.put(
             "/admin/api/access/components/agents/not_a_component",
             headers=_headers(client),
-            json={"tenantId": None, "permissions": ["agent.write"]},
+            json={"permissions": ["agent.write"]},
         )
         assert missing.status_code == 404, missing.text
-    finally:
-        await client.aclose()
-
-
-async def test_access_pages_rejects_invalid_tenant_scope() -> None:
-    """租户标识不合法时是 400（写错了），不是 403（被拒绝）。"""
-    client = await _client()
-    try:
-        response = await client.put(
-            "/admin/api/access/pages/agents",
-            headers=_headers(client),
-            json={"tenantId": "not a tenant!", "permissions": ["agent.read"]},
-        )
-        assert response.status_code == 400, response.text
-        assert response.json()["code"] == "invalid_input"
     finally:
         await client.aclose()
 
@@ -178,21 +163,11 @@ async def test_access_pages_rejects_invalid_tenant_scope() -> None:
 
 
 def _global_permissions(payload: dict, code: str) -> list[str] | None:
-    """从列表响应里取某页面的全局绑定（没有绑定时返回 None）。"""
+    """从列表响应里取某页面的权限绑定（没有绑定时返回 None）。"""
     item = next(row for row in payload["items"] if row["code"] == code)
-    binding = next(
-        (entry for entry in item["bindings"] if entry["tenantId"] is None), None
-    )
-    return None if binding is None else binding["permissions"]
-
-
-def _tenant_permissions(payload: dict, code: str, tenant_id: str) -> list[str] | None:
-    """从列表响应里取某页面某租户的覆盖（没有覆盖时返回 None）。"""
-    item = next(row for row in payload["items"] if row["code"] == code)
-    binding = next(
-        (entry for entry in item["bindings"] if entry["tenantId"] == tenant_id), None
-    )
-    return None if binding is None else binding["permissions"]
+    if not item["bindings"]:
+        return None
+    return item["bindings"][0]["permissions"]
 
 
 async def test_access_pages_tree_shape_and_roundtrip() -> None:
@@ -230,14 +205,13 @@ async def test_access_pages_tree_shape_and_roundtrip() -> None:
             "/admin/api/access/pages",
             headers=_headers(client),
             json={
-                "tenantId": None,
                 "pages": {"skills": ["skill.read"], "llm": ["llm.read"]},
             },
         )
         assert saved.status_code == 200, saved.text
         body = saved.json()["saved"]
         assert {row["pageCode"] for row in body} == {"skills", "llm"}
-        assert all(row["tenantId"] is None for row in body)
+        assert all("tenantId" not in row for row in body)
 
         again = await client.get("/admin/api/access/pages")
         reloaded = again.json()
@@ -256,7 +230,7 @@ async def test_access_pages_tree_validates_everything_before_writing() -> None:
         critical = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"dashboard": []}},
+            json={"pages": {"dashboard": []}},
         )
         assert critical.status_code == 400, critical.text
         assert critical.json()["code"] == "invalid_input"
@@ -265,7 +239,7 @@ async def test_access_pages_tree_validates_everything_before_writing() -> None:
         mixed = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"mcp": ["mcp.read"], "no_such_page": []}},
+            json={"pages": {"mcp": ["mcp.read"], "no_such_page": []}},
         )
         assert mixed.status_code == 404, mixed.text
         assert mixed.json()["code"] == "not_found"
@@ -274,7 +248,7 @@ async def test_access_pages_tree_validates_everything_before_writing() -> None:
 
         without_csrf = await client.put(
             "/admin/api/access/pages",
-            json={"tenantId": None, "pages": {"skills": ["skill.read"]}},
+            json={"pages": {"skills": ["skill.read"]}},
         )
         assert without_csrf.status_code == 403, without_csrf.text
         assert without_csrf.json()["code"] == "invalid_csrf"
@@ -282,67 +256,59 @@ async def test_access_pages_tree_validates_everything_before_writing() -> None:
         empty_pages = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {}},
+            json={"pages": {}},
         )
         assert empty_pages.status_code == 400, empty_pages.text
 
         bad_shape = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"skills": "skill.read"}},
+            json={"pages": {"skills": "skill.read"}},
         )
         assert bad_shape.status_code == 400, bad_shape.text
 
         unknown_permission = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"skills": ["nope.read"]}},
+            json={"pages": {"skills": ["nope.read"]}},
         )
         assert unknown_permission.status_code == 400, unknown_permission.text
     finally:
         await client.aclose()
 
 
-async def test_access_pages_tree_tenant_override_and_fallback() -> None:
-    """租户范围非空 = 写覆盖；空数组 = 删掉覆盖、回落全局，全局绑定不受影响。"""
+async def test_access_pages_tree_saves_and_clears_permissions() -> None:
+    """整树保存写绑定；某页传空数组 = 删掉该页绑定（非关键页面）。"""
     client = await _client()
     try:
-        global_save = await client.put(
+        saved = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"audit": ["audit.read"]}},
+            json={"pages": {"audit": ["audit.read"]}},
         )
-        assert global_save.status_code == 200, global_save.text
-
-        override = await client.put(
-            "/admin/api/access/pages",
-            headers=_headers(client),
-            json={"tenantId": "default", "pages": {"audit": ["audit.read"]}},
-        )
-        assert override.status_code == 200, override.text
-        assert override.json()["saved"][0]["tenantId"] == "default"
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["saved"][0]["permissions"] == ["audit.read"]
+        assert "tenantId" not in saved.json()["saved"][0]
 
         listed = (await client.get("/admin/api/access/pages")).json()
-        assert _tenant_permissions(listed, "audit", "default") == ["audit.read"]
         assert _global_permissions(listed, "audit") == ["audit.read"]
 
-        fallback = await client.put(
+        cleared = await client.put(
             "/admin/api/access/pages",
             headers=_headers(client),
-            json={"tenantId": "default", "pages": {"audit": []}},
+            json={"pages": {"audit": []}},
         )
-        assert fallback.status_code == 200, fallback.text
-        assert fallback.json()["saved"][0]["permissions"] == []
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["saved"][0]["permissions"] == []
 
         listed = (await client.get("/admin/api/access/pages")).json()
-        assert _tenant_permissions(listed, "audit", "default") is None
-        assert _global_permissions(listed, "audit") == ["audit.read"]
+        assert _global_permissions(listed, "audit") is None
     finally:
         await client.aclose()
 
 
-async def test_access_pages_tree_blocks_out_of_scope_permissions() -> None:
-    """租户管理员在树上勾了超出自身范围的权限：整批 403，不落地。"""
+async def test_access_pages_tree_rejects_unknown_and_out_of_scope_permissions() -> None:
+    """未知权限是 400；非超管绑定超出自身范围的权限是 403，均不落地。"""
     from services.admin_web.app import app as admin_asgi_app
 
     async with AdminSessionLocal() as db:
@@ -354,12 +320,19 @@ async def test_access_pages_tree_blocks_out_of_scope_permissions() -> None:
         follow_redirects=False,
     )
     try:
-        await authenticate_admin(client, platform_super=False, roles=("tenant_admin",))
-        response = await client.put(
+        await authenticate_admin(client, platform_super=False, roles=("admin",))
+        unknown = await client.put(
             "/admin/api/access/pages",
-            json={"tenantId": None, "pages": {"agents": ["cross_tenant.read"]}},
+            json={"pages": {"agents": ["cross_tenant.read"]}},
         )
-        assert response.status_code == 403, response.text
-        assert response.json()["code"] == "forbidden"
+        assert unknown.status_code == 400, unknown.text
+        assert unknown.json()["code"] == "invalid_input"
+
+        forbidden = await client.put(
+            "/admin/api/access/pages",
+            json={"pages": {"agents": ["platform_admin.owner"]}},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+        assert forbidden.json()["code"] == "forbidden"
     finally:
         await client.aclose()

@@ -31,26 +31,23 @@ class ConversationRepo:
         self,
         db: AsyncSession,
         conv_id: int,
-        tenant_id: str,
         user_id: str,
     ) -> Conversation | None:
-        """按租户和不可变 owner 取会话；越权与不存在统一返回 ``None``。"""
+        """按不可变 owner 取会话；越权与不存在统一返回 ``None``。"""
         return await db.scalar(
             sa.select(Conversation).where(
                 Conversation.id == conv_id,
-                Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
             )
         )
 
-    async def get_by_session_in_tenant(
-        self, db: AsyncSession, session_id: str, tenant_id: str
+    async def get_by_session(
+        self, db: AsyncSession, session_id: str
     ) -> Conversation | None:
-        """检查租户内公开 session_id 是否已被占用。"""
+        """检查公开 session_id 是否已被占用。"""
         return await db.scalar(
             sa.select(Conversation).where(
                 Conversation.session_id == session_id,
-                Conversation.tenant_id == tenant_id,
             )
         )
 
@@ -58,14 +55,12 @@ class ConversationRepo:
         self,
         db: AsyncSession,
         session_id: str,
-        tenant_id: str,
         user_id: str,
     ) -> Conversation | None:
         """按对外 session_id 读取当前用户拥有的会话。"""
         return await db.scalar(
             sa.select(Conversation).where(
                 Conversation.session_id == session_id,
-                Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
             )
         )
@@ -73,16 +68,14 @@ class ConversationRepo:
     async def list_for_user(
         self,
         db: AsyncSession,
-        tenant_id: str,
         user_id: str,
         limit: int = 50,
         offset: int = 0,
     ) -> list[Conversation]:
-        """列出当前租户和用户的会话，按最近创建倒序。"""
+        """列出当前用户的会话，按最近创建倒序。"""
         stmt = (
             sa.select(Conversation)
             .where(
-                Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
             )
             .order_by(Conversation.id.desc())
@@ -95,7 +88,6 @@ class ConversationRepo:
         self,
         db: AsyncSession,
         conv_id: int,
-        tenant_id: str,
         user_id: str,
         run_id: int,
     ) -> bool:
@@ -109,7 +101,6 @@ class ConversationRepo:
         Args:
             db: 请求级 AsyncSession（不在这里提交，事务由调用方收口）。
             conv_id: 会话 id。
-            tenant_id: 当前租户。
             user_id: 当前用户（会话 owner）。
             run_id: 要占位的 run id。
 
@@ -120,7 +111,6 @@ class ConversationRepo:
             sa.update(Conversation)
             .where(
                 Conversation.id == conv_id,
-                Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
                 Conversation.active_run_id.is_(None),
             )

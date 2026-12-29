@@ -22,6 +22,30 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_optional_positive_int(name: str) -> int | None:
+    """读可选正整数环境变量；空串、非法值或非正数返回 ``None``（不设限）。"""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _env_optional_positive_float(name: str) -> float | None:
+    """读可选正浮点环境变量；空串、非法值或非正数返回 ``None``（不设限）。"""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 def _env_pairs(name: str) -> tuple[tuple[str, str], ...]:
     """读 ``name=ref,name=ref`` 形式的环境变量。"""
     raw = os.environ.get(name, "").strip()
@@ -92,9 +116,9 @@ class DispatcherConfig:
         require_custom_seccomp: 是否强制加载 profile。生产默认开启；关掉只允许
             用于不支持自定义 profile 的本地调试环境。
         prewarm_images: 启动时检查并预热镜像目录，避免首个请求承担拉取成本。
-        tenant_quotas: 租户并发配额。
+        global_quota: 全局并发配额；``None`` 表示不设限。
         skill_quotas: 技能并发配额；跨 studio 实例生效。
-        tenant_budgets: 租户同时在跑的估算成本上限。
+        global_budget: 全局同时在跑的估算成本上限；``None`` 表示不设限。
         skill_budgets: 技能同时在跑的估算成本上限。
         version: 服务版本。
         max_body_bytes: HTTP 请求体上限。
@@ -111,9 +135,9 @@ class DispatcherConfig:
     seccomp_profile: str = "/etc/webagent/seccomp-profile.json"
     require_custom_seccomp: bool = True
     prewarm_images: bool = True
-    tenant_quotas: tuple[tuple[str, int], ...] = ()
+    global_quota: int | None = None
     skill_quotas: tuple[tuple[str, int], ...] = ()
-    tenant_budgets: tuple[tuple[str, float], ...] = ()
+    global_budget: float | None = None
     skill_budgets: tuple[tuple[str, float], ...] = ()
     version: str = "1.0.0"
     max_body_bytes: int = 2 * 1024 * 1024
@@ -193,9 +217,9 @@ class DispatcherConfig:
                 "DISPATCHER_REQUIRE_CUSTOM_SECCOMP", True
             ),
             prewarm_images=_env_bool("DISPATCHER_PREWARM_IMAGES", True),
-            tenant_quotas=_env_int_limits("DISPATCHER_TENANT_QUOTAS"),
+            global_quota=_env_optional_positive_int("DISPATCHER_GLOBAL_QUOTA"),
             skill_quotas=_env_int_limits("DISPATCHER_SKILL_QUOTAS"),
-            tenant_budgets=_env_float_limits("DISPATCHER_TENANT_BUDGETS"),
+            global_budget=_env_optional_positive_float("DISPATCHER_GLOBAL_BUDGET"),
             skill_budgets=_env_float_limits("DISPATCHER_SKILL_BUDGETS"),
             version=os.environ.get("DISPATCHER_VERSION", "1.0.0").strip() or "1.0.0",
             max_body_bytes=_env_int("DISPATCHER_MAX_BODY_BYTES", 2 * 1024 * 1024),

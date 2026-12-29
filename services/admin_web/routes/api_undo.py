@@ -20,7 +20,6 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.common import can_edit_resource
@@ -65,7 +64,6 @@ def register(app: Any) -> None:
                     actor_kind=principal.kind,
                     actor_id=principal.principal_id,
                     actor_username=principal.username,
-                    tenant_id=tenant_of(principal, request),
                 )
             except UndoNotAvailable as exc:
                 raise ApiError(
@@ -77,7 +75,6 @@ def register(app: Any) -> None:
                 action="resource.undo",
                 target_type=resource_type,
                 target_id=code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"item": {"resourceType": resource_type, "code": code}})

@@ -525,7 +525,7 @@ def build_metrics() -> StudioMetrics:
         estimated_cost_total=registry.counter(
             "studio_estimated_cost_total",
             "按部署费率估算的执行成本单位",
-            ("tenant", "skill", "profile"),
+            ("skill", "profile"),
         ),
         registry=registry,
     )

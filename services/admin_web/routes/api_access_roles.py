@@ -44,16 +44,9 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            rules = await casbin_service.list_policies(
-                db,
-                tenant_id=(
-                    None
-                    if principal.is_platform_super_admin
-                    else principal.tenant_id
-                ),
-            )
+            rules = await casbin_service.list_policies(db)
             summaries = role_summary_rows(
-                rules, mapping_counts=await mapping_counts(db, principal)
+                rules, mapping_counts=await mapping_counts(db)
             )
             params = parse_list_params(request, allowed_sorts=("code",))
             keyword = params.q.casefold()

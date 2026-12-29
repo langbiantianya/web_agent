@@ -59,7 +59,6 @@ def _to_out(server, tool_count: int = 0) -> McpServerOut:
     return McpServerOut(
         id=server.id,
         code=server.code,
-        tenant_id=server.tenant_id or "default",
         name=server.name or server.code,
         transport=server.transport,
         command=server.command,
@@ -154,9 +153,7 @@ def _check_transport_fields(transport: str, fields: dict) -> None:
 @router.get("", response_model=list[McpServerOut])
 async def list_servers(db: DbSession, admin: McpReadDep) -> list[McpServerOut]:
     """列出全部 MCP 服务器 + 在线状态 + 工具数。"""
-    servers = await mcp_server_repo.list(
-        db, tenant_id=admin.tenant_id, limit=500
-    )
+    servers = await mcp_server_repo.list(db, limit=500)
     out: list[McpServerOut] = []
     for server in servers:
         tools = await mcp_tool_repo.list_by_server(db, server.id)
@@ -173,7 +170,7 @@ async def create_server(
     **这是部署级操作**：stdio 的 ``command`` 决定执行什么程序，所以命令路径
     必须在 ``MCP_ALLOWED_COMMAND_PREFIXES`` 白名单内（默认空 = 禁止）。
     """
-    if await mcp_server_repo.get_by_code(db, payload.code, admin.tenant_id):
+    if await mcp_server_repo.get_by_code(db, payload.code):
         raise ConflictError(f"MCP 服务器 code 已存在：{payload.code}")
     fields = {
         "command": payload.command,
@@ -216,7 +213,6 @@ async def create_server(
     server = await mcp_server_repo.create(
         db,
         code=payload.code,
-        tenant_id=admin.tenant_id,
         name=payload.name or payload.code,
         transport=payload.transport,
         command=payload.command,
@@ -248,7 +244,7 @@ async def get_server(
     code: str, db: DbSession, admin: McpReadDep
 ) -> McpServerOut:
     """查一台服务器。"""
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     tools = await mcp_tool_repo.list_by_server(db, server.id)
@@ -264,7 +260,7 @@ async def update_server(
     连接与快照都要失效：改了命令或端点之后，旧连接连的是旧程序，旧快照描述
     的是旧工具——留着它们就是「配置说 A、实际跑 B」。
     """
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     fields = payload.model_dump(exclude_unset=True)
@@ -323,13 +319,11 @@ async def update_server(
     disabling = fields.get("enabled") == 0
     if (
         changes_connection or disabling
-    ) and await mcp_server_repo.agents_using(db, server, admin.tenant_id):
+    ) and await mcp_server_repo.agents_using(db, server):
         raise ConflictError(
             "该 MCP 连接仍被 Agent 使用，请先解绑相关工具再修改连接或停用"
         )
-    updated = await mcp_server_repo.update(
-        db, code, fields, bump_version=True, tenant_id=admin.tenant_id
-    )
+    updated = await mcp_server_repo.update(db, code, fields, bump_version=True)
     if updated is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     # 连接配置变了才清空快照；仅改名或调整超时不改变工具目录。
@@ -347,12 +341,12 @@ async def delete_server(
     admin: McpWriteDep,
 ) -> None:
     """删除服务器（连带删掉它的工具快照）。"""
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
-    if await mcp_server_repo.agents_using(db, server, admin.tenant_id):
+    if await mcp_server_repo.agents_using(db, server):
         raise ConflictError("该 MCP 连接仍被 Agent 使用，不能删除")
-    ok = await mcp_server_repo.delete(db, code, admin.tenant_id)
+    ok = await mcp_server_repo.delete(db, code)
     if not ok:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     await mcp_manager.close_all()
@@ -369,7 +363,7 @@ async def refresh_server(
     这是「MCP 服务器从来没连过 → 保存期校验直接 400」那条提示的解法：先刷新
     一次目录，工具进快照了，Agent 才能绑。
     """
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     try:
@@ -386,7 +380,7 @@ async def revoke_server_oauth(
     code: str, db: DbSession, admin: McpWriteDep
 ) -> McpOAuthRevokeOut:
     """撤销 OAuth token：清本地密文，并尽力通知远端撤销端点。"""
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     if server.auth_type != "oauth_client_credentials":
@@ -408,7 +402,7 @@ async def list_server_tools(
     code: str, db: DbSession, admin: McpReadDep
 ) -> list[McpToolOut]:
     """该服务器**已发现**的工具（快照，不是实时）。"""
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     rows = await mcp_tool_repo.list_by_server(db, server.id)
@@ -435,7 +429,7 @@ def _model_json(value) -> dict:
 
 async def _server_or_404(db, code: str, admin: McpReadDep):
     """读取启用的 MCP 服务器配置。"""
-    server = await mcp_server_repo.get_by_code(db, code, admin.tenant_id)
+    server = await mcp_server_repo.get_by_code(db, code)
     if server is None:
         raise NotFoundError(f"MCP 服务器不存在：{code}")
     if not server.enabled:

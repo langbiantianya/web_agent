@@ -76,7 +76,6 @@ async def test_workflow_crud_round_trip() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="入口 Agent",
                 description="",
                 system_prompt="hi",
@@ -143,7 +142,6 @@ async def test_workflow_metadata_update_does_not_touch_definition() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="入口 Agent",
                 description="",
                 system_prompt="hi",
@@ -265,7 +263,6 @@ async def test_workflow_bound_as_orchestration_is_protected() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="入口智能体",
                 description="",
                 system_prompt="hi",
@@ -323,7 +320,6 @@ async def test_workflow_templates_build_common_agent_flows() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="模板 Agent",
                 description="",
                 system_prompt="hi",

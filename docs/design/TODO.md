@@ -49,7 +49,7 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
   长时间空闲容器的安全与内存成本。
 
 - [ ] **P2：多 dispatcher 之间共享配额和预算**
-  当前租户/技能租约在一个共享 dispatcher 内跨多个 studio 实例生效。多个独立
+  当前全局/技能租约在一个共享 dispatcher 内跨多个 studio 实例生效。多个独立
   dispatcher 之间尚未共享状态；拆分 dispatcher 前必须把准入状态迁到共享存储，
   否则不能宣称全局一致。`services/dispatcher/quota.py` 明确假设 dispatcher 是唯一
   共享控制面，这个假设在多 dispatcher 部署下不成立。
@@ -61,7 +61,7 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
 
 - [ ] **P2：token 成本统计**
   `run` 表没有 usage / token 列，模型用量只随 done 事件短暂存在，没有可对账的
-  累计口径。要核算「某个工作流 / 租户花了多少 token」，需要先定用量来源（哪些端点
+  累计口径。要核算「某个工作流 / 某个技能花了多少 token」，需要先定用量来源（哪些端点
   返回 usage、哪些不返回）与缺口的估算口径，再谈成本换算。
 
 ## 用户身份与会话
@@ -75,7 +75,7 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
   与 admin 登录页按 `client_login_enabled` / `admin_login_enabled` 正确分流，新 provider
   的 authorization-code 登录成功；同时修复了 endpoint 字段无法清空和 `scopes: null`
   导致管理接口 500 的两个缺陷，并补充回归测试。
-  上线前仍需用实际 `AUTH_DEFAULT_TENANT` 对应的 IdP 完成浏览器联调。
+  上线前仍需用实际部署的 IdP 完成浏览器联调。
   三项加固中的**两项已完成**（V4.10）：
   - [x] **start/callback 限频**（已完成）：新增 `app/core/oauth_login_guard.py`，
     按「客户端 IP × 供应商」计数，两道闸：start 闸限制登录事务的拉起频率
@@ -90,8 +90,8 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
     那一行事务（`failure_code` / `failed_at`），后台巡检按窗口统计每个供应商的
     失败率与主因，超阈值打 WARNING，运维从日志就能看出是哪个 IdP 在坏。
     **仍缺**：管理后台里的一张 provider 健康面板（当前只有日志，没有界面）。
-  - [ ] **真实 IdP 浏览器联调**（未完成）：需要用实际
-    `AUTH_DEFAULT_TENANT` 对应的 IdP 走一遍 start → callback → 会话，并验证
+  - [ ] **真实 IdP 浏览器联调**（未完成）：需要用实际部署的 IdP 走一遍
+    start → callback → 会话，并验证
     限频在真实反代后面的分组键是否正确（取决于 `OAUTH_TRUSTED_PROXY_HEADERS`
     与反代是否覆盖 `X-Forwarded-For`）。
 
@@ -130,7 +130,7 @@ provider 故障监控与健康面板的基础能力已落地）；其余均为 P
 
 - [ ] **P2：超大工具结果对象存储归档**
   工具审计结果默认最多保存 64K 字符。需要无限归档时，应接对象存储，并补齐签名下载、
-  生命周期、访问控制和租户隔离；数据库账本继续只保存可查询摘要。
+  生命周期、访问控制；数据库账本继续只保存可查询摘要。
 
 ## 构建与依赖
 

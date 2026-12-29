@@ -326,7 +326,6 @@ def _definition_errors(
 async def _agent_binding_errors(
     db,
     definition: dict,
-    tenant_id: str,
     *,
     locale: str = "zh-CN",
 ) -> list[dict]:
@@ -340,7 +339,7 @@ async def _agent_binding_errors(
         agent_code = str(node.get("agentCode") or "").strip()
         if not agent_code:
             continue
-        agent = await agent_repo.get_by_code(db, agent_code, tenant_id=tenant_id)
+        agent = await agent_repo.get_by_code(db, agent_code)
         if agent is not None and bool(agent.enabled):
             continue
         node_id = str(node.get("id") or "")
@@ -359,7 +358,7 @@ async def _agent_binding_errors(
             entry["nodes"] = [node_id]
         errors.append(entry)
     errors.extend(
-        await override_errors(db, definition, tenant_id, locale=locale)
+        await override_errors(db, definition, locale=locale)
     )
     return errors
 

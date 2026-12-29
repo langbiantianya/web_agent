@@ -30,9 +30,6 @@ class Conversation(Base):
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
     session_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    tenant_id: Mapped[str] = mapped_column(
-        sa.String(64), nullable=False, default="default"
-    )
     owner_user_id: Mapped[str] = mapped_column(
         sa.String(36),
         sa.ForeignKey("app_user.id", name="fk_conversation_owner"),
@@ -70,16 +67,7 @@ class Conversation(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint(
-            "tenant_id", "session_id", name="uq_conversation_tenant_session"
-        ),
-        sa.Index(
-            "idx_conversation_tenant_owner_updated",
-            "tenant_id",
-            "owner_user_id",
-            "updated_at",
-            "id",
-        ),
+        sa.UniqueConstraint("session_id", name="uq_conversation_session_id"),
         # 支撑 run 终态时按 active_run_id 清占位
         sa.Index("idx_conversation_active_run", "active_run_id"),
     )

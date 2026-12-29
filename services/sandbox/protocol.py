@@ -59,7 +59,6 @@ class SandboxSpec:
     """一次沙箱执行的输入。"""
 
     skill: str = ""
-    tenant_id: str = "default"
     script: str = ""
     language: str = "python"
     content: str = ""
@@ -82,7 +81,6 @@ class SandboxSpec:
         return {
             "nonce": nonce,
             "skill": self.skill,
-            "tenant_id": self.tenant_id,
             "script": self.script,
             "language": self.language,
             "content": self.content,

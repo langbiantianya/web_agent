@@ -394,7 +394,7 @@ async def ensure_skill(db: AsyncSession) -> dict[str, Any]:
         技能摘要。
     """
     digest = hashlib.sha256(SKILL_BODY.encode("utf-8")).hexdigest()
-    row = await skill_repo.get_by_code(db, SKILL_CODE, tenant_id="default")
+    row = await skill_repo.get_by_code(db, SKILL_CODE)
     if row is None:
         row = await skill_repo.create(
             db,
@@ -493,12 +493,11 @@ async def ensure_mcp_server(
             f"{exc}"
         ) from exc
 
-    row = await mcp_server_repo.get_by_code(db, MCP_CODE, tenant_id="default")
+    row = await mcp_server_repo.get_by_code(db, MCP_CODE)
     if row is None:
         row = await mcp_server_repo.create(
             db,
             code=MCP_CODE,
-            tenant_id="default",
             name="端到端验收 MCP",
             transport="stdio",
             command=command,
@@ -615,7 +614,6 @@ async def ensure_user(db: AsyncSession) -> tuple[str, str]:
         db.add(
             AppUser(
                 id=E2E_USER_ID,
-                tenant_id="default",
                 username=E2E_USERNAME,
                 email=f"{E2E_USERNAME}@example.test",
                 status="active",
@@ -1386,10 +1384,7 @@ async def sync_oidc_provider(
     if not payload:
         return None, "none"
     row = await db.scalar(
-        sa.select(OAuthProvider).where(
-            OAuthProvider.tenant_id == "default",
-            OAuthProvider.code == code,
-        )
+        sa.select(OAuthProvider).where(OAuthProvider.code == code)
     )
     fields = {
         "display_name": payload["display_name"],
@@ -1415,9 +1410,7 @@ async def sync_oidc_provider(
         "enabled": 1,
     }
     if row is None:
-        row = OAuthProvider(
-            tenant_id="default", code=code, **fields
-        )
+        row = OAuthProvider(code=code, **fields)
         db.add(row)
     else:
         for key, value in fields.items():

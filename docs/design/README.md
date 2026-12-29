@@ -17,6 +17,7 @@
 | JSON Schema 校验与上游结构化字段 | V4.17 | **已完成**：模型输出按 Schema 服务端校验，不合规触发节点重试；下游模板可用 `{{upstream.<outputKey>.<field>}}` 读取上游 JSON 字段 |
 | 智能体配置表单与工具配置页 | V4.22 | **已完成**：智能体表单分六节、每个输入旁 `?` 悬浮显示说明与示例；工具与技能改为带搜索的下拉多选（候选项来自已有配置）；新增 `/admin/tools` 工具配置页（`tool_setting` 开关，停用后不能再绑给智能体） |
 | studio 代码执行工具与工具配置页 studio 分组 | V4.23 | **已完成**：新增可选工具 `run_code`（模型现场写代码 → studio fast 档）；管理端启动期也探活 studio，`skill_exec` / `run_code` 在工具配置页与智能体表单里以「Studio 代码执行」分组出现（不可用时置灰）；端到端验证智能体调用技能与工具 |
+| 单租户收敛 | V4.24 | **已完成**：全仓删除多租户——各表 `tenant_id` 列与索引、`binding_scope`、Casbin 租户域、`?tenantId=` 与 `X-Tenant-ID` 全部移除；权限绑定只留全局，内置角色 `tenant_admin` 改名 `admin`，客户端可见范围改为全局；迁移 `0031_drop_tenant` 不可逆，预检脚本 `scripts/tenant_preflight.py` 保留 |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
@@ -47,7 +48,7 @@
 | [V4.1：数据库 LLM 接口与故障切换](../../app/design/v4.1-llm-endpoints.md) | 多接口优先级、加密 Key、失败切换 |
 | [V4.2：后台治理与运行期维护](../../app/design/v4.2-admin-maintenance.md) | Skill 后台、MCP 空闲回收、checkpoint 孤儿清理、测试隔离 |
 | [V4.3：工具审计与结果持久化](../../app/design/v4.3-tool-audit.md) | 独立工具审计账本、脱敏与限长结果、管理员查询、保留期清理 |
-| [V4.4：治理、审批与运行时收口](../../app/design/v4.4-governance-runtime.md) | 数据库管理员与租户、Skill 生命周期、会签超时、工具策略、MCP 动态资源、Trace、取消、配额与指标 |
+| [V4.4：治理、审批与运行时收口](../../app/design/v4.4-governance-runtime.md) | 数据库管理员与角色、Skill 生命周期、会签超时、工具策略、MCP 动态资源、Trace、取消、配额与指标 |
 | [V4.5：备份恢复、沙箱准入与成本闭环](../../app/design/v4.5-recovery-governance.md) | PostgreSQL PITR、自定义 seccomp、跨 studio 准入、真实资源成本、MCP OAuth 机器身份 |
 | [V4.6：用户 OAuth 登录与会话历史归属](../../app/design/v4.6-user-oauth-conversation.md) | OIDC、服务端会话、用户身份绑定、conversation owner、越权防护与迁移 |
 | [V4.7：独立 admin-web、Casbin RBAC 与 Ludic SSR](../../app/design/v4.7-oauth-admin.md) | 独立容器、OAuth 管理员、账号密码超级管理员、Casbin、页面/组件权限与三主题 |
@@ -118,6 +119,7 @@
 | V4.16 | 常用 Agent 工作流模板 | 新建工作流可选五类常用骨架；模板定义在后端，创建后可在画布继续调整 | 已完成 |
 | V4.17 | JSON Schema 校验与上游结构化字段 | 不合 Schema 触发节点重试；`upstream_json` 保存解析结果，模板可按 `upstream.<outputKey>.<field>` 取字段 | 已完成 |
 | V4.23 | studio 代码执行工具 `run_code` 与工具配置页 studio 分组 | 模型现场写的代码走 studio fast 档；管理端与客户端同一份 studio 可用性判断，工具目录新增 `studio` 来源与可用状态 | 已完成 |
+| V4.24 | 单租户收敛：删除各表 tenant_id 列与索引、Casbin 去域（r/p/g 无域）、权限绑定只留全局、内置角色 tenant_admin 改名为 admin、移除 ?tenantId= 与 X-Tenant-ID、客户端可见范围改为全局 | 平台语义为单租户：所有用户可见全部 Agent / 工作流 / 技能 / MCP 服务器；迁移 0031_drop_tenant 不可逆 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -141,7 +143,7 @@
 | MCP 连接只靠进程退出释放 | 应用生命周期内周期回收空闲连接 | 避免 stdio 子进程和远端会话长期驻留 |
 | checkpoint 只依赖 run 正常收尾删除 | 启动与周期巡检清理终态、过期无主 thread | 进程崩溃和删除失败需要兜底 |
 | 工具参数和结果只保存在事件摘要与 `run_step.output_json` | 每次执行独立写入 `tool_call_audit` | 事件与节点输出都不是工具级审计账本，缺少稳定关联、脱敏结果和保留策略 |
-| 所有管理操作共用一个环境管理员 Key | 环境 Key 负责引导，日常使用数据库管理员、角色和租户 | 需要可撤销、可轮换、可归属到具体操作人的身份 |
+| 所有管理操作共用一个环境管理员 Key | 环境 Key 负责引导，日常使用数据库管理员与角色 | 需要可撤销、可轮换、可归属到具体操作人的身份 |
 | Skill 删除即抹掉内容 | 归档并保留资源与修订，恢复后先进入草稿 | 线上行为不能因历史清理静默改变，误删也必须可恢复 |
 | Skill 二进制资源只能记录摘要 | 修订资源独立保存原始字节，可逐字节回滚 | “可回滚”必须覆盖真实内容，而不只是证明内容曾存在 |
 | 单审批人一次点击决定流程 | 会签、去重投票、截止时间和 fail-closed 超时策略 | 多人审批需要原子计数，超时必须可预测 |
@@ -159,6 +161,18 @@
 | 完整 OpenTelemetry SDK | 明确不做；只保留 W3C `traceparent` 传播（`app/core/trace.py`） | 排障只需要贯穿 HTTP、工具、studio、dispatcher 的链路 id，不做指标、采样与导出 |
 | Ludic SSR 页面、`views/`、`/admin/static` 与手写 DOM 脚本 `admin-ui.js` | 已删除（V4.10 收尾）：页面由 `services/admin_ui`（SvelteKit）渲染，客户端验证台迁到 `services/client_ui`；Python 只保留 JSON API、认证动作与 SSE | 渲染层换成组件化前端；鉴权、CSRF、Casbin 与审计仍只在 Python 侧，见 [V4.10](../../app/design/v4.10-sveltekit-admin-ui.md) |
 | admin-ui 独立 Node 服务（`adapter-node` 网关，`ORIGIN` / `ADMIN_API_BASE_URL` / `ADMIN_ALLOWED_ORIGINS`） | 已删除（V4.12）：admin-ui 改为 SSG 静态站点，由 admin-web 在 `/admin` 下同源托管，浏览器直连 `/admin/api/*` | 少一个容器/端口与一层网关；前端不再复制校验，见 [V4.12](../../app/design/v4.12-admin-ui-ssg.md) |
+| 多租户数据隔离与租户级权限覆盖（`tenant_id` 列、`binding_scope`、Casbin 租户域 `tenant:*`、`?tenantId=`、`X-Tenant-ID`、`cross_tenant.read/manage`） | 已删除（V4.24 / 迁移 `0031_drop_tenant`）：平台为单租户，权限收敛为全局；预检脚本 `scripts/tenant_preflight.py` 保留为迁移安全网 | 管理端从未真正多租户，隐式分区让权限判定与审计复杂化 |
+| 内置角色 `tenant_admin` | 已改名为 `admin`（V4.24），迁移同步改 Casbin 规则与 `oauth_role_mapping.role_code` | 不再有租户域，角色名去掉 tenant 前缀 |
+
+## 发布说明：单租户收敛（V4.24）
+
+平台自本版本起为单租户：所有用户可见全部 Agent / 工作流 / 技能 / MCP 服务器；
+管理端不再接受 `?tenantId=` / `X-Tenant-ID`；内置角色 `tenant_admin` 更名为 `admin`；
+迁移 `0031_drop_tenant` 不可逆，上线前需在生产库副本演练。
+
+上线顺序（硬约束）：① 先停写入/备份并跑 `python scripts/tenant_preflight.py` 确认无非 `default` 租户数据（发现即中止，不做合并）；② 执行 `alembic upgrade head`（应用 `0031_drop_tenant`）；③ 再发布新版管理端与客户端。顺序颠倒会让旧列位行触发 Casbin `RuntimeError("invalid policy size")`。
+
+旧版管理端/客户端不能再连新库；降级只保证结构回退，数据不可恢复。
 
 ## 阅读路径
 
@@ -177,7 +191,7 @@
 | MCP、Skill、脚本执行调用侧 | [V4](../../app/design/v4-tools-skills.md) |
 | Skill 管理后台、运行期资源回收 | [V4.2](../../app/design/v4.2-admin-maintenance.md) |
 | 工具审计、结果回看、脱敏与保留期 | [V4.3](../../app/design/v4.3-tool-audit.md) |
-| 管理员、租户、会签、MCP 资源、运行期治理 | [V4.4](../../app/design/v4.4-governance-runtime.md) |
+| 管理员、角色、会签、MCP 资源、运行期治理 | [V4.4](../../app/design/v4.4-governance-runtime.md) |
 | 备份恢复、seccomp、共享配额、成本与 MCP OAuth | [V4.5](../../app/design/v4.5-recovery-governance.md) |
 | 用户登录、Cookie 会话和历史按用户隔离 | [V4.6](../../app/design/v4.6-user-oauth-conversation.md) |
 | 独立 admin-web、OAuth 管理员、账号密码超级管理员、Casbin 与 Ludic SSR | [V4.7](../../app/design/v4.7-oauth-admin.md) |

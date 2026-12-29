@@ -72,7 +72,6 @@ def register(app: Any) -> None:
                 await db.scalars(
                     sa.select(OAuthProvider)
                     .where(
-                        OAuthProvider.tenant_id == settings.auth_default_tenant,
                         OAuthProvider.enabled == 1,
                         OAuthProvider.admin_login_enabled == 1,
                     )
@@ -122,7 +121,6 @@ def register(app: Any) -> None:
                     kind="platform_super_admin",
                     principal_id=account.id,
                     user_id=None,
-                    tenant_id=None,
                     username=account.username,
                     session_id=0,
                     is_owner=account.owner_slot == "superAdmin",
@@ -166,7 +164,6 @@ def register(app: Any) -> None:
             ).rstrip(b"=").decode("ascii")
             db.add(
                 OAuthLoginAttempt(
-                    tenant_id=provider.tenant_id,
                     provider_id=provider.id,
                     state_hash=token_hash(state),
                     browser_binding_hash=token_hash(binding),
@@ -270,7 +267,6 @@ def register(app: Any) -> None:
                     for row in await casbin_service.role_rows(
                         db,
                         user_id=admin.user_id,
-                        tenant_id=admin.tenant_id,
                     )
                 ]
                 await record_admin_audit(
@@ -280,7 +276,6 @@ def register(app: Any) -> None:
                     actor_username=str(
                         claims.get(provider.username_claim) or admin.user_id
                     ),
-                    tenant_id=admin.tenant_id,
                     action="oauth_admin.role_sync",
                     target_type="admin_user",
                     target_id=str(admin.id),

@@ -160,7 +160,6 @@ async def test_endpoint_in_use_cannot_be_disabled_or_deleted() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="Bound agent",
                 description="",
                 system_prompt="hi",

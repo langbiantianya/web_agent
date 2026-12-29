@@ -112,7 +112,7 @@ async def test_role_crud_round_trip() -> None:
 
 
 async def test_role_is_global_and_ignores_domain_field() -> None:
-    """V4.20：角色不分域名。请求里带了 domain 也被忽略，策略一律落在 tenant:*。"""
+    """V4.20：角色不分域名。请求里带了 domain 也被忽略，策略行里没有域这一维。"""
     import sqlalchemy as sa
 
     from app.models.admin_control import CasbinRule
@@ -125,7 +125,7 @@ async def test_role_is_global_and_ignores_domain_field() -> None:
             headers=_headers(client),
             json={
                 "code": code,
-                "domain": "tenant:default",
+                "domain": "legacy-domain",
                 "permissions": ["agent.read"],
             },
         )
@@ -133,15 +133,53 @@ async def test_role_is_global_and_ignores_domain_field() -> None:
         assert "domain" not in created.json()["item"]
 
         async with AdminSessionLocal() as db:
-            domains = list(
+            rows = list(
                 await db.scalars(
-                    sa.select(CasbinRule.v1).where(
+                    sa.select(CasbinRule).where(
                         CasbinRule.ptype == "p",
                         CasbinRule.v0 == f"role:{code}",
                     )
                 )
             )
-        assert domains == ["tenant:*"]
+        assert len(rows) == 1
+        row = rows[0]
+        # 策略行只有三段：主体 v0、对象 v1、操作 v2——不再有域这一维。
+        assert row.v1 == "agent"
+        assert row.v2 == "read"
+        assert row.v3 is None
+    finally:
+        await client.aclose()
+
+
+async def test_builtin_roles_have_no_tenant_name() -> None:
+    """内置角色叫 ``admin``，不再有 ``tenant_admin``。"""
+    client = await _client()
+    try:
+        resp = await client.get("/admin/api/access/roles")
+        assert resp.status_code == 200, resp.text
+        items = resp.json()["items"]
+        codes = {item["code"] for item in items}
+        assert "admin" in codes
+        assert "tenant_admin" not in codes
+        # 内置角色仍然受保护（不可删除），改名后要落在新名字上。
+        builtins = {item["code"] for item in items if item["builtin"]}
+        assert {"viewer", "operator", "admin"} <= builtins
+    finally:
+        await client.aclose()
+
+
+async def test_builtin_admin_role_cannot_drop_admin_ui_and_mapping_manage() -> None:
+    """内置角色 ``admin`` 必须保留界面管理与映射管理权限，否则 400。"""
+    client = await _client()
+    try:
+        dropped = await client.put(
+            "/admin/api/access/roles/admin",
+            headers=_headers(client),
+            json={"permissions": ["agent.read"]},
+        )
+        assert dropped.status_code == 400, dropped.text
+        assert dropped.json()["code"] == "invalid_input"
+        assert "管理员角色必须保留" in dropped.json()["message"]
     finally:
         await client.aclose()
 
@@ -220,7 +258,6 @@ async def test_mapping_crud_round_trip() -> None:
     role_code = f"role_{tag}"
     async with AdminSessionLocal() as db:
         provider = OAuthProvider(
-            tenant_id="default",
             code=f"idp-{tag}",
             display_name="API Mapping IdP",
             issuer=f"https://api-mapping-{tag}.example",

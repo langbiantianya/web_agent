@@ -14,19 +14,13 @@ mcp / skill / tool_audit / workflow）。它们要读后台身份与授权表
 from __future__ import annotations
 
 import hmac
-from dataclasses import replace
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbSession, validate_origin
-from app.config.settings import settings
-from app.core.admin_access import (
-    TenantScopeError,
-    can_access_resource,
-    resolve_tenant_scope,
-)
+from app.core.admin_access import can_access_resource
 from app.core.admin_auth import (
     AdminPrincipal,
     has_admin_session_cookie,
@@ -34,7 +28,7 @@ from app.core.admin_auth import (
     resolve_admin_request,
     verify_admin_csrf,
 )
-from app.core.errors import BadRequestError, ForbiddenError, UnauthorizedError
+from app.core.errors import ForbiddenError, UnauthorizedError
 
 #: 旧层的「对象 / 动作」→ 新层的「页面 / 组件」映射。
 #:
@@ -66,30 +60,12 @@ async def admin_session(
         str | None,
         Header(alias="X-CSRF-Token", description="后台 Session CSRF token"),
     ] = None,
-    tenant_header: Annotated[
-        str | None,
-        Header(alias="X-Tenant-ID", description="平台超级管理员选择的租户"),
-    ] = None,
 ) -> AdminPrincipal:
     """要求有效 OAuth 管理员或平台超级管理员 Session。"""
     principal = await resolve_admin_request(db, request)
     if principal is None:
         raise UnauthorizedError("请先登录独立管理后台")
     await db.commit()
-    if principal.is_platform_super_admin:
-        # 租户解析统一收口到 admin_access.resolve_tenant_scope（审查 I13）。
-        try:
-            effective_tenant = resolve_tenant_scope(principal, tenant_header)
-        except TenantScopeError as exc:
-            error_cls = (
-                BadRequestError if exc.status_code == 400 else ForbiddenError
-            )
-            raise error_cls(exc.message) from exc
-        if not effective_tenant:
-            raise ForbiddenError("平台管理员必须指定租户")
-        principal = replace(principal, tenant_id=effective_tenant)
-    elif tenant_header and tenant_header != principal.tenant_id:
-        raise ForbiddenError("OAuth 管理员不能跨租户操作")
 
     if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
         validate_origin(request)
@@ -116,10 +92,6 @@ AdminDep = Annotated[AdminPrincipal, Depends(admin_session)]
 async def optional_admin_session(
     request: Request,
     db: DbSession,
-    tenant_header: Annotated[
-        str | None,
-        Header(alias="X-Tenant-ID", description="平台超级管理员选择的租户"),
-    ] = None,
 ) -> AdminPrincipal | None:
     """可选后台身份；Cookie 存在但无效时仍返回 401。"""
     if not has_admin_session_cookie(request):
@@ -128,20 +100,6 @@ async def optional_admin_session(
     if principal is None:
         raise UnauthorizedError("后台会话无效或已过期")
     await db.commit()
-    if principal.is_platform_super_admin:
-        try:
-            effective_tenant = resolve_tenant_scope(principal, tenant_header)
-        except TenantScopeError as exc:
-            error_cls = (
-                BadRequestError if exc.status_code == 400 else ForbiddenError
-            )
-            raise error_cls(exc.message) from exc
-        return replace(
-            principal,
-            tenant_id=effective_tenant or settings.auth_default_tenant or "default",
-        )
-    if tenant_header and tenant_header != principal.tenant_id:
-        raise ForbiddenError("OAuth 管理员不能跨租户读取")
     return principal
 
 

@@ -105,7 +105,6 @@ def _validate_spec(data: dict[str, Any], config: DispatcherConfig) -> SandboxSpe
         raise _HttpError(400, "image_unknown", f"镜像目录里没有「{image}」")
     return SandboxSpec(
         skill=str(data.get("skill") or ""),
-        tenant_id=str(data.get("tenant_id") or "default")[:64],
         script=str(data.get("script") or ""),
         language=language,
         content=content,
@@ -137,9 +136,9 @@ class DispatcherServer:
         self._idem_results: dict[str, tuple[float, int, dict[str, Any]]] = {}
         self._idem_inflight: dict[str, asyncio.Future] = {}
         self.quota = QuotaManager(
-            tenant_quotas=dict(config.tenant_quotas),
+            global_quota=config.global_quota,
             skill_quotas=dict(config.skill_quotas),
-            tenant_budgets=dict(config.tenant_budgets),
+            global_budget=config.global_budget,
             skill_budgets=dict(config.skill_budgets),
         )
 
@@ -264,7 +263,6 @@ class DispatcherServer:
                 raise _HttpError(400, "invalid_request", "cost/lease_ms 非法") from exc
             try:
                 lease = self.quota.acquire(
-                    tenant_id=str(data.get("tenant_id") or "default"),
                     skill=str(data.get("skill") or "unknown"),
                     cost=cost,
                     lease_ms=lease_ms,

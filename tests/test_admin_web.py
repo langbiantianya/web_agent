@@ -18,7 +18,6 @@ from app.models.admin_control import (
     AdminAuditEvent,
     AdminPagePermission,
     SuperAdminAccount,
-    permission_binding_scope,
 )
 from app.models.admin_user import AdminUser
 from app.models.base import utcnow
@@ -76,7 +75,6 @@ def _platform_principal(
         kind="platform_super_admin",
         principal_id=principal_id,
         user_id=None,
-        tenant_id=None,
         username="superAdmin" if owner else "opsAdmin",
         session_id=1,
         is_owner=owner,
@@ -86,14 +84,12 @@ def _platform_principal(
 async def _seed_and_create_oauth_admin(
     *,
     roles: list[str],
-    tenant_id: str = "default",
 ) -> tuple[AdminPrincipal, OAuthProvider]:
     """建立可登录的 OAuth 管理员及其 Casbin 角色。"""
     async with AdminSessionLocal() as db:
         await seed_registry(db)
         tag = uuid.uuid4().hex[:10]
         provider = OAuthProvider(
-            tenant_id=tenant_id,
             code=f"idp-{tag}",
             display_name="Test IdP",
             issuer=f"https://idp-{tag}.example",
@@ -103,7 +99,6 @@ async def _seed_and_create_oauth_admin(
         )
         user = AppUser(
             id=str(uuid.uuid4()),
-            tenant_id=tenant_id,
             username=f"admin-{tag}",
             status="active",
         )
@@ -112,7 +107,6 @@ async def _seed_and_create_oauth_admin(
         admin = AdminUser(
             user_id=user.id,
             provider_id=provider.id,
-            tenant_id=tenant_id,
             status="active",
             enabled=1,
             last_role_sync_at=utcnow(),
@@ -123,7 +117,6 @@ async def _seed_and_create_oauth_admin(
         await casbin_service.replace_user_roles(
             db,
             user_id=user.id,
-            tenant_id=tenant_id,
             role_codes=roles,
         )
         await db.commit()
@@ -131,7 +124,6 @@ async def _seed_and_create_oauth_admin(
             kind="oauth_admin",
             principal_id=admin.id,
             user_id=user.id,
-            tenant_id=tenant_id,
             username=user.username,
             session_id=1,
         )
@@ -296,22 +288,18 @@ async def test_oauth_page_and_component_permissions_are_filtered():
 
 
 async def test_oauth_role_hierarchy_matches_design_matrix():
-    """tenant_admin 继承 operator/viewer，但没有平台 owner 能力。"""
-    principal, _ = await _seed_and_create_oauth_admin(
-        roles=["tenant_admin"], tenant_id="tenant-matrix"
-    )
+    """admin 继承 operator/viewer，但没有平台 owner 能力。"""
+    principal, _ = await _seed_and_create_oauth_admin(roles=["admin"])
     async with AdminSessionLocal() as db:
         assert await casbin_service.can(
             db,
             user_id=principal.user_id or "",
-            tenant_id=principal.tenant_id or "",
             object_name="admin",
             action="read",
         )
         assert await casbin_service.can(
             db,
             user_id=principal.user_id or "",
-            tenant_id=principal.tenant_id or "",
             object_name="workflow",
             action="write",
         )
@@ -319,13 +307,11 @@ async def test_oauth_role_hierarchy_matches_design_matrix():
         assert not await can_access_page(db, principal, "platform_admins")
 
 
-async def test_global_permission_binding_unique_constraint_is_enforced():
-    """全局绑定的 NULL tenant 通过非空 scope key 参与唯一约束。"""
+async def test_permission_binding_unique_constraint_is_enforced():
+    """同一页面 / 对象 / 操作的绑定不能重复（唯一约束）。"""
     async with AdminSessionLocal() as db:
         await seed_registry(db)
         duplicate = AdminPagePermission(
-            tenant_id=None,
-            binding_scope="global",
             page_code="dashboard",
             object_name="admin",
             action_name="read",
@@ -343,7 +329,6 @@ async def test_intentionally_empty_ui_policy_is_not_reseeded_on_restart():
         await db.execute(
             sa.delete(AdminPagePermission).where(
                 AdminPagePermission.page_code == "preferences",
-                AdminPagePermission.tenant_id.is_(None),
             )
         )
         await db.commit()
@@ -351,7 +336,6 @@ async def test_intentionally_empty_ui_policy_is_not_reseeded_on_restart():
         assert await db.scalar(
             sa.select(AdminPagePermission.id).where(
                 AdminPagePermission.page_code == "preferences",
-                AdminPagePermission.tenant_id.is_(None),
             )
         ) is None
 
@@ -543,7 +527,6 @@ async def test_oauth_provider_api_update_accepts_null_scopes():
         code = f"api-null-{tag}"
         row = await oauth_provider_repo.create(
             db,
-            tenant_id="default",
             code=code,
             client_secret=None,
             display_name="API Null Scopes",

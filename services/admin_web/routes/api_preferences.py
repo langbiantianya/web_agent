@@ -102,7 +102,6 @@ def register(app: Any) -> None:
                 action="admin_ui.preferences.update",
                 target_type="admin_ui_preference",
                 target_id=f"{pref.principal_kind}:{pref.principal_id}",
-                tenant_id=principal.tenant_id,
                 detail={
                     "theme": theme,
                     "color_mode": color_mode,

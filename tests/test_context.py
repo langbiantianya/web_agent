@@ -25,7 +25,6 @@ async def _ensure_owner() -> str:
             db.add(
                 AppUser(
                     id=_OWNER_ID,
-                    tenant_id="default",
                     username="context-owner",
                     status="active",
                 )

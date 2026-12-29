@@ -28,7 +28,6 @@ class UserPrincipal:
     """一次请求已经验证过的终端用户身份。"""
 
     user_id: str
-    tenant_id: str
     username: str
     phone: str | None
     phone_verified: bool | None
@@ -208,7 +207,6 @@ async def resolve_user_session(
 
     return UserPrincipal(
         user_id=user.id,
-        tenant_id=user.tenant_id,
         username=user.username,
         phone=user.phone,
         phone_verified=(

@@ -37,22 +37,23 @@ from app.repo.run_repo import run_repo
 _convs = itertools.count(980_000)
 
 
-async def _make_run_row(run_id: int) -> tuple[str, str]:
+async def _make_run_row(run_id: int) -> str:
     """造一个 run 行，供 SSE 路由查询。
 
     Args:
         run_id: 目标 run id。
+
+    Returns:
+        会话归属者的 user id。
     """
     user_id = "00000000-0000-4000-8000-000000098001"
-    tenant_id = "default"
     conv_id = next(_convs)
     async with SessionLocal() as db:
-        db.add(AppUser(id=user_id, tenant_id=tenant_id, username="sse-test"))
+        db.add(AppUser(id=user_id, username="sse-test"))
         db.add(
             Conversation(
                 id=conv_id,
                 session_id=f"s-{conv_id}",
-                tenant_id=tenant_id,
                 owner_user_id=user_id,
                 workflow_id=1,
             )
@@ -67,7 +68,7 @@ async def _make_run_row(run_id: int) -> tuple[str, str]:
             )
         )
         await db.commit()
-    return user_id, tenant_id
+    return user_id
 
 
 async def test_sse_route_releases_db_transaction_before_streaming():
@@ -88,11 +89,10 @@ async def test_sse_route_releases_db_transaction_before_streaming():
     连接才会被归还池子。
     """
     run_id = 98_001
-    user_id, tenant_id = await _make_run_row(run_id)
-    ticket, _ = issue_ticket(user_id=user_id, tenant_id=tenant_id, run_id=run_id)
+    user_id = await _make_run_row(run_id)
+    ticket, _ = issue_ticket(user_id=user_id, run_id=run_id)
     user = UserPrincipal(
         user_id=user_id,
-        tenant_id=tenant_id,
         username="sse-test",
         phone=None,
         phone_verified=None,

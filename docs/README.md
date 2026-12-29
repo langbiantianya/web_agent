@@ -34,7 +34,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [设计总目录](design/README.md) | 当前状态、文档地图、版本演进（V1–V4.17）、已移除/已替换方案、按任务定位 |
+| [设计总目录](design/README.md) | 当前状态、文档地图、版本演进（V1–V4.17）、已移除/已替换方案、按任务定位，以及[发布说明：单租户收敛（V4.24）](design/README.md#发布说明单租户收敛v424) |
 | [设计 TODO](design/TODO.md) | **唯一**的未完成事项清单（只留未完成项） |
 | [主服务设计索引](../app/design/README.md) | V1–V4.17 的阅读顺序与章节映射 |
 | [服务设计索引](../services/studio/design/README.md) | studio 服务侧设计 |

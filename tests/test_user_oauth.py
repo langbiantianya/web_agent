@@ -40,7 +40,6 @@ def _auth_settings(monkeypatch):
     monkeypatch.setattr(settings, "user_session_cookie_secure", False)
     monkeypatch.setattr(settings, "oauth_public_base_url", "http://test")
     monkeypatch.setattr(settings, "oauth_allow_private_networks", True)
-    monkeypatch.setattr(settings, "auth_default_tenant", "default")
 
 
 async def _client() -> httpx.AsyncClient:
@@ -52,12 +51,11 @@ async def _client() -> httpx.AsyncClient:
     )
 
 
-async def _create_user(tenant_id: str, username: str) -> AppUser:
+async def _create_user(username: str) -> AppUser:
     """直接创建一个本地测试用户并返回持久化后的 ORM 对象。"""
     async with SessionLocal() as db:
         user = AppUser(
-            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"test-user:{tenant_id}:{username}")),
-            tenant_id=tenant_id,
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"test-user:{username}")),
             username=username,
             status="active",
         )
@@ -125,7 +123,6 @@ async def test_full_oidc_login_session_csrf_and_conversation(monkeypatch):
 
     async with SessionLocal() as db:
         provider = OAuthProvider(
-            tenant_id="default",
             code="mock",
             display_name="Mock OIDC",
             issuer="https://idp.example",
@@ -254,15 +251,14 @@ async def test_full_oidc_login_session_csrf_and_conversation(monkeypatch):
 
 
 async def test_conversation_and_run_ownership_returns_404():
-    """用户 B 不能枚举或操作用户 A 的资源，跨租户也使用同一规则。"""
-    alice = await _create_user("tenant-a", "alice-a")
-    bob = await _create_user("tenant-a", "bob-a")
-    other = await _create_user("tenant-b", "alice-a")
+    """用户 B 不能枚举或操作用户 A 的资源（单租户按用户归属隔离）。"""
+    alice = await _create_user("alice-a")
+    bob = await _create_user("bob-a")
+    other = await _create_user("other-a")
     workflow = await _create_workflow("owner_wf")
     async with SessionLocal() as db:
         conversation = Conversation(
             session_id="alice-session",
-            tenant_id=alice.tenant_id,
             owner_user_id=alice.id,
             workflow_id=workflow.id,
         )
@@ -327,7 +323,6 @@ async def test_state_cannot_be_replayed(monkeypatch):
 
     async with SessionLocal() as db:
         provider = OAuthProvider(
-            tenant_id="default",
             code="replay",
             display_name="Replay",
             issuer="https://idp.example",
@@ -391,7 +386,6 @@ async def test_id_token_rejects_wrong_nonce_and_tampering(monkeypatch):
 
     monkeypatch.setattr(oidc, "_fetch_json", fake_fetch)
     provider = OAuthProvider(
-        tenant_id="default",
         code="strict",
         display_name="Strict",
         issuer="https://idp.example",
@@ -448,13 +442,11 @@ async def test_identity_binding_does_not_merge_profile_conflicts():
     async with SessionLocal() as db:
         existing = AppUser(
             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"conflict-existing:{tag}")),
-            tenant_id="default",
             username=existing_username,
             email=existing_email,
             status="active",
         )
         provider = OAuthProvider(
-            tenant_id="default",
             code=provider_code,
             display_name="Accounts",
             issuer="https://accounts.example",

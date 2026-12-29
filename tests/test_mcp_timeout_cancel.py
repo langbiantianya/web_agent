@@ -20,7 +20,6 @@ class _Server:
     def __init__(self, code: str = "srv") -> None:
         """记住 code。"""
         self.code = code
-        self.tenant_id = "default"
         self.timeout_sec = 30
 
 

@@ -171,7 +171,7 @@ def _reservation_cost(
     """按执行上限估算要预占的共享成本单位（只用于 isolated 档）。
 
     预占是上界，不是最终账单；真实成本由 cgroup 数据落入指标和日志。即使没有
-    配置费率，也至少预占 1 个单位，让租户/技能预算仍能限制并发。fast 档不
+    配置费率，也至少预占 1 个单位，让全局/技能预算仍能限制并发。fast 档不
     经过共享准入（见 :meth:`StudioService.Exec`），这里返回 0。
     """
     if profile != PROFILE_ISOLATED:
@@ -499,8 +499,6 @@ class StudioService(studio_pb2_grpc.StudioServicer):
                 outcome = await launcher.run(
                     ExecSpec(
                         skill=request.skill,
-                        tenant_id=getattr(request, "tenant_id", "default")
-                        or "default",
                         script=request.script,
                         language=request.language,
                         content=request.content,
@@ -650,9 +648,6 @@ class StudioService(studio_pb2_grpc.StudioServicer):
         )
         try:
             return await acquire_quota(
-                tenant_id=(
-                    getattr(request, "tenant_id", "default") or "default"
-                ),
                 skill=request.skill,
                 cost=_reservation_cost(
                     self.config,
@@ -812,7 +807,6 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             )
             self.metrics.estimated_cost_total.inc(
                 estimated_cost,
-                tenant=getattr(request, "tenant_id", "default") or "default",
                 skill=request.skill or "unknown",
                 profile=profile,
             )

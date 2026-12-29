@@ -110,8 +110,8 @@ def _login_error_redirect(return_to: str, code: str) -> RedirectResponse:
 
 
 async def _enabled_provider(db, code: str):
-    """读取默认租户中启用的登录供应商。"""
-    provider = await oauth_provider_repo.get(db, code, settings.auth_default_tenant)
+    """读取启用的登录供应商。"""
+    provider = await oauth_provider_repo.get(db, code)
     if (
         provider is None
         or provider.enabled != 1
@@ -124,9 +124,7 @@ async def _enabled_provider(db, code: str):
 @router.get("/providers", response_model=list[AuthProviderOut])
 async def list_login_providers(db: DbSession) -> list[AuthProviderOut]:
     """列出可公开选择的登录供应商，不返回 issuer、client id 或 secret。"""
-    rows = await oauth_provider_repo.list(
-        db, settings.auth_default_tenant, enabled_only=True
-    )
+    rows = await oauth_provider_repo.list(db, enabled_only=True)
     return [
         AuthProviderOut(code=row.code, display_name=row.display_name, kind=row.kind)
         for row in rows
@@ -182,7 +180,6 @@ async def start_oauth(
     ).rstrip(b"=").decode("ascii")
     db.add(
         OAuthLoginAttempt(
-            tenant_id=provider.tenant_id,
             provider_id=provider.id,
             state_hash=token_hash(state),
             browser_binding_hash=token_hash(binding),
@@ -384,14 +381,11 @@ async def create_sse_ticket(
     db: DbSession,
 ) -> SSETicketOut:
     """为当前用户拥有的 run 签发短期、不可跨用户使用的 SSE ticket。"""
-    run = await run_repo.get_for_user(
-        db, payload.run_id, user.tenant_id, user.user_id
-    )
+    run = await run_repo.get_for_user(db, payload.run_id, user.user_id)
     if run is None:
         raise NotFoundError("run 不存在")
     ticket, ttl = issue_ticket(
         user_id=user.user_id,
-        tenant_id=user.tenant_id,
         run_id=payload.run_id,
     )
     return SSETicketOut(ticket=ticket, expires_in=ttl)

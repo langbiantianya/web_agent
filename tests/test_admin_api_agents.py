@@ -305,14 +305,14 @@ async def test_list_requires_authentication(path: str) -> None:
     assert response.status_code == 401
 
 
-async def test_agent_rows_are_tenant_scoped() -> None:
-    """列表只返回当前租户的 Agent。"""
+async def test_agent_rows_have_no_tenant_id() -> None:
+    """列表响应不再携带 tenantId 字段。"""
     client, endpoint_code = await _client()
     try:
         response = await client.get("/admin/api/agents")
         assert response.status_code == 200
         for row in response.json()["items"]:
-            assert row.get("tenantId") in (None, "")
+            assert "tenantId" not in row
     finally:
         await _cleanup(client, endpoint_code)
 

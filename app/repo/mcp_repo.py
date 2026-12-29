@@ -31,12 +31,10 @@ class McpServerRepo:
         return server
 
     async def get_by_code(
-        self, db: AsyncSession, code: str, tenant_id: str | None = None
+        self, db: AsyncSession, code: str
     ) -> McpServer | None:
         """按业务唯一 code 取服务器。"""
         stmt = sa.select(McpServer).where(McpServer.code == code)
-        if tenant_id is not None:
-            stmt = stmt.where(McpServer.tenant_id == tenant_id)
         return await db.scalar(stmt)
 
     async def list(
@@ -45,7 +43,6 @@ class McpServerRepo:
         only_enabled: bool = False,
         limit: int = 200,
         offset: int = 0,
-        tenant_id: str | None = None,
         search: str | None = None,
         sort: str = "",
     ) -> list[McpServer]:
@@ -57,8 +54,6 @@ class McpServerRepo:
         stmt = sa.select(McpServer)
         if only_enabled:
             stmt = stmt.where(McpServer.enabled == 1)
-        if tenant_id is not None:
-            stmt = stmt.where(McpServer.tenant_id == tenant_id)
         if search:
             pattern = f"%{search}%"
             stmt = stmt.where(
@@ -74,13 +69,10 @@ class McpServerRepo:
         self,
         db: AsyncSession,
         *,
-        tenant_id: str | None = None,
         search: str | None = None,
     ) -> int:
         """统计符合条件的服务器数量（管理端分页用，UX-06）。"""
         stmt = sa.select(sa.func.count(McpServer.id))
-        if tenant_id is not None:
-            stmt = stmt.where(McpServer.tenant_id == tenant_id)
         if search:
             pattern = f"%{search}%"
             stmt = stmt.where(
@@ -97,10 +89,9 @@ class McpServerRepo:
         code: str,
         fields: dict,
         bump_version: bool = True,
-        tenant_id: str | None = None,
     ) -> McpServer | None:
         """按 code 局部更新字段（值为 None 的键跳过）。"""
-        server = await self.get_by_code(db, code, tenant_id)
+        server = await self.get_by_code(db, code)
         if server is None:
             return None
         for key, value in fields.items():
@@ -110,14 +101,7 @@ class McpServerRepo:
             # 原子自增：读出来 +1 再写回在并发更新下会丢版本。
             await db.execute(
                 sa.update(McpServer)
-                .where(
-                    McpServer.code == code,
-                    *(
-                        [McpServer.tenant_id == tenant_id]
-                        if tenant_id is not None
-                        else []
-                    ),
-                )
+                .where(McpServer.code == code)
                 .values(version=McpServer.version + 1)
             )
         await db.commit()
@@ -125,10 +109,10 @@ class McpServerRepo:
         return server
 
     async def delete(
-        self, db: AsyncSession, code: str, tenant_id: str | None = None
+        self, db: AsyncSession, code: str
     ) -> bool:
         """按 code 硬删除，连带删掉它的工具快照。"""
-        server = await self.get_by_code(db, code, tenant_id)
+        server = await self.get_by_code(db, code)
         if server is None:
             return False
         await db.execute(
@@ -142,7 +126,6 @@ class McpServerRepo:
         self,
         db: AsyncSession,
         server: McpServer,
-        tenant_id: str | None = None,
     ) -> list[str]:
         """列出绑定了该服务器任一已发现工具的 Agent code。"""
         tool_names = set(await db.scalars(
@@ -153,8 +136,6 @@ class McpServerRepo:
         if not tool_names:
             return []
         stmt = sa.select(Agent.code, Agent.tools)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         return sorted(
             {
                 code
@@ -168,7 +149,6 @@ class McpServerRepo:
         self,
         db: AsyncSession,
         limit: int = 1000,
-        tenant_id: str | None = None,
     ) -> dict[int, McpServer]:
         """服务器 id → 服务器实例的字典。
 
@@ -185,7 +165,7 @@ class McpServerRepo:
         Returns:
             id → 服务器实例的字典。
         """
-        rows = await self.list(db, limit=limit, tenant_id=tenant_id)
+        rows = await self.list(db, limit=limit)
         return {row.id: row for row in rows}
 
 
@@ -207,14 +187,9 @@ class McpToolRepo:
         self,
         db: AsyncSession,
         limit: int = 2000,
-        tenant_id: str | None = None,
     ) -> list[McpTool]:
         """列出全部快照工具（保存期校验与后台勾选框都要用）。"""
         stmt = sa.select(McpTool)
-        if tenant_id is not None:
-            stmt = stmt.join(
-                McpServer, McpServer.id == McpTool.server_id
-            ).where(McpServer.tenant_id == tenant_id)
         stmt = stmt.order_by(McpTool.qualified_name).limit(limit)
         return list(await db.scalars(stmt))
 
@@ -229,7 +204,6 @@ class McpToolRepo:
     async def qualified_names(
         self,
         db: AsyncSession,
-        tenant_id: str | None = None,
         *,
         only_enabled: bool = False,
     ) -> set[str]:
@@ -240,8 +214,6 @@ class McpToolRepo:
         stmt = sa.select(McpTool.qualified_name).join(
             McpServer, McpServer.id == McpTool.server_id
         )
-        if tenant_id is not None:
-            stmt = stmt.where(McpServer.tenant_id == tenant_id)
         if only_enabled:
             stmt = stmt.where(McpServer.enabled == 1)
         rows = await db.scalars(stmt)

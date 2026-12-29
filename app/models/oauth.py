@@ -18,7 +18,6 @@ class OAuthProvider(Base):
     __tablename__ = "oauth_provider"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(sa.String(64), nullable=False, default="default")
     code: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     display_name: Mapped[str] = mapped_column(sa.String(128), nullable=False)
     kind: Mapped[str] = mapped_column(sa.String(32), nullable=False, default="oidc")
@@ -66,8 +65,7 @@ class OAuthProvider(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "code", name="uq_oauth_provider_tenant_code"),
-        sa.Index("idx_oauth_provider_tenant_enabled", "tenant_id", "enabled"),
+        sa.UniqueConstraint("code", name="uq_oauth_provider_code"),
     )
 
 
@@ -81,7 +79,6 @@ class OAuthLoginAttempt(Base):
     __tablename__ = "oauth_login_attempt"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     provider_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     state_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False, unique=True)
     browser_binding_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False)

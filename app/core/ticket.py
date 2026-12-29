@@ -18,7 +18,7 @@ from app.core.errors import UnauthorizedError
 
 
 def issue_ticket(
-    *, user_id: str, tenant_id: str, run_id: int, ttl: int | None = None
+    *, user_id: str, run_id: int, ttl: int | None = None
 ) -> tuple[str, int]:
     """签发一次性 SSE 凭证。
 
@@ -27,7 +27,6 @@ def issue_ticket(
 
     Args:
         user_id: 不可变本地用户 id。
-        tenant_id: 用户租户，流接口会再次核验。
         run_id: ticket 只能用于这一条 run。
         ttl: 有效期秒数，默认取 ``settings.sse_ticket_ttl``。
 
@@ -38,7 +37,6 @@ def issue_ticket(
     ttl = ttl if ttl is not None else settings.sse_ticket_ttl
     payload = {
         "uid": user_id,
-        "tenant": tenant_id,
         "run_id": run_id,
         "exp": int(time.time()) + ttl,
     }
@@ -59,7 +57,7 @@ def verify_ticket(ticket: str, run_id: int | None = None) -> dict:
     if payload.get("exp", 0) < int(time.time()):
         raise UnauthorizedError("ticket 已过期，请重新获取")
 
-    if not payload.get("uid") or not payload.get("tenant"):
+    if not payload.get("uid"):
         raise UnauthorizedError("ticket 缺少用户绑定")
     if run_id is not None and payload.get("run_id") != run_id:
         raise UnauthorizedError("ticket 与该 run 不匹配")

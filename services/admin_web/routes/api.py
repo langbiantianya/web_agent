@@ -45,7 +45,6 @@ def _principal_payload(principal: Any) -> dict[str, Any]:
         "kind": principal.kind,
         "principalId": principal.principal_id,
         "username": principal.username,
-        "tenantId": principal.tenant_id,
         "isOwner": principal.is_owner,
         "isPlatformSuperAdmin": principal.is_platform_super_admin,
     }
@@ -149,16 +148,6 @@ def register(app: Any) -> None:
             admin_query = sa.select(sa.func.count()).select_from(AdminUser).where(
                 AdminUser.status == "active"
             )
-            if not principal.is_platform_super_admin:
-                conversation_query = conversation_query.where(
-                    Conversation.tenant_id == principal.tenant_id
-                )
-                run_query = run_query.where(
-                    Conversation.tenant_id == principal.tenant_id
-                )
-                admin_query = admin_query.where(
-                    AdminUser.tenant_id == principal.tenant_id
-                )
             counts = {
                 "conversations": int(await db.scalar(conversation_query) or 0),
                 "runs": int(await db.scalar(run_query) or 0),

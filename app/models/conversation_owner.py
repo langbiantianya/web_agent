@@ -35,7 +35,6 @@ class ConversationOwnerEvent(Base):
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
     conversation_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     session_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    tenant_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     #: ``assign`` / ``archive`` / ``export``。
     action: Mapped[str] = mapped_column(sa.String(16), nullable=False)
     #: 变更前的主人；原来无主时为空。
@@ -56,4 +55,5 @@ class ConversationOwnerEvent(Base):
     )
 
     def __repr__(self) -> str:  # pragma: no cover
+        """调试摘要。"""
         return f"<ConversationOwnerEvent {self.action} {self.session_id}>"

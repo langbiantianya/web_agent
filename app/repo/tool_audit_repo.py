@@ -12,7 +12,6 @@ from app.models.tool_call_audit import ToolCallAudit
 
 def audit_filters(
     *,
-    tenant_id: str | None = None,
     run_id: int | None = None,
     node_id: str | None = None,
     tool_name: str | None = None,
@@ -22,7 +21,6 @@ def audit_filters(
     """构造管理员查询的公共过滤条件。
 
     Args:
-        tenant_id: 限定租户。
         run_id: 限定 run。
         node_id: 限定工作流节点。
         tool_name: 限定工具名。
@@ -33,8 +31,6 @@ def audit_filters(
         可直接展开给 ``where(*conditions)`` 的 SQLAlchemy 条件列表。
     """
     conditions = []
-    if tenant_id:
-        conditions.append(ToolCallAudit.tenant_id == tenant_id)
     if run_id is not None:
         conditions.append(ToolCallAudit.run_id == run_id)
     if node_id:
@@ -68,14 +64,13 @@ class ToolAuditRepo:
         """按自增 id 查询一条审计详情。"""
         return await db.get(ToolCallAudit, audit_id)
 
-    async def get_for_tenant(
-        self, db: AsyncSession, audit_id: int, tenant_id: str
+    async def get(
+        self, db: AsyncSession, audit_id: int
     ) -> ToolCallAudit | None:
-        """按 id 与租户读取详情，防止跨租户枚举。"""
+        """按 id 读取详情。"""
         return await db.scalar(
             sa.select(ToolCallAudit).where(
                 ToolCallAudit.id == audit_id,
-                ToolCallAudit.tenant_id == tenant_id,
             )
         )
 
@@ -83,7 +78,6 @@ class ToolAuditRepo:
         self,
         db: AsyncSession,
         *,
-        tenant_id: str | None = None,
         run_id: int | None = None,
         node_id: str | None = None,
         tool_name: str | None = None,
@@ -94,7 +88,6 @@ class ToolAuditRepo:
     ) -> tuple[list[ToolCallAudit], int]:
         """按条件分页查询，返回当前页与总条数。"""
         conditions = audit_filters(
-            tenant_id=tenant_id,
             run_id=run_id,
             node_id=node_id,
             tool_name=tool_name,

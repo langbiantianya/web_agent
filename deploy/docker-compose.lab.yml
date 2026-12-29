@@ -152,10 +152,10 @@ services:
       DISPATCHER_REQUIRE_CUSTOM_SECCOMP: "true"
       DISPATCHER_PREWARM_IMAGES: "true"
       # 所有 studio 实例共享本 dispatcher 的准入控制：
-      # 格式 tenant=并发数、skill=并发数、tenant/skill=成本单位上限。
-      DISPATCHER_TENANT_QUOTAS: ""
+      # 全局配额/成本上限为单个标量（空=不设限），skill=并发数/成本单位上限为表。
+      DISPATCHER_GLOBAL_QUOTA: ""
       DISPATCHER_SKILL_QUOTAS: ""
-      DISPATCHER_TENANT_BUDGETS: ""
+      DISPATCHER_GLOBAL_BUDGET: ""
       DISPATCHER_SKILL_BUDGETS: ""
       # payload 目录：必须对 Docker daemon 可见（下面从宿主机同路径挂进来）。
       DISPATCHER_PAYLOAD_DIR: "/var/lib/studio-payloads"

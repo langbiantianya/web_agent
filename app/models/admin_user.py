@@ -18,7 +18,6 @@ class AdminUser(Base):
     __tablename__ = "admin_user"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     user_id: Mapped[str | None] = mapped_column(
         sa.String(36),
         sa.ForeignKey("app_user.id", name="fk_admin_user_app_user"),
@@ -48,13 +47,11 @@ class AdminUser(Base):
     )
 
     __table_args__ = (
-        sa.Index("idx_admin_user_tenant", "tenant_id"),
         sa.Index("idx_admin_user_oauth_status", "status", "provider_id"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover
         """调试摘要不包含 OAuth token 或会话信息。"""
         return (
-            f"<AdminUser {self.user_id} "
-            f"tenant={self.tenant_id} status={self.status}>"
+            f"<AdminUser {self.user_id} status={self.status}>"
         )

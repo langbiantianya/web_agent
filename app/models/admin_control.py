@@ -8,11 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import DATETIME3, JSON_COL, PK, Base, utcnow
 
 
-def permission_binding_scope(tenant_id: str | None) -> str:
-    """把可空租户转换成跨数据库稳定、非空的唯一约束键。"""
-    return "global" if tenant_id is None else f"tenant:{tenant_id}"
-
-
 class AdminSession(Base):
     """OAuth 后台管理员使用的独立服务端会话。"""
 
@@ -303,15 +298,11 @@ class AdminComponentDefinition(Base):
 
 
 class AdminPagePermission(Base):
-    """页面访问权限绑定；``global`` 默认值可被租户覆盖。"""
+    """页面访问权限绑定。"""
 
     __tablename__ = "admin_page_permission"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
-    binding_scope: Mapped[str] = mapped_column(
-        sa.String(80), nullable=False, default="global"
-    )
     page_code: Mapped[str] = mapped_column(
         sa.String(64),
         sa.ForeignKey(
@@ -325,30 +316,20 @@ class AdminPagePermission(Base):
 
     __table_args__ = (
         sa.UniqueConstraint(
-            "binding_scope",
             "page_code",
             "object_name",
             "action_name",
             name="uq_admin_page_permission",
         ),
-        sa.Index(
-            "idx_admin_page_permission_tenant",
-            "tenant_id",
-            "page_code",
-        ),
     )
 
 
 class AdminComponentPermission(Base):
-    """组件显示权限绑定；``global`` 默认值可被租户覆盖。"""
+    """组件显示权限绑定。"""
 
     __tablename__ = "admin_component_permission"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
-    binding_scope: Mapped[str] = mapped_column(
-        sa.String(80), nullable=False, default="global"
-    )
     page_code: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     component_code: Mapped[str] = mapped_column(sa.String(96), nullable=False)
     object_name: Mapped[str] = mapped_column(sa.String(64), nullable=False)
@@ -364,18 +345,11 @@ class AdminComponentPermission(Base):
             name="fk_admin_component_permission_component",
         ),
         sa.UniqueConstraint(
-            "binding_scope",
             "page_code",
             "component_code",
             "object_name",
             "action_name",
             name="uq_admin_component_permission",
-        ),
-        sa.Index(
-            "idx_admin_component_permission_tenant",
-            "tenant_id",
-            "page_code",
-            "component_code",
         ),
     )
 
@@ -422,7 +396,6 @@ class AdminAuditEvent(Base):
     actor_kind: Mapped[str] = mapped_column(sa.String(32), nullable=False)
     actor_id: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     actor_username: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    tenant_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     action: Mapped[str] = mapped_column(sa.String(128), nullable=False)
     target_type: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     target_id: Mapped[str] = mapped_column(sa.String(128), nullable=False)
@@ -436,11 +409,6 @@ class AdminAuditEvent(Base):
             "idx_admin_audit_actor",
             "actor_kind",
             "actor_id",
-            "occurred_at",
-        ),
-        sa.Index(
-            "idx_admin_audit_tenant",
-            "tenant_id",
             "occurred_at",
         ),
     )

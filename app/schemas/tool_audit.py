@@ -14,7 +14,6 @@ class ToolAuditSummaryOut(BaseModel):
     """列表项只返回元数据，避免一次查询把所有大结果拉进内存。"""
 
     id: int
-    tenant_id: str
     run_id: int
     node_id: str
     tool_call_id: str

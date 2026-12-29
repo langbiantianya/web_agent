@@ -1,7 +1,7 @@
 """管理面 JSON API —— 平台管理员、外观偏好、工具审计与撤销（V4.10）。
 
 锁住四件事：**非 owner 看不到平台管理员页**、**外观取值不合法要被拒**、
-**删除后能撤销**、以及**审计查询按租户过滤**。
+**删除后能撤销**、以及**审计查询可读**。
 """
 
 from __future__ import annotations
@@ -223,8 +223,8 @@ async def test_preference_of_recovers_from_concurrent_insert() -> None:
     assert db.added is not None and db.added.principal_id == 7
 
 
-async def test_audit_list_is_scoped() -> None:
-    """审计列表可读，且按租户过滤。"""
+async def test_audit_list_is_readable() -> None:
+    """审计列表可读（单租户，不再按租户过滤）。"""
     async with _client(owner=False) as client:
         listed = await client.get("/admin/api/audit")
         assert listed.status_code == 200, listed.text

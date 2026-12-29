@@ -204,7 +204,7 @@ async def test_override_validation_rejects_unknown_tools_and_skills(db) -> None:
             }
         ]
     }
-    errors = await override_errors(db, definition, "default")
+    errors = await override_errors(db, definition)
     assert {e["field"] for e in errors} == {
         "agentOverrides.tools",
         "agentOverrides.skills",

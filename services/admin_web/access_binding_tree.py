@@ -1,10 +1,7 @@
 """合并后的「权限管理」页：页面 / 组件「所需权限」的整树保存（V4.18）。
 
 语义与逐个保存的旧端点对齐，只是把「页面」与「组件」两棵树合成一次保存：
-
-- **全局范围**：整组替换该页面 / 组件的全局绑定；关键页面不能为空；
-- **租户范围**：非空 = 整组替换该租户的覆盖；**空数组 = 删掉覆盖、回落
-  全局**（等价于旧接口的 reset）。
+整组替换该页面 / 组件的绑定；关键页面不能为空。
 
 先把全部条目校验完再写库：任何一条不合法，整批都不落地。调用方负责
 ``commit``——校验失败时抛 :class:`ApiError`，事务里不会留下半棵树。
@@ -21,7 +18,6 @@ from app.models.admin_control import (
     AdminComponentPermission,
     AdminPageDefinition,
     AdminPagePermission,
-    permission_binding_scope,
 )
 from services.admin_web.access_api import may_bind_permissions, parse_api_permissions
 from services.admin_web.access_policy import CRITICAL_PAGES
@@ -34,7 +30,6 @@ __all__ = ["save_binding_tree"]
 async def save_binding_tree(
     db: Any,
     principal: Any,
-    tenant_id: str | None,
     raw_pages: Any,
     raw_components: Any,
 ) -> dict[str, Any]:
@@ -58,7 +53,7 @@ async def save_binding_tree(
         if definition is None:
             raise ApiError("not_found", f"页面不存在：{page_code}", status_code=404)
         permissions = parse_api_permissions(raw_permissions)
-        if tenant_id is None and definition.code in CRITICAL_PAGES and not permissions:
+        if definition.code in CRITICAL_PAGES and not permissions:
             raise ApiError(
                 "invalid_input",
                 f"关键页面不能被完全关闭：{definition.code}",
@@ -83,21 +78,14 @@ async def save_binding_tree(
         planned_components.append((page_code, component_code, permissions))
 
     for page_code, permissions in planned_pages:
-        scope = (
-            AdminPagePermission.tenant_id.is_(None)
-            if tenant_id is None
-            else AdminPagePermission.tenant_id == tenant_id
-        )
         await db.execute(
             sa.delete(AdminPagePermission).where(
-                AdminPagePermission.page_code == page_code, scope
+                AdminPagePermission.page_code == page_code
             )
         )
         for object_name, action in permissions:
             db.add(
                 AdminPagePermission(
-                    tenant_id=tenant_id,
-                    binding_scope=permission_binding_scope(tenant_id),
                     page_code=page_code,
                     object_name=object_name,
                     action_name=action,
@@ -109,32 +97,22 @@ async def save_binding_tree(
             action="admin_ui.page_permissions.update",
             target_type="admin_page",
             target_id=page_code,
-            tenant_id=tenant_id,
             detail={
-                "scope": permission_binding_scope(tenant_id),
                 "permissions": [f"{name}.{action}" for name, action in permissions],
                 "via": "workspace",
             },
         )
 
     for page_code, component_code, permissions in planned_components:
-        scope = (
-            AdminComponentPermission.tenant_id.is_(None)
-            if tenant_id is None
-            else AdminComponentPermission.tenant_id == tenant_id
-        )
         await db.execute(
             sa.delete(AdminComponentPermission).where(
                 AdminComponentPermission.page_code == page_code,
                 AdminComponentPermission.component_code == component_code,
-                scope,
             )
         )
         for object_name, action in permissions:
             db.add(
                 AdminComponentPermission(
-                    tenant_id=tenant_id,
-                    binding_scope=permission_binding_scope(tenant_id),
                     page_code=page_code,
                     component_code=component_code,
                     object_name=object_name,
@@ -147,9 +125,7 @@ async def save_binding_tree(
             action="admin_ui.component_permissions.update",
             target_type="admin_component",
             target_id=f"{page_code}/{component_code}",
-            tenant_id=tenant_id,
             detail={
-                "scope": permission_binding_scope(tenant_id),
                 "permissions": [f"{name}.{action}" for name, action in permissions],
                 "via": "workspace",
             },

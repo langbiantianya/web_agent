@@ -103,7 +103,6 @@ async def _audit(args: argparse.Namespace) -> int:
                         {
                             "id": row.id,
                             "sessionId": row.session_id,
-                            "tenantId": row.tenant_id,
                             "workflowId": row.workflow_id,
                             "createdAt": str(row.created_at),
                         }
@@ -117,7 +116,7 @@ async def _audit(args: argparse.Namespace) -> int:
             for row in orphans:
                 print(
                     f"  id={row.id} session_id={row.session_id} "
-                    f"tenant={row.tenant_id} created_at={row.created_at}"
+                    f"created_at={row.created_at}"
                 )
     return 0
 
@@ -134,7 +133,7 @@ async def _users(args: argparse.Namespace) -> int:
         for row in rows:
             print(
                 f"  user_id={row.id} username={row.username} "
-                f"tenant={row.tenant_id} status={row.status}"
+                f"status={row.status}"
             )
     return 0
 
@@ -190,12 +189,6 @@ async def _assign(args: argparse.Namespace) -> int:
             if owner is None:
                 skipped.append(f"{session_id}: 用户 {user_id} 不存在")
                 continue
-            if owner.tenant_id != conv.tenant_id:
-                skipped.append(
-                    f"{session_id}: 用户 {user_id} 属于租户 {owner.tenant_id}，"
-                    f"与会话租户 {conv.tenant_id} 不一致"
-                )
-                continue
             if args.dry_run:
                 print(f"[dry-run] {session_id} -> {user_id}（{owner.username}）")
                 applied += 1
@@ -208,7 +201,6 @@ async def _assign(args: argparse.Namespace) -> int:
                 ConversationOwnerEvent(
                     conversation_id=conv.id,
                     session_id=conv.session_id,
-                    tenant_id=conv.tenant_id,
                     action=ACTION_ASSIGN,
                     from_user_id=previous,
                     to_user_id=user_id,
@@ -274,7 +266,6 @@ async def _archive(args: argparse.Namespace) -> int:
                 {
                     "id": row.id,
                     "session_id": row.session_id,
-                    "tenant_id": row.tenant_id,
                     "workflow_id": row.workflow_id,
                     "title": row.title,
                     "status": row.status,
@@ -303,7 +294,6 @@ async def _archive(args: argparse.Namespace) -> int:
                 ConversationOwnerEvent(
                     conversation_id=row.id,
                     session_id=row.session_id,
-                    tenant_id=row.tenant_id,
                     action=ACTION_EXPORT,
                     from_user_id=None,
                     to_user_id=None,

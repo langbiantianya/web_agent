@@ -158,7 +158,6 @@ async def test_skill_in_use_cannot_be_archived() -> None:
         async with AdminSessionLocal() as db:
             await skill_repo.create(
                 db,
-                tenant_id=None,
                 code=code,
                 name=code,
                 description="被引用的技能",
@@ -172,7 +171,6 @@ async def test_skill_in_use_cannot_be_archived() -> None:
             await agent_repo.create(
                 db,
                 code=agent_code,
-                tenant_id=None,
                 name="Bound",
                 description="",
                 system_prompt="hi",

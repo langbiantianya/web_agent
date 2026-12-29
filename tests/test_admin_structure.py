@@ -69,7 +69,6 @@ COMMON_HELPERS = (
     "require_csrf",
     "login_redirect",
     "unauthorized",
-    "tenant_id_of",
     "as_bool",
     "csv_list",
     "json_object",

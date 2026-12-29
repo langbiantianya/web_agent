@@ -47,7 +47,7 @@ WARN = "warn"
 def _host(base_url: str) -> str:
     """只取地址的主机名。
 
-    端点地址是部署信息：路径里可能有租户标识，凭据可能写在 userinfo 里。
+    端点地址是部署信息：路径里可能有内部标识，凭据可能写在 userinfo 里。
     判断「配的是哪个服务商」只需要主机名。
 
     Args:
@@ -187,20 +187,19 @@ async def _studio_section(db, skill_rows) -> tuple[dict[str, Any], list[dict[str
     return studio, stages
 
 
-async def _selfcheck_payload(db, tenant_id: str) -> dict[str, Any]:
+async def _selfcheck_payload(db) -> dict[str, Any]:
     """汇总链路自检数据。
 
     Args:
         db: 数据库会话。
-        tenant_id: 租户。
 
     Returns:
         自检报告。
     """
     llm_rows = await llm_endpoint_repo.list(db, limit=500)
-    agent_rows = await agent_repo.list(db, limit=500, tenant_id=tenant_id)
-    skill_rows = await skill_repo.list(db, limit=500, tenant_id=tenant_id)
-    server_rows = await mcp_server_repo.list(db, limit=500, tenant_id=tenant_id)
+    agent_rows = await agent_repo.list(db, limit=500)
+    skill_rows = await skill_repo.list(db, limit=500)
+    server_rows = await mcp_server_repo.list(db, limit=500)
     workflow_rows = await workflow_repo.list(db, limit=500)
 
     llm_by_code = {row.code: row for row in llm_rows}
@@ -432,7 +431,6 @@ async def _selfcheck_payload(db, tenant_id: str) -> dict[str, Any]:
 
     return {
         "generated_at": datetime.now(UTC).isoformat(),
-        "tenant_id": tenant_id,
         "llm_endpoints": llm_out,
         "agents": agent_out,
         "skills": skill_out,
@@ -477,5 +475,5 @@ async def get_selfcheck(db: DbSession, user: CurrentUserDep) -> dict[str, Any]:
     Returns:
         自检报告（见模块 docstring）。
     """
-    return await _selfcheck_payload(db, user.tenant_id)
+    return await _selfcheck_payload(db)
 

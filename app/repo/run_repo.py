@@ -63,16 +63,14 @@ class RunRepo:
         self,
         db: AsyncSession,
         run_id: int,
-        tenant_id: str,
         user_id: str,
     ) -> Run | None:
-        """通过 conversation 的租户与 owner 校验后读取 run。"""
+        """通过 conversation 的 owner 校验后读取 run。"""
         return await db.scalar(
             sa.select(Run)
             .join(Conversation, Conversation.id == Run.conversation_id)
             .where(
                 Run.id == run_id,
-                Conversation.tenant_id == tenant_id,
                 Conversation.owner_user_id == user_id,
             )
         )

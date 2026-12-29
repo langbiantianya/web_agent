@@ -32,7 +32,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.1 | [数据库 LLM 接口与故障切换](v4.1-llm-endpoints.md) | 多接口优先级、加密 Key、请求失败自动切换 |
 | V4.2 | [后台治理与运行期维护](v4.2-admin-maintenance.md) | Skill 后台、MCP 空闲回收、checkpoint 孤儿清理、测试隔离 |
 | V4.3 | [工具审计与结果持久化](v4.3-tool-audit.md) | 独立审计账本、脱敏参数与结果、管理员查询、保留期清理 |
-| V4.4 | [治理、审批与运行时收口](v4.4-governance-runtime.md) | 管理员与租户、Skill 生命周期、会签超时、工具策略、MCP 资源、Trace、取消、配额与指标 |
+| V4.4 | [治理、审批与运行时收口](v4.4-governance-runtime.md) | 管理员与角色、Skill 生命周期、会签超时、工具策略、MCP 资源、Trace、取消、配额与指标 |
 | V4.5 | [备份恢复、沙箱准入与成本闭环](v4.5-recovery-governance.md) | PostgreSQL PITR、自定义 seccomp、共享配额、真实资源成本、MCP OAuth |
 | V4.6 | [用户 OAuth 登录与会话历史归属](v4.6-user-oauth-conversation.md) | OIDC 登录、本地用户、服务端会话、会话 owner 隔离与迁移方案 |
 | V4.7 | [独立 admin-web、Casbin RBAC 与 Ludic SSR](v4.7-oauth-admin.md) | 独立容器、OAuth `admin_user`、账号密码超级管理员、Casbin、页面/组件权限、三主题、六类业务页与旧管理栈退役 |
@@ -59,7 +59,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 配置模型地址、Key 或故障切换：读 V4.1。
 - 管理 Skill、排查运行期资源残留：读 V4.2。
 - 排查工具参数、结果、耗时或敏感输出：读 V4.3。
-- 管理用户、租户、Skill 发布、审批会签或 sandbox 生命周期：读 V4.4。
+- 管理用户、管理员角色、Skill 发布、审批会签或 sandbox 生命周期：读 V4.4。
 - 配置数据库恢复、自定义 seccomp、跨 studio 配额、成本费率或 MCP OAuth：读 V4.5。
 - 设计或实现终端用户登录、Cookie 会话和用户历史隔离：读 V4.6。
 - 设计或实现独立 admin-web 容器、平台超级管理员、Casbin、Ludic SSR、UI 权限和主题：读 V4.7。

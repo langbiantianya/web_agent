@@ -67,7 +67,6 @@ async def test_catalog_refresh_cannot_remove_agent_bound_tool(db, monkeypatch):
     server = await mcp_server_repo.create(
         db,
         code=server_code,
-        tenant_id="default",
         name=server_code,
         transport="http",
         url="https://refresh.example/mcp",
@@ -89,7 +88,6 @@ async def test_catalog_refresh_cannot_remove_agent_bound_tool(db, monkeypatch):
     await agent_repo.create(
         db,
         code=f"agent-{tag}",
-        tenant_id="default",
         name="Bound agent",
         system_prompt="Use lookup.",
         model="m",

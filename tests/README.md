@@ -66,7 +66,7 @@ docker run --rm --network postgres-db_default \
   sh /app/tests/run_migrations_pg.sh
 ```
 
-客户端管理 API 的 Session/Casbin/租户专项使用同一隔离库：
+客户端管理 API 的 Session/Casbin 专项使用同一隔离库：
 
 ```bash
 docker run --rm --network postgres-db_default \
@@ -89,7 +89,7 @@ docker run --rm --network postgres-db_default \
 全量测试，结果为 `785 passed, 21 skipped`。跳过项为未显式提供 Redis 地址的真实
 Redis 用例；其余测试使用真实 Docker socket 启动 sibling sandbox。独立后台使用
 专用 PostgreSQL 空库从零迁移到 `4e8c2a1d7f90` 后，`tests/test_admin_web.py`
-为 `22 passed`；客户端管理 Session/Casbin/租户隔离专项为 `5 passed`。
+为 `22 passed`；客户端管理 Session/Casbin 隔离专项为 `5 passed`。
 
 ## 测试层次
 

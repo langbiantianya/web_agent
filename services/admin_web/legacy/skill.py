@@ -23,7 +23,6 @@ from fastapi import APIRouter, Body, File, Header, Query, Response, UploadFile
 
 from app.api.deps import DbSession
 from app.api.admin_deps import SkillReadDep, SkillWriteDep
-from app.core.admin_access import default_tenant
 from app.core.admin_auth import AdminPrincipal
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.skill_import import (
@@ -150,7 +149,6 @@ def _to_out(
     return SkillOut(
         id=skill.id,
         code=skill.code,
-        tenant_id=skill.tenant_id or "default",
         name=skill.name or skill.code,
         description=skill.description or "",
         license=skill.license or "",
@@ -175,7 +173,7 @@ def _to_out(
     )
 
 
-async def _used_by_map(db, tenant_id: str = "default") -> dict[str, list[str]]:
+async def _used_by_map(db) -> dict[str, list[str]]:
     """每个技能被哪些 Agent 绑着。
 
     在 Python 侧统计：``agent.skills`` 是 JSON 列，三种方言的 JSON 表达式语法
@@ -183,11 +181,7 @@ async def _used_by_map(db, tenant_id: str = "default") -> dict[str, list[str]]:
     """
     from app.repo.agent_repo import agent_repo
 
-    agents = [
-        row
-        for row in await agent_repo.list(db, limit=1000)
-        if (row.tenant_id or "default") == tenant_id
-    ]
+    agents = list(await agent_repo.list(db, limit=1000))
     out: dict[str, list[str]] = {}
     for agent in agents:
         raw = agent.skills
@@ -197,19 +191,6 @@ async def _used_by_map(db, tenant_id: str = "default") -> dict[str, list[str]]:
             if isinstance(code, str) and code:
                 out.setdefault(code, []).append(agent.code)
     return out
-
-
-def _tenant_of(admin: AdminPrincipal | None) -> str:
-    """公开读使用默认租户，管理员读使用其绑定租户。
-
-    管理员的租户范围已由 ``app.api.admin_deps`` 统一经
-    :func:`app.core.admin_access.resolve_tenant_scope` 解析并写入
-    ``principal.tenant_id``（平台超管按 ``X-Tenant-ID`` 生效、缺省落默认租户），
-    这里直接读取解析结果，不能再对超管重新按「未指定」回落成默认租户。
-    """
-    if admin is None:
-        return default_tenant()
-    return admin.tenant_id or default_tenant()
 
 
 def _operator_name(admin: AdminPrincipal) -> str:
@@ -299,22 +280,19 @@ async def list_skills(
     offset: int = Query(0, ge=0),
 ) -> list[SkillSummaryOut]:
     """技能列表。带上被哪些 Agent 绑定——删技能前得先看一眼这个。"""
-    tenant_id = _tenant_of(admin)
     rows = await skill_repo.list(
         db,
         only_enabled=only_enabled,
         limit=limit,
         offset=offset,
-        tenant_id=tenant_id,
     )
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     out: list[SkillSummaryOut] = []
     for skill in rows:
         profile, image, available, detail = _runtime_status(skill)
         out.append(
             SkillSummaryOut(
                 code=skill.code,
-                tenant_id=skill.tenant_id,
                 name=skill.name or skill.code,
                 description=skill.description or "",
                 origin=skill.origin or "manual",
@@ -338,11 +316,10 @@ async def get_skill(
     code: str, db: DbSession, admin: SkillReadDep
 ) -> SkillOut:
     """技能详情（含正文与 frontmatter 字段）。不存在返回 404。"""
-    tenant_id = _tenant_of(admin)
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     return _to_out(skill, used_by.get(code, []))
 
 
@@ -351,7 +328,7 @@ async def list_skill_resources(
     code: str, db: DbSession, admin: SkillReadDep
 ) -> list[SkillResourceOut]:
     """资源清单（path / 大小 / mime / sha256）。"""
-    skill = await skill_repo.get_by_code(db, code, _tenant_of(admin))
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     rows = await skill_repo.list_resources(db, skill.id)
@@ -376,7 +353,7 @@ async def get_skill_resource(
     文本直接返回；二进制走 ``Content-Disposition: attachment``（浏览器会下载
     而不是试图渲染）。
     """
-    skill = await skill_repo.get_by_code(db, code, _tenant_of(admin))
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     try:
@@ -416,7 +393,7 @@ async def export_skill(
     ``SKILL.md`` 是**拼出来的**：frontmatter 来自库的各列，正文来自 ``body``。
     技能不存文件，所以导出物是唯一的存在形式。
     """
-    skill = await skill_repo.get_by_code(db, code, _tenant_of(admin))
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     skill_md = render_skill_md(_frontmatter_of(skill), skill.body or "")
@@ -436,7 +413,7 @@ async def list_skill_revisions(
     code: str, db: DbSession, admin: SkillReadDep
 ) -> list[SkillRevisionOut]:
     """变更历史（版本 / 作者 / 说明 / 时间），最近的在前。"""
-    skill = await skill_repo.get_by_code(db, code, _tenant_of(admin))
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     rows = await skill_repo.list_revisions(db, skill.id)
@@ -465,9 +442,8 @@ async def create_skill(
     payload: SkillCreate, db: DbSession, author: SkillWriteDep
 ) -> SkillOut:
     """创建技能。``origin='manual'``，并写一条审计快照。"""
-    tenant_id = author.tenant_id
     if await skill_repo.get_by_code(
-        db, payload.code, tenant_id, include_deleted=True
+        db, payload.code, include_deleted=True
     ):
         raise ConflictError(f"技能 code 已存在：{payload.code}")
     if payload.name and payload.name != payload.code:
@@ -481,7 +457,6 @@ async def create_skill(
     skill = await skill_repo.create(
         db,
         code=payload.code,
-        tenant_id=tenant_id,
         name=payload.code,
         description=payload.description,
         license=payload.license,
@@ -495,7 +470,7 @@ async def create_skill(
         enabled=1 if payload.enabled and payload.status == "published" else 0,
     )
     await _write_revision(db, skill, _operator_name(author), "创建")
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     return _to_out(skill, used_by.get(skill.code, []))
 
 
@@ -504,8 +479,7 @@ async def update_skill(
     code: str, payload: SkillUpdate, db: DbSession, author: SkillWriteDep
 ) -> SkillOut:
     """更新技能：``version+1``，重算指纹，写审计。"""
-    tenant_id = author.tenant_id
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     fields = payload.model_dump(exclude_unset=True)
@@ -520,7 +494,7 @@ async def update_skill(
     target_status = fields.get("status", skill.status)
     if target_status == "draft":
         fields["enabled"] = 0
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     disables_active_skill = bool(skill.enabled) and (
         ("enabled" in fields and not fields["enabled"])
         or target_status == "draft"
@@ -535,7 +509,7 @@ async def update_skill(
         # 这样任何一个版本号都唯一对应一份内容（修订快照按版本号唯一）。
         fields["content_hash"] = await _hash_for(db, skill, fields["body"])
     skill = await skill_repo.update(
-        db, code, fields, bump_version=True, tenant_id=tenant_id
+        db, code, fields, bump_version=True
     )
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
@@ -554,18 +528,17 @@ async def delete_skill(
     删除是软删除。绑着它的 Agent 仍视为冲突，避免模型行为静默变化；解绑后可
     归档，之后通过恢复接口把它置为草稿。
     """
-    tenant_id = author.tenant_id
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     bound = used_by.get(code, [])
     if bound:
         raise ConflictError(
             f"技能「{code}」还被这些 Agent 绑着：{'、'.join(bound)}。"
             "先解绑或停用，再删。"
         )
-    if not await skill_repo.soft_delete(db, code, tenant_id):
+    if not await skill_repo.soft_delete(db, code):
         raise NotFoundError(f"技能不存在：{code}")
 
 
@@ -574,7 +547,7 @@ async def restore_skill(
     code: str, db: DbSession, author: SkillWriteDep
 ) -> SkillOut:
     """恢复归档技能为草稿；再次发布前不会注入任何 Agent。"""
-    skill = await skill_repo.restore(db, code, author.tenant_id)
+    skill = await skill_repo.restore(db, code)
     if skill is None:
         raise NotFoundError(f"已归档技能不存在：{code}")
     await _write_revision(db, skill, _operator_name(author), "恢复为草稿")
@@ -597,14 +570,13 @@ async def publish_skill(
             "enabled": 1 if payload.enabled else 0,
         },
         bump_version=True,
-        tenant_id=author.tenant_id,
     )
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     await _write_revision(
         db, skill, _operator_name(author), "发布草稿"
     )
-    used_by = await _used_by_map(db, author.tenant_id)
+    used_by = await _used_by_map(db)
     return _to_out(skill, used_by.get(code, []))
 
 
@@ -633,8 +605,7 @@ async def put_skill_resource(
     路径放 query 参数或 ``X-Resource-Path`` 头里都行，query 优先。
     ``POST`` 保留给旧客户端；管理页使用幂等语义更明确的 ``PUT``。
     """
-    tenant_id = author.tenant_id
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     raw_path = path or x_resource_path or ""
@@ -665,7 +636,6 @@ async def put_skill_resource(
         code,
         {"content_hash": await _hash_for(db, skill)},
         bump_version=True,
-        tenant_id=tenant_id,
     )
     await _write_revision(
         db, skill, _operator_name(author), f"写入资源 {cleaned}"
@@ -684,8 +654,7 @@ async def delete_skill_resource(
     code: str, path: str, db: DbSession, author: SkillWriteDep
 ) -> None:
     """删除一个资源文件。"""
-    tenant_id = author.tenant_id
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     try:
@@ -699,7 +668,6 @@ async def delete_skill_resource(
         code,
         {"content_hash": await _hash_for(db, skill)},
         bump_version=True,
-        tenant_id=tenant_id,
     )
     await _write_revision(
         db, skill, _operator_name(author), f"删除资源 {cleaned}"
@@ -729,8 +697,7 @@ async def import_skill(
         raise BadRequestError(str(exc)) from exc
 
     code = package.frontmatter.name
-    tenant_id = author.tenant_id
-    if await skill_repo.get_by_code(db, code, tenant_id):
+    if await skill_repo.get_by_code(db, code):
         raise ConflictError(f"技能 code 已存在：{code}")
 
     total = sum(len(c) for _, c in package.resources)
@@ -743,7 +710,6 @@ async def import_skill(
     skill = await skill_repo.create(
         db,
         code=code,
-        tenant_id=tenant_id,
         name=code,
         description=package.frontmatter.description,
         license=package.frontmatter.license,
@@ -772,7 +738,6 @@ async def import_skill(
         code,
         {"content_hash": await _hash_for(db, skill)},
         bump_version=False,
-        tenant_id=tenant_id,
     )
     await _write_revision(db, skill, _operator_name(author), "导入")
     return _to_out(skill, [], import_warnings=warnings)
@@ -823,8 +788,7 @@ async def import_skill_entries(
         raise BadRequestError(f"{SKILL_MD_NAME} 解析失败：{exc}") from exc
 
     code = parsed.frontmatter.name
-    tenant_id = author.tenant_id
-    if await skill_repo.get_by_code(db, code, tenant_id):
+    if await skill_repo.get_by_code(db, code):
         raise ConflictError(f"技能 code 已存在：{code}")
     total = sum(len(c) for _, c in resources)
     if total > MAX_SKILL_RESOURCE_BYTES:
@@ -836,7 +800,6 @@ async def import_skill_entries(
     skill = await skill_repo.create(
         db,
         code=code,
-        tenant_id=tenant_id,
         name=code,
         description=parsed.frontmatter.description,
         license=parsed.frontmatter.license,
@@ -863,7 +826,6 @@ async def import_skill_entries(
         code,
         {"content_hash": await _hash_for(db, skill)},
         bump_version=False,
-        tenant_id=tenant_id,
     )
     await _write_revision(
         db, skill, _operator_name(author), "导入（目录结构）"
@@ -880,8 +842,7 @@ async def rollback_skill(
     正文与全部资源（包括二进制）一起恢复。恢复后的技能进入草稿态，避免历史
     内容未经重新发布就直接影响线上模型。
     """
-    tenant_id = author.tenant_id
-    skill = await skill_repo.get_by_code(db, code, tenant_id)
+    skill = await skill_repo.get_by_code(db, code)
     if skill is None:
         raise NotFoundError(f"技能不存在：{code}")
     revision = await skill_repo.get_revision(db, skill.id, payload.version)
@@ -931,7 +892,6 @@ async def rollback_skill(
             "enabled": 0,
         },
         bump_version=True,
-        tenant_id=tenant_id,
     )
     await _write_revision(
         db,
@@ -939,5 +899,5 @@ async def rollback_skill(
         _operator_name(author),
         f"回滚到 v{payload.version}（草稿）",
     )
-    used_by = await _used_by_map(db, tenant_id)
+    used_by = await _used_by_map(db)
     return _to_out(skill, used_by.get(code, []))

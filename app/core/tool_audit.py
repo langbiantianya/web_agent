@@ -163,7 +163,6 @@ def classify_tool_source(tool_name: str) -> tuple[str, str | None]:
 
 async def record_tool_audit(
     *,
-    tenant_id: str = "default",
     run_id: int,
     node_id: str,
     tool_call_id: str,
@@ -212,7 +211,6 @@ async def record_tool_audit(
         async with SessionLocal() as db:
             row = await tool_audit_repo.create(
                 db,
-                tenant_id=(tenant_id or "default")[:64],
                 run_id=run_id,
                 node_id=node_id[:64],
                 tool_call_id=(tool_call_id or "")[:128],

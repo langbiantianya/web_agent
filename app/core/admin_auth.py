@@ -42,7 +42,6 @@ class AdminPrincipal:
     kind: str
     principal_id: int
     user_id: str | None
-    tenant_id: str | None
     username: str
     session_id: int
     is_owner: bool = False
@@ -168,7 +167,6 @@ async def resolve_admin_session(
         kind="oauth_admin",
         principal_id=admin.id,
         user_id=user.id,
-        tenant_id=user.tenant_id,
         username=user.username,
         session_id=session.id,
         csrf_hash=session.csrf_hash,
@@ -218,7 +216,6 @@ async def resolve_super_admin_session(
         kind="platform_super_admin",
         principal_id=account.id,
         user_id=None,
-        tenant_id=None,
         username=account.username,
         session_id=session.id,
         is_owner=account.owner_slot == "superAdmin",

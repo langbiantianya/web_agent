@@ -130,7 +130,6 @@ async def authenticate_client(
     client,
     *,
     username: str = "test-user",
-    tenant_id: str = "default",
 ) -> str:
     """给测试 HTTP 客户端装一个真实服务端用户会话。
 
@@ -148,18 +147,15 @@ async def authenticate_client(
     from app.models.user import AppUser
 
     async with SessionLocal() as db:
-        user = await db.scalar(
-            sa_select_user(username, tenant_id)
-        )
+        user = await db.scalar(sa_select_user(username))
         if user is None:
             user = AppUser(
                 id=str(
                     uuid.uuid5(
                         uuid.NAMESPACE_URL,
-                        f"web-agent-test:{tenant_id}:{username}",
+                        f"web-agent-test:{username}",
                     )
                 ),
-                tenant_id=tenant_id,
                 username=username,
                 status="active",
             )
@@ -177,9 +173,8 @@ async def authenticate_client(
 async def authenticate_admin(
     client,
     *,
-    tenant_id: str = "default",
     platform_super: bool = True,
-    roles: tuple[str, ...] = ("tenant_admin",),
+    roles: tuple[str, ...] = ("admin",),
 ) -> str:
     """给测试客户端安装真实后台 Session，返回 CSRF token。
 
@@ -226,7 +221,6 @@ async def authenticate_admin(
             csrf_cookie = super_csrf_cookie_name()
         else:
             provider = OAuthProvider(
-                tenant_id=tenant_id,
                 code=f"test-idp-{tag}",
                 display_name="Test Admin IdP",
                 issuer=f"https://admin-{tag}.example",
@@ -236,7 +230,6 @@ async def authenticate_admin(
             )
             user = AppUser(
                 id=str(uuid.uuid4()),
-                tenant_id=tenant_id,
                 username=f"admin_{tag}",
                 status="active",
             )
@@ -245,7 +238,6 @@ async def authenticate_admin(
             admin = AdminUser(
                 user_id=user.id,
                 provider_id=provider.id,
-                tenant_id=tenant_id,
                 status="active",
                 enabled=1,
                 last_role_sync_at=utcnow(),
@@ -257,7 +249,6 @@ async def authenticate_admin(
             await casbin_service.replace_user_roles(
                 db,
                 user_id=user.id,
-                tenant_id=tenant_id,
                 role_codes=list(roles),
             )
             token, csrf = await create_admin_session(
@@ -273,16 +264,14 @@ async def authenticate_admin(
     client.cookies.set(csrf_cookie, csrf)
     client.headers["X-CSRF-Token"] = csrf
     client.headers["X-Admin-CSRF-Token"] = csrf
-    client.headers["X-Tenant-ID"] = tenant_id
     return csrf
 
 
 def authenticate_admin_sync(
     client,
     *,
-    tenant_id: str = "default",
     platform_super: bool = True,
-    roles: tuple[str, ...] = ("tenant_admin",),
+    roles: tuple[str, ...] = ("admin",),
 ) -> str:
     """同步测试客户端的后台 Session 安装器。"""
     import asyncio
@@ -290,23 +279,19 @@ def authenticate_admin_sync(
     return asyncio.run(
         authenticate_admin(
             client,
-            tenant_id=tenant_id,
             platform_super=platform_super,
             roles=roles,
         )
     )
 
 
-def sa_select_user(username: str, tenant_id: str):
+def sa_select_user(username: str):
     """构造测试用户查询；独立函数避免 conftest 顶部提前 import app 模块。"""
     import sqlalchemy as sa
 
     from app.models.user import AppUser
 
-    return sa.select(AppUser).where(
-        AppUser.tenant_id == tenant_id,
-        AppUser.username == username,
-    )
+    return sa.select(AppUser).where(AppUser.username == username)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -27,9 +27,7 @@ from app.schemas.skill import SkillPromptPreviewOut
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 
-async def _skill_code_sets(
-    db, tenant_id: str = "default"
-) -> tuple[set[str], set[str]]:
+async def _skill_code_sets(db) -> tuple[set[str], set[str]]:
     """库里已存在的技能 code 集合与其中已启用的那部分。
 
     两个集合用途不同：
@@ -39,13 +37,13 @@ async def _skill_code_sets(
     - **已启用的**：写路径用它校验——技能正文会进 prompt，而 prompt 就是模型的
       行为，绑一个停用中的技能等于绑了一条不会生效的指令。
     """
-    rows = await skill_repo.list(db, limit=1000, tenant_id=tenant_id)
+    rows = await skill_repo.list(db, limit=1000)
     all_codes = {s.code for s in rows}
     enabled = {s.code for s in rows if s.enabled}
     return all_codes, enabled
 
 
-async def _known_mcp_names(db, tenant_id: str = "default") -> set[str]:
+async def _known_mcp_names(db) -> set[str]:
     """当前启用的 MCP 服务器上已发现的工具限定名集合。
 
     内置工具的名字在注册表里，是全集；MCP 工具的名字得从 ``mcp_tool`` 快照查
@@ -53,9 +51,7 @@ async def _known_mcp_names(db, tenant_id: str = "default") -> set[str]:
     """
     from app.repo.mcp_repo import mcp_tool_repo
 
-    return await mcp_tool_repo.qualified_names(
-        db, tenant_id=tenant_id, only_enabled=True
-    )
+    return await mcp_tool_repo.qualified_names(db, only_enabled=True)
 
 
 def _to_out(
@@ -120,8 +116,8 @@ async def create_agent(
     库，也就不会有「模型能调、服务端执行不了」的工具。``skills`` 同理：绑一个
     库里没有或已停用的技能，在这里就拒。
     """
-    # ``agent.code`` 是全局唯一键；先做全局冲突检查，避免另一个租户已占用
-    # 同 code 时一直走到 INSERT 才抛数据库唯一约束异常。
+    # ``agent.code`` 是全局唯一键；先做全局冲突检查，避免同 code 已存在时
+    # 一直走到 INSERT 才抛数据库唯一约束异常。
     if await agent_repo.get_by_code(db, payload.code):
         raise ConflictError(f"Agent code 已存在：{payload.code}")
     if payload.llm_endpoint_code:
@@ -134,9 +130,8 @@ async def create_agent(
         db, payload.workflow_code
     ) is None:
         raise BadRequestError("所选编排工作流不存在")
-    tenant_id = admin.tenant_id or "default"
-    all_codes, enabled_codes = await _skill_code_sets(db, tenant_id)
-    known_mcp = await _known_mcp_names(db, tenant_id)
+    all_codes, enabled_codes = await _skill_code_sets(db)
+    known_mcp = await _known_mcp_names(db)
     tools = normalize_tool_names(payload.tools, known_mcp)
     try:
         skills = normalize_skill_codes(payload.skills, enabled_codes)
@@ -145,7 +140,6 @@ async def create_agent(
     agent = await agent_repo.create(
         db,
         code=payload.code,
-        tenant_id=tenant_id,
         name=payload.name,
         description=payload.description,
         system_prompt=payload.system_prompt,
@@ -190,10 +184,9 @@ async def list_agents(
         only_enabled=only_enabled,
         limit=limit,
         offset=offset,
-        tenant_id=admin.tenant_id,
     )
-    all_codes, _ = await _skill_code_sets(db, admin.tenant_id or "default")
-    known_mcp = await _known_mcp_names(db, admin.tenant_id or "default")
+    all_codes, _ = await _skill_code_sets(db)
+    known_mcp = await _known_mcp_names(db)
     return [_to_out(a, all_codes, known_mcp) for a in agents]
 
 
@@ -207,11 +200,11 @@ async def get_agent(
 
     code 是业务主键（Workflow 节点引用它），不是自增 id。
     """
-    agent = await agent_repo.get_by_code(db, code, admin.tenant_id)
+    agent = await agent_repo.get_by_code(db, code)
     if agent is None:
         raise NotFoundError(f"Agent 不存在：{code}")
-    all_codes, _ = await _skill_code_sets(db, admin.tenant_id or "default")
-    known_mcp = await _known_mcp_names(db, admin.tenant_id or "default")
+    all_codes, _ = await _skill_code_sets(db)
+    known_mcp = await _known_mcp_names(db)
     return _to_out(agent, all_codes, known_mcp)
 
 
@@ -229,11 +222,11 @@ async def update_agent(
     fields = payload.model_dump(exclude_unset=True)
     if "api_key" in fields:
         fields["api_key_cipher"] = encrypt(fields.pop("api_key"))
-    known_mcp = await _known_mcp_names(db, admin.tenant_id or "default")
+    known_mcp = await _known_mcp_names(db)
     if "tools" in fields:
         fields["tools"] = normalize_tool_names(fields["tools"], known_mcp)
     if "tool_policy" in fields:
-        existing = await agent_repo.get_by_code(db, code, admin.tenant_id)
+        existing = await agent_repo.get_by_code(db, code)
         if existing is None:
             raise NotFoundError(f"Agent 不存在：{code}")
         effective_tools = (
@@ -246,7 +239,7 @@ async def update_agent(
             known_tools=set(effective_tools or []),
         )
     if "skills" in fields:
-        _, enabled_codes = await _skill_code_sets(db, admin.tenant_id or "default")
+        _, enabled_codes = await _skill_code_sets(db)
         try:
             normalized = normalize_skill_codes(fields["skills"], enabled_codes)
         except SkillConfigError as exc:
@@ -280,11 +273,10 @@ async def update_agent(
         code,
         fields,
         bump_version=True,
-        tenant_id=admin.tenant_id,
     )
     if agent is None:
         raise NotFoundError(f"Agent 不存在：{code}")
-    all_codes, _ = await _skill_code_sets(db, admin.tenant_id or "default")
+    all_codes, _ = await _skill_code_sets(db)
     return _to_out(agent, all_codes, known_mcp)
 
 
@@ -303,7 +295,7 @@ async def preview_agent_prompt(
     这里复用编排器**同一套**拼装逻辑（``Orchestrator._build_skill_plan``），
     而不是另写一遍——两处各写一遍的话，预览迟早会和实际发出去的不一致。
     """
-    agent = await agent_repo.get_by_code(db, code, admin.tenant_id)
+    agent = await agent_repo.get_by_code(db, code)
     if agent is None:
         raise NotFoundError(f"Agent 不存在：{code}")
 
@@ -320,7 +312,6 @@ async def preview_agent_prompt(
     skills = await skill_repo.list_by_codes(
         db,
         known_skill_codes(agent.skills) or [],
-        tenant_id=admin.tenant_id or "default",
     )
     by_code = {s.code: s for s in skills}
     return SkillPromptPreviewOut(
@@ -359,6 +350,6 @@ async def delete_agent(
     admin: AgentWriteDep,
 ) -> None:
     """删除 Agent。若已被 workflow 引用，建议改用 PUT enabled=false 停用。"""
-    ok = await agent_repo.delete(db, code, tenant_id=admin.tenant_id)
+    ok = await agent_repo.delete(db, code)
     if not ok:
         raise NotFoundError(f"Agent 不存在：{code}")

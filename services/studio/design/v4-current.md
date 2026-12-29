@@ -261,7 +261,7 @@ message ExecRequest {
   ExecProfile profile = 11;   // 调用方请求的档位；服务端只能升、不能降
   string image = 12;          // 镜像目录名（不是完整 ref）；空 = default
   string traceparent = 13;    // W3C Trace Context；贯穿 studio / dispatcher / sandbox
-  string tenant_id = 14;      // 租户标识；只用于共享配额与计费标签，不传给脚本环境
+  reserved 14;  // 已删除的旧字段，禁止复用
 }
 
 message ExecResponse {
@@ -864,7 +864,7 @@ studio 启动时会探一次 dispatcher 的 `/health`：探不到就把 isolated
    独立服务实例并按 language 路由（§10.1、§10.3）。
 7. **多实例扩缩容需要服务发现配合**。gRPC 长连接会固定到单个实例；增删容器时必须同步
    更新解析结果，并让客户端连接均衡策略感知这些变化（§13.4）。
-8. **共享配额依赖共享 dispatcher**。多个 studio 共用同一 dispatcher 时，租户/技能
+8. **共享配额依赖共享 dispatcher**。多个 studio 共用同一 dispatcher 时，全局/技能
    并发和活动预算一致；多个独立 dispatcher 之间尚未共享状态。启动期只预热镜像，
    不预启动 sandbox 容器。
 9. **日志里没有脚本输出**。为了不落敏感数据，stdout/stderr 只进执行结果不进日志

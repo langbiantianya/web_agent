@@ -28,9 +28,6 @@ class ToolCallAudit(Base):
     __tablename__ = "tool_call_audit"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(
-        sa.String(64), nullable=False, default="default"
-    )
     run_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     node_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     # 模型提供的 id 可能重复或为空，因此不建唯一约束；每次实际执行都是一条新事实。
@@ -64,7 +61,6 @@ class ToolCallAudit(Base):
     expires_at: Mapped[object] = mapped_column(DATETIME3, nullable=False)
 
     __table_args__ = (
-        sa.Index("idx_tool_audit_tenant_created", "tenant_id", "created_at"),
         sa.Index("idx_tool_audit_run_created", "run_id", "created_at"),
         sa.Index("idx_tool_audit_expires", "expires_at"),
     )

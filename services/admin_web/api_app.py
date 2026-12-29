@@ -102,7 +102,6 @@ async def _admin_elevated(scope) -> bool:
             return await casbin_service.can(
                 db,
                 user_id=principal.user_id or "",
-                tenant_id=principal.tenant_id or settings.auth_default_tenant,
                 object_name="skill",
                 action="write",
             )

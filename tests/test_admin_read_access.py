@@ -1,8 +1,8 @@
 """管理面**读**端点的角色级权限（S1）。
 
 读路径过去只做「已登录 + Origin」两步判定：``page_code`` / ``component_code``
-传进 ``authorize`` 却从不使用，于是租户内的角色级读权限完全失效——只含
-``agent.read`` 的角色照样能读到本租户全部 Agent 配置。
+传进 ``authorize`` 却从不使用，于是角色级读权限完全失效——只含
+``agent.read`` 的角色照样能读到全部 Agent 配置。
 
 这里钉死两件事：
 
@@ -29,9 +29,7 @@ async def _oauth_client(roles: tuple[str, ...]) -> httpx.AsyncClient:
         base_url="http://test",
         follow_redirects=False,
     )
-    await authenticate_admin(
-        client, platform_super=False, roles=roles, tenant_id="default"
-    )
+    await authenticate_admin(client, platform_super=False, roles=roles)
     return client
 
 
@@ -85,9 +83,7 @@ async def test_legacy_and_json_layers_agree_on_the_same_role():
         base_url="http://test",
         follow_redirects=False,
     )
-    await authenticate_admin(
-        client, platform_super=False, roles=("viewer",), tenant_id="default"
-    )
+    await authenticate_admin(client, platform_super=False, roles=("viewer",))
     try:
         # 遗留 FastAPI 层：读放行、写拒绝。
         legacy_read = await client.get("/api/agents")

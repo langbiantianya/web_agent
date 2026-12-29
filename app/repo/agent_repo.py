@@ -63,12 +63,9 @@ class AgentRepo:
         self,
         db: AsyncSession,
         code: str,
-        tenant_id: str | None = None,
     ) -> Agent | None:
         """按业务唯一 code 取 Agent；编排流程与缓存键都以 code 为主键语义。"""
         stmt = sa.select(Agent).where(Agent.code == code)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         return await db.scalar(stmt)
 
     async def get_by_id(self, db: AsyncSession, agent_id: int) -> Agent | None:
@@ -109,12 +106,10 @@ class AgentRepo:
         return int(count or 0)
 
     async def llm_endpoint_binding_map(
-        self, db: AsyncSession, tenant_id: str | None = None
+        self, db: AsyncSession
     ) -> dict[str, list[str]]:
         """返回 LLM endpoint code → 绑定它的 Agent code 列表。"""
         stmt = sa.select(Agent.code, Agent.llm_endpoint_code)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         out: dict[str, list[str]] = {}
         for agent_code, endpoint_code in await db.execute(stmt):
             if isinstance(endpoint_code, str) and endpoint_code:
@@ -122,12 +117,10 @@ class AgentRepo:
         return out
 
     async def skill_binding_map(
-        self, db: AsyncSession, tenant_id: str | None = None
+        self, db: AsyncSession
     ) -> dict[str, list[str]]:
         """返回 Skill code → 绑定它的 Agent code 列表。"""
         stmt = sa.select(Agent.code, Agent.skills)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         out: dict[str, list[str]] = {}
         for code, skills in await db.execute(stmt):
             for skill_code in skills or []:
@@ -136,12 +129,10 @@ class AgentRepo:
         return out
 
     async def tool_binding_map(
-        self, db: AsyncSession, tenant_id: str | None = None
+        self, db: AsyncSession
     ) -> dict[str, list[str]]:
         """返回工具名 → 绑定它的 Agent code 列表。"""
         stmt = sa.select(Agent.code, Agent.tools)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         out: dict[str, list[str]] = {}
         for code, tools in await db.execute(stmt):
             for tool_name in tools or []:
@@ -155,7 +146,6 @@ class AgentRepo:
         only_enabled: bool = False,
         limit: int = 200,
         offset: int = 0,
-        tenant_id: str | None = None,
         search: str | None = None,
         sort: str = "",
     ) -> list[Agent]:
@@ -170,8 +160,6 @@ class AgentRepo:
         stmt = sa.select(Agent)
         if only_enabled:
             stmt = stmt.where(Agent.enabled == 1)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         if search:
             pattern = f"%{search}%"
             stmt = stmt.where(
@@ -187,13 +175,10 @@ class AgentRepo:
         self,
         db: AsyncSession,
         *,
-        tenant_id: str | None = None,
         search: str | None = None,
     ) -> int:
         """统计符合条件的 Agent 数量（管理端分页用，UX-06）。"""
         stmt = sa.select(sa.func.count(Agent.id))
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         if search:
             pattern = f"%{search}%"
             stmt = stmt.where(
@@ -210,7 +195,6 @@ class AgentRepo:
         code: str,
         fields: dict,
         bump_version: bool = True,
-        tenant_id: str | None = None,
     ) -> Agent | None:
         """按 code 局部更新字段（``None`` 值视为「不修改」而被忽略）。
 
@@ -223,7 +207,7 @@ class AgentRepo:
 
         置为 False 仅用于不改语义的字段写入。
         """
-        agent = await self.get_by_code(db, code, tenant_id)
+        agent = await self.get_by_code(db, code)
         if agent is None:
             return None
         for k, v in fields.items():
@@ -235,14 +219,7 @@ class AgentRepo:
         if bump_version:
             await db.execute(
                 sa.update(Agent)
-                .where(
-                    Agent.code == code,
-                    *(
-                        [Agent.tenant_id == tenant_id]
-                        if tenant_id is not None
-                        else []
-                    ),
-                )
+                .where(Agent.code == code)
                 .values(version=Agent.version + 1)
             )
         await db.commit()
@@ -253,13 +230,12 @@ class AgentRepo:
         self,
         db: AsyncSession,
         code: str,
-        tenant_id: str | None = None,
     ) -> bool:
         """按 code 硬删除；不存在时返回 False，由 API 层转成 404。
 
         注意删除无法用版本号表达失效，调用方需记得清空 Agent 缓存。
         """
-        agent = await self.get_by_code(db, code, tenant_id)
+        agent = await self.get_by_code(db, code)
         if agent is None:
             return False
         await db.delete(agent)

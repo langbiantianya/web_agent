@@ -28,7 +28,6 @@ from services.admin_web.api_support import (
     json_response,
     parse_enabled,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.codegen import generate_code
@@ -72,7 +71,6 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
             # V4.18：不指定端点就落到「优先级最高的启用端点」，模型名也由端点
             # 兜底——新建 Agent 不必先去别的页面抄一遍端点 code。
             if not str(body.get("llmEndpointCode") or "").strip():
@@ -88,7 +86,7 @@ def register(app: Any) -> None:
                     )
                 body["llmEndpointCode"] = endpoints[0].code
             try:
-                values = await resolve_agent_values(db, tenant_id, body, partial=True)
+                values = await resolve_agent_values(db, body, partial=True)
                 code = str(body.get("code") or "").strip()
                 if not code:
                     # V4.18：不填 code 就按名称生成一个合法且唯一的 code。
@@ -107,7 +105,6 @@ def register(app: Any) -> None:
             row = await agent_repo.create(
                 db,
                 code=payload.code,
-                tenant_id=tenant_id,
                 name=payload.name,
                 description=payload.description,
                 system_prompt=payload.system_prompt,
@@ -138,7 +135,6 @@ def register(app: Any) -> None:
                 action="agent.create",
                 target_type="agent",
                 target_id=row.code,
-                tenant_id=tenant_id,
                 detail={"llm_endpoint_code": row.llm_endpoint_code},
             )
             await db.commit()
@@ -155,12 +151,11 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
+            existing = await agent_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             try:
-                values = await resolve_agent_values(db, tenant_id, body, partial=True)
+                values = await resolve_agent_values(db, body, partial=True)
                 payload = AgentUpdate(**values)
             except (ValidationError, ValueError) as exc:
                 raise _invalid(exc) from exc
@@ -176,7 +171,7 @@ def register(app: Any) -> None:
                 fields["max_tool_rounds"] = CLEAR
             if "enabled" in fields:
                 fields["enabled"] = 1 if fields["enabled"] else 0
-            row = await agent_repo.update(db, code, fields, tenant_id=tenant_id)
+            row = await agent_repo.update(db, code, fields)
             if row is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             await audit_principal_action(
@@ -185,7 +180,6 @@ def register(app: Any) -> None:
                 action="agent.update",
                 target_type="agent",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"item": agent_payload(row)})
@@ -200,8 +194,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
+            existing = await agent_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             body = await read_json_body(request)
@@ -217,7 +210,7 @@ def register(app: Any) -> None:
                     status_code=409,
                 )
             row = await agent_repo.update(
-                db, code, {"enabled": 1 if next_enabled else 0}, tenant_id=tenant_id
+                db, code, {"enabled": 1 if next_enabled else 0}
             )
             if row is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
@@ -227,7 +220,6 @@ def register(app: Any) -> None:
                 action="agent.toggle",
                 target_type="agent",
                 target_id=code,
-                tenant_id=tenant_id,
                 detail={"enabled": bool(row.enabled)},
             )
             await db.commit()
@@ -243,8 +235,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            existing = await agent_repo.get_by_code(db, code, tenant_id=tenant_id)
+            existing = await agent_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             if await workflow_repo.agents_using(db, code):
@@ -261,7 +252,7 @@ def register(app: Any) -> None:
                 actor_id=principal.principal_id,
                 actor_username=principal.username,
             )
-            if not await agent_repo.delete(db, code, tenant_id=tenant_id):
+            if not await agent_repo.delete(db, code):
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             await audit_principal_action(
                 db,
@@ -269,7 +260,6 @@ def register(app: Any) -> None:
                 action="agent.delete",
                 target_type="agent",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"ok": True, "undoId": entry.id})

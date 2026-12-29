@@ -199,7 +199,6 @@ def register(app: Any) -> None:
                 action="llm.create",
                 target_type="llm_endpoint",
                 target_id=row.code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"item": endpoint_payload(row)}, status_code=201)
@@ -254,7 +253,6 @@ def register(app: Any) -> None:
                 action="llm.update",
                 target_type="llm_endpoint",
                 target_id=code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"item": endpoint_payload(row)})
@@ -290,7 +288,6 @@ def register(app: Any) -> None:
                 action="llm.toggle",
                 target_type="llm_endpoint",
                 target_id=code,
-                tenant_id=principal.tenant_id,
                 detail={"enabled": bool(row.enabled)},
             )
             await db.commit()
@@ -334,7 +331,6 @@ def register(app: Any) -> None:
                 action="llm.delete",
                 target_type="llm_endpoint",
                 target_id=code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"ok": True, "undoId": entry.id})

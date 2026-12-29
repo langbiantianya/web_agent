@@ -2,8 +2,6 @@
 
 覆盖：
 
-- I13：平台超管可用 ``?tenantId=`` 切到非默认租户读写资源；租户管理员越权
-  指定其他租户被 403，非法租户标识 400；
 - I14：映射 PUT 是部分更新，只传 ``roleCode`` 不会停用，只传 ``enabled``
   不会清空目标角色；
 - I15：六个启停端点必须显式传 ``enabled``，字符串 ``"false"`` / ``"0"``
@@ -51,7 +49,6 @@ from services.admin_web.security import (
     super_csrf_cookie_name,
     super_session_cookie_name,
 )
-from tests.conftest import authenticate_admin
 
 pytestmark = pytest.mark.asyncio
 
@@ -143,99 +140,6 @@ async def _owner_client():
                 await db.commit()
 
 
-# ----------------------------------------------------------------- I13 租户范围
-
-
-async def test_super_admin_scopes_resource_endpoints_by_tenant_query() -> None:
-    """超管带 ``?tenantId=`` 可读写非默认租户的 Agent；缺省仍是默认租户。"""
-    client = await _super_client()
-    tag = uuid.uuid4().hex[:8]
-    endpoint_code = f"llm-{tag}"
-    agent_code = f"agent-{tag}"
-    async with AdminSessionLocal() as db:
-        await llm_endpoint_repo.create(
-            db,
-            code=endpoint_code,
-            name="Tenant test endpoint",
-            base_url="https://api.example.com/v1",
-            model="test-model",
-            api_key_cipher=encrypt("sk-test"),
-            priority=100,
-            enabled=1,
-        )
-        await db.commit()
-    try:
-        created = await client.post(
-            "/admin/api/agents?tenantId=acme",
-            headers=_headers(client),
-            json={
-                "code": agent_code,
-                "name": "Acme Agent",
-                "systemPrompt": "acme",
-                "llmEndpointCode": endpoint_code,
-                "enabled": True,
-            },
-        )
-        assert created.status_code == 201, created.text
-
-        # 默认租户列表看不到 acme 的 Agent；带 tenantId 才看得到。
-        default_list = await client.get("/admin/api/agents")
-        assert default_list.status_code == 200, default_list.text
-        assert agent_code not in {
-            row["code"] for row in default_list.json()["items"]
-        }
-        acme_list = await client.get("/admin/api/agents?tenantId=acme")
-        assert acme_list.status_code == 200, acme_list.text
-        assert agent_code in {row["code"] for row in acme_list.json()["items"]}
-
-        # 非法租户标识是 400 而不是 403。
-        invalid = await client.get("/admin/api/agents?tenantId=not%20valid!")
-        assert invalid.status_code == 400, invalid.text
-        assert invalid.json()["code"] == "invalid_input"
-
-        # 超管也能带 tenantId 删除非默认租户的资源。
-        removed = await client.delete(
-            f"/admin/api/agents/{agent_code}?tenantId=acme",
-            headers=_headers(client),
-        )
-        assert removed.status_code == 200, removed.text
-        assert removed.json()["ok"] is True
-    finally:
-        async with AdminSessionLocal() as db:
-            await llm_endpoint_repo.delete(db, endpoint_code)
-            await db.commit()
-        await client.aclose()
-
-
-async def test_tenant_admin_cannot_switch_tenant_via_query() -> None:
-    """租户管理员显式指定别的租户 → 403 forbidden。"""
-    from services.admin_web.app import app as admin_asgi_app
-
-    async with AdminSessionLocal() as db:
-        await seed_registry(db)
-        await db.commit()
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=admin_asgi_app),
-        base_url="http://test",
-        follow_redirects=False,
-    )
-    try:
-        await authenticate_admin(
-            client,
-            tenant_id="tenant-a",
-            platform_super=False,
-            roles=("tenant_admin",),
-        )
-        denied = await client.get("/admin/api/agents?tenantId=tenant-b")
-        assert denied.status_code == 403, denied.text
-        assert denied.json()["code"] == "forbidden"
-
-        own = await client.get("/admin/api/agents")
-        assert own.status_code == 200, own.text
-    finally:
-        await client.aclose()
-
-
 # -------------------------------------------------------- I14 映射 PUT 部分更新
 
 
@@ -258,7 +162,6 @@ async def test_mapping_put_is_partial_update() -> None:
 
         async with AdminSessionLocal() as db:
             provider = OAuthProvider(
-                tenant_id="default",
                 code=f"idp-{tag}",
                 display_name="Partial Update IdP",
                 issuer=f"https://partial-{tag}.example",
@@ -382,7 +285,6 @@ async def test_toggle_endpoints_require_enabled_and_parse_string_false() -> None
                 await agent_repo.create(
                     db,
                     code=code,
-                    tenant_id="default",
                     name=name,
                     description="",
                     system_prompt="hi",
@@ -562,7 +464,6 @@ async def _make_conversation(db, count: int = 6) -> tuple[Conversation, list[Mes
     """造一个带多条已完成消息的会话。"""
     user = AppUser(
         id=str(uuid.uuid4()),
-        tenant_id="default",
         username=f"compact_{uuid.uuid4().hex[:8]}",
         status="active",
     )
@@ -570,7 +471,6 @@ async def _make_conversation(db, count: int = 6) -> tuple[Conversation, list[Mes
     await db.flush()
     conv = Conversation(
         session_id=f"s-{uuid.uuid4().hex[:10]}",
-        tenant_id="default",
         owner_user_id=user.id,
         workflow_id=1,
     )

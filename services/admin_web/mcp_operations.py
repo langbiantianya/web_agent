@@ -36,7 +36,6 @@ async def validate_mcp_connection(
 async def page_bindings(
     db: Any,
     servers: list[Any],
-    tenant_id: str,
 ) -> tuple[dict[int, list[Any]], dict[str, list[str]]]:
     """加载每台 MCP 服务器的工具与 Agent 引用。"""
     tools_by_server = {
@@ -44,7 +43,7 @@ async def page_bindings(
         for server in servers
     }
     used_by_by_server = {
-        server.code: await mcp_server_repo.agents_using(db, server, tenant_id)
+        server.code: await mcp_server_repo.agents_using(db, server)
         for server in servers
     }
     return tools_by_server, used_by_by_server

@@ -6,8 +6,6 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.core.admin_access import TENANT_ID_RE
-from app.core.admin_authz import ROLE_DOMAIN
 from app.models.admin_control import CasbinRule
 
 
@@ -20,7 +18,7 @@ CRITICAL_PAGES = {
 ROLE_CODE_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
 
 # 内置角色被 OAuth 映射和默认策略引用；允许改权限，但不允许删除。
-BUILTIN_ROLES = frozenset({"viewer", "operator", "tenant_admin"})
+BUILTIN_ROLES = frozenset({"viewer", "operator", "admin"})
 
 KNOWN_PERMISSIONS = {
     ("admin", "read"),
@@ -45,15 +43,11 @@ KNOWN_PERMISSIONS = {
     ("casbin", "mapping_manage"),
     ("oauth_provider", "read"),
     ("oauth_provider", "manage"),
-    ("cross_tenant", "read"),
-    ("cross_tenant", "manage"),
     ("platform_admin", "owner"),
 }
 
 PLATFORM_ONLY_PERMISSIONS = frozenset(
     {
-        ("cross_tenant", "read"),
-        ("cross_tenant", "manage"),
         ("platform_admin", "owner"),
     }
 )
@@ -70,7 +64,6 @@ PERMISSION_DESCRIPTIONS = {
     "admin_user": "OAuth administrator identities",
     "casbin": "Roles, policy rules and OAuth mappings",
     "oauth_provider": "OIDC provider configuration",
-    "cross_tenant": "Cross-tenant administration",
     "platform_admin": "Platform super-administrator ownership",
 }
 
@@ -151,12 +144,12 @@ def role_summary_rows(
 ) -> list[RoleSummary]:
     """把 Casbin p/g 规则投影为角色、权限、继承和引用计数。
 
-    **按角色编码聚合，不看域名**（V4.20）：同一个 ``role:<code>`` 的 p 规则
-    落在那一个域都并进同一个角色。迁移 ``0026`` 已经把存量角色定义统一归到
-    ``ROLE_DOMAIN``；这里按 code 聚合，只是让读侧对没跑迁移的旧数据也自洽。
+    **按角色编码聚合，不看域名**：同一个 ``role:<code>`` 的 p 规则并进同一个
+    角色。策略不再分域名，``p`` 规则只有三段——主体 ``v0``、对象 ``v1``、
+    操作 ``v2``。
 
     ``g`` 规则有两种，按主体区分：``role:x → role:y`` 是角色继承，记进
-    ``parents``；``user:x → role:y`` 是成员（按租户域授予的），只计数。
+    ``parents``；``user:x → role:y`` 是成员，只计数。
     """
     permissions: dict[str, set[tuple[str, str]]] = {}
     parents: dict[str, set[str]] = {}
@@ -167,7 +160,7 @@ def role_summary_rows(
         if rule.ptype == "p" and subject.startswith("role:"):
             code = subject.removeprefix("role:")
             permissions.setdefault(code, set()).add(
-                (rule.v2 or "", rule.v3 or "")
+                (rule.v1 or "", rule.v2 or "")
             )
         elif rule.ptype == "g" and subject.startswith("role:"):
             code = subject.removeprefix("role:")
@@ -204,7 +197,7 @@ def creates_role_cycle(
     """判断继承变更是否形成环。
 
     只看角色之间的 ``g`` 规则（``role:`` 开头）——``user:`` 开头的成员规则
-    不参与角色继承图。V4.20 起角色不分域名，所以不再需要按域名过滤边。
+    不参与角色继承图。策略不再分域名，所以不需要按域名过滤边。
     """
     graph: dict[str, set[str]] = {role_code: set(parents)}
     for rule in all_rules:
@@ -240,9 +233,7 @@ __all__ = [
     "PERMISSION_DESCRIPTIONS",
     "PLATFORM_ONLY_PERMISSIONS",
     "ROLE_CODE_RE",
-    "ROLE_DOMAIN",
     "RoleSummary",
-    "TENANT_ID_RE",
     "creates_role_cycle",
     "form_permissions",
     "parse_permission_values",

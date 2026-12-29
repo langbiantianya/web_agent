@@ -53,7 +53,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 - `agent.tool_policy` 可进一步控制单个工具是否启用、同名工具并发和超时；禁用工具不会
   出现在模型工具清单中。
 - 同名工具并发是**进程级**口径：闸门在 `tool_gates.py` 的进程级注册表里，按
-  `(tenant_id, tool_name)` 索引，跨节点、跨并行分支共享同一个 `max_concurrency` 上限
+  `tool_name` 索引，跨节点、跨并行分支共享同一个 `max_concurrency` 上限
   （不是每节点各一个——`AgentRunner` 是「一次节点执行」的生命周期）。工具超时时会取消
   本地任务并把取消传回远端（MCP 请求 / studio 调用），但远端是否真的停下不保证，所以
   回灌文案是「已放弃等待，远端可能仍在执行」。
@@ -66,7 +66,8 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
   refresh token 被令牌端点明确拒绝时会清掉缓存并回落 `client_credentials`。
 - 工具失败会作为 `tool_result` 回灌给模型，通常不会直接失败整个 run。
 - 每次工具执行都会经 `tool_audit.py` 独立写入脱敏审计账本；审计失败只记日志，
-  不改变工具结果。管理员通过 `/api/tool-audits` 按租户查询，结果默认保留 30 天。
+  不改变工具结果。管理员通过 `/api/tool-audits` 按 run / 节点 / 工具 / 来源 / 结果过滤查询，
+  结果默认保留 30 天。
 - `trace.py` 校验并传播 W3C `traceparent`；每次工具调用创建 child span。
 
 ## Agent 运行时上下文（V4.13）
@@ -143,7 +144,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `json_shape.py` | 请求 Schema 与工作流覆盖共用的 JSON 深度/规模守卫 |
 | `workflow_templates.py` | 常用 Agent 工作流模板注册与图定义展开（V4.16） |
 | `tool_policy.py` | 工具启用、并发和超时策略 |
-| `tool_gates.py` | 按 `(tenant_id, tool_name)` 索引的进程级工具并发闸门 |
+| `tool_gates.py` | 按 `tool_name` 索引的进程级工具并发闸门 |
 | `llm_endpoints.py` | 数据库 LLM 接口优先级与兼容回退 |
 | `tools.py` | 内置工具注册表和动态工具分发 |
 | `tool_audit.py` | 工具参数/结果脱敏、审计落库与保留期清理 |

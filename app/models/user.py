@@ -18,7 +18,6 @@ class AppUser(Base):
     __tablename__ = "app_user"
 
     id: Mapped[str] = mapped_column(sa.String(36), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     username: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     phone: Mapped[str | None] = mapped_column(sa.String(32), nullable=True)
     phone_verified: Mapped[int | None] = mapped_column(sa.SmallInteger, nullable=True)
@@ -36,10 +35,9 @@ class AppUser(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "username", name="uq_app_user_tenant_username"),
-        sa.UniqueConstraint("tenant_id", "phone", name="uq_app_user_tenant_phone"),
-        sa.UniqueConstraint("tenant_id", "email", name="uq_app_user_tenant_email"),
-        sa.Index("idx_app_user_tenant_status", "tenant_id", "status"),
+        sa.UniqueConstraint("username", name="uq_app_user_username"),
+        sa.UniqueConstraint("phone", name="uq_app_user_phone"),
+        sa.UniqueConstraint("email", name="uq_app_user_email"),
     )
 
 

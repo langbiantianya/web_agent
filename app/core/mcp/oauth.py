@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # 弱引用：锁只在被用着（有人持有 / 等待）时才留在表里，没人用就随 GC
 # 回收——否则每见过一台服务器就多一条永不释放的条目（I9 次要泄漏）。
-_LOCKS: weakref.WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = (
     weakref.WeakValueDictionary()
 )
 
@@ -41,9 +41,9 @@ class _TokenEndpointError(McpOAuthError):
     """token endpoint **明确返回了错误状态**（不是网络不可达）。"""
 
 
-def _lock_for(tenant_id: str, code: str) -> asyncio.Lock:
+def _lock_for(code: str) -> asyncio.Lock:
     """取同一 MCP 服务器的令牌刷新锁，避免并发请求打出多份 token。"""
-    key = (tenant_id or "default", code)
+    key = code
     lock = _LOCKS.get(key)
     if lock is None:
         lock = asyncio.Lock()
@@ -169,10 +169,7 @@ async def _persist_token(server, data: dict[str, Any]) -> str:
     async with SessionLocal() as db:
         await db.execute(
             sa.update(McpServer)
-            .where(
-                McpServer.id == server.id,
-                McpServer.tenant_id == (server.tenant_id or "default"),
-            )
+            .where(McpServer.id == server.id)
             .values(
                 oauth_access_token_cipher=encrypt(access),
                 oauth_refresh_token_cipher=encrypt(refresh) if refresh else None,
@@ -196,10 +193,7 @@ async def _clear_refresh_token(server) -> None:
     async with SessionLocal() as db:
         await db.execute(
             sa.update(McpServer)
-            .where(
-                McpServer.id == server.id,
-                McpServer.tenant_id == (server.tenant_id or "default"),
-            )
+            .where(McpServer.id == server.id)
             .values(oauth_refresh_token_cipher=None)
         )
         await db.commit()
@@ -213,7 +207,7 @@ async def access_token(server) -> str:
     ``client_credentials``（I9）；网络不可达之类的错误不回落也不清缓存——
     那不是 refresh token 的错。
     """
-    async with _lock_for(server.tenant_id or "default", server.code):
+    async with _lock_for(server.code):
         if _token_is_fresh(server):
             token = decrypt(server.oauth_access_token_cipher)
             if token:
@@ -275,10 +269,7 @@ async def revoke(server) -> bool:
     async with SessionLocal() as db:
         await db.execute(
             sa.update(McpServer)
-            .where(
-                McpServer.id == server.id,
-                McpServer.tenant_id == (server.tenant_id or "default"),
-            )
+            .where(McpServer.id == server.id)
             .values(
                 oauth_access_token_cipher=None,
                 oauth_refresh_token_cipher=None,

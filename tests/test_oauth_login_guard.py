@@ -60,7 +60,6 @@ async def _make_provider(code: str) -> OAuthProvider:
     """建一个启用中的登录供应商。"""
     async with SessionLocal() as db:
         provider = OAuthProvider(
-            tenant_id="default",
             code=code,
             display_name=code,
             issuer="https://idp.example",
@@ -91,7 +90,6 @@ async def _attempt_row(
     async with SessionLocal() as db:
         db.add(
             OAuthLoginAttempt(
-                tenant_id="default",
                 provider_id=provider_id,
                 state_hash=hashlib.sha256(
                     f"{provider_id}:{uuid.uuid4()}".encode()
@@ -336,7 +334,6 @@ async def test_admin_oauth_start_is_rate_limited():
     async with AdminSessionLocal() as db:
         db.add(
             OAuthProvider(
-                tenant_id="default",
                 code="admin-rl",
                 display_name="admin-rl",
                 issuer="https://idp.example",

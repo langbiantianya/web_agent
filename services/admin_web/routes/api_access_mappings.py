@@ -1,8 +1,8 @@
 """OAuth 外部角色映射的 JSON API（V4.10）。
 
-把「外部 IdP 里的角色值」映射到 Casbin 角色。可见性判定（供应商必须在
-管理员的租户内、必须开启后台登录）与「角色必须在该租户存在」的检查
-都在这里。
+把「外部 IdP 里的角色值」映射到 Casbin 角色。供应商可见性（必须开启后台
+登录）与「目标角色必须存在」的检查都在这里。多租户已删除，映射不再按
+租户过滤。
 """
 
 from __future__ import annotations
@@ -27,8 +27,7 @@ from services.admin_web.rbac import casbin_service
 from services.admin_web.access_api import (
     available_role_codes,
     mapping_provider,
-    provider_visible,
-    role_exists_for_tenant,
+    role_exists,
 )
 
 PAGE_CODE = "access_mappings"
@@ -42,7 +41,6 @@ def _mapping_payload(mapping: Any, provider: Any) -> dict[str, Any]:
         "providerId": mapping.provider_id,
         "providerCode": provider.code if provider is not None else "",
         "providerName": provider.display_name if provider is not None else "",
-        "tenantId": provider.tenant_id if provider is not None else None,
         "claimName": mapping.claim_name,
         "externalValue": mapping.external_value,
         "roleCode": mapping.role_code,
@@ -67,13 +65,6 @@ def register(app: Any) -> None:
             provider_query = sa.select(OAuthProvider).where(
                 OAuthProvider.admin_login_enabled == 1
             )
-            if not principal.is_platform_super_admin:
-                mapping_query = mapping_query.where(
-                    OAuthProvider.tenant_id == principal.tenant_id
-                )
-                provider_query = provider_query.where(
-                    OAuthProvider.tenant_id == principal.tenant_id
-                )
             mappings = list(await db.scalars(mapping_query.order_by(OAuthRoleMapping.id)))
             providers = list(
                 await db.scalars(provider_query.order_by(OAuthProvider.code))
@@ -90,7 +81,6 @@ def register(app: Any) -> None:
                             "id": provider.id,
                             "code": provider.code,
                             "name": provider.display_name,
-                            "tenantId": provider.tenant_id,
                         }
                         for provider in providers
                     ],
@@ -116,11 +106,7 @@ def register(app: Any) -> None:
                     "invalid_input", "供应商不合法", status_code=400
                 ) from exc
             provider = await db.get(OAuthProvider, provider_id)
-            if (
-                provider is None
-                or not provider_visible(principal, provider)
-                or provider.admin_login_enabled != 1
-            ):
+            if provider is None or provider.admin_login_enabled != 1:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
             claim_name = str(body.get("claimName") or "groups").strip()
             external_value = str(body.get("externalValue") or "").strip()
@@ -129,9 +115,9 @@ def register(app: Any) -> None:
                 raise ApiError(
                     "invalid_input", "外部值与目标角色不能为空", status_code=400
                 )
-            if not await role_exists_for_tenant(db, role_code, provider.tenant_id):
+            if not await role_exists(db, role_code):
                 raise ApiError(
-                    "invalid_input", "目标角色在该租户下不存在", status_code=400
+                    "invalid_input", "目标角色不存在", status_code=400
                 )
             if await db.scalar(
                 sa.select(OAuthRoleMapping.id).where(
@@ -154,7 +140,6 @@ def register(app: Any) -> None:
                 action="casbin.oauth_mapping.create",
                 target_type="oauth_role_mapping",
                 target_id=f"{provider_id}:{claim_name}:{external_value}",
-                tenant_id=provider.tenant_id,
                 detail={"role_code": role_code},
             )
             await db.commit()
@@ -174,7 +159,7 @@ def register(app: Any) -> None:
             mapping = await db.get(OAuthRoleMapping, mapping_id)
             if mapping is None:
                 raise ApiError("not_found", "映射不存在", status_code=404)
-            provider = await mapping_provider(db, principal, mapping)
+            provider = await mapping_provider(db, mapping)
             if provider is None:
                 raise ApiError("not_found", "映射不存在", status_code=404)
             before = {
@@ -185,11 +170,9 @@ def register(app: Any) -> None:
             # 映射悄悄停用，只传 enabled 也不能把 roleCode 清空导致 400。
             if "roleCode" in body:
                 role_code = str(body.get("roleCode") or "").strip()
-                if not role_code or not await role_exists_for_tenant(
-                    db, role_code, provider.tenant_id
-                ):
+                if not role_code or not await role_exists(db, role_code):
                     raise ApiError(
-                        "invalid_input", "目标角色在该租户下不存在", status_code=400
+                        "invalid_input", "目标角色不存在", status_code=400
                     )
                 mapping.role_code = role_code
             if "enabled" in body:
@@ -201,7 +184,6 @@ def register(app: Any) -> None:
                 action="casbin.oauth_mapping.update",
                 target_type="oauth_role_mapping",
                 target_id=str(mapping.id),
-                tenant_id=provider.tenant_id,
                 detail={
                     "before": before,
                     "after": {
@@ -226,7 +208,7 @@ def register(app: Any) -> None:
             mapping = await db.get(OAuthRoleMapping, mapping_id)
             if mapping is None:
                 raise ApiError("not_found", "映射不存在", status_code=404)
-            provider = await mapping_provider(db, principal, mapping)
+            provider = await mapping_provider(db, mapping)
             if provider is None:
                 raise ApiError("not_found", "映射不存在", status_code=404)
             await audit_principal_action(
@@ -235,7 +217,6 @@ def register(app: Any) -> None:
                 action="casbin.oauth_mapping.delete",
                 target_type="oauth_role_mapping",
                 target_id=str(mapping.id),
-                tenant_id=provider.tenant_id,
                 detail={
                     "claim_name": mapping.claim_name,
                     "external_value": mapping.external_value,

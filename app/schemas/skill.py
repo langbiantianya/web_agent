@@ -17,7 +17,6 @@ class SkillSummaryOut(BaseModel):
     """技能列表项。"""
 
     code: str
-    tenant_id: str = "default"
     name: str
     description: str
     origin: str
@@ -45,7 +44,6 @@ class SkillOut(BaseModel):
 
     id: int
     code: str
-    tenant_id: str = "default"
     name: str
     description: str
     license: str

@@ -86,7 +86,6 @@ async def _seed_run(status: str, *, with_approval: bool = True):
             db,
             session_id=f"race-conv-{uuid.uuid4().hex}",
             workflow_id=wf.id,
-            tenant_id="default",
             owner_user_id=user.id,
             title="竞态用例",
         )

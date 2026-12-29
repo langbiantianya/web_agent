@@ -44,7 +44,7 @@ message ExecRequest {
   ExecProfile profile = 11;   // 调用方请求的档位；服务端只能升、不能降
   string image = 12;          // 镜像目录名（不是完整 ref）；空 = default
   string traceparent = 13;    // W3C Trace Context；贯穿 studio / dispatcher / sandbox
-  string tenant_id = 14;      // 租户标识；只用于共享配额与计费标签，不传给脚本环境
+  reserved 14;  // 已删除的旧字段，禁止复用
 }
 
 message ExecResponse {

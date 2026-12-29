@@ -21,7 +21,6 @@ def _to_summary(row) -> ToolAuditSummaryOut:
     """把 ORM 审计行转成不含正文的列表项。"""
     return ToolAuditSummaryOut(
         id=row.id,
-        tenant_id=row.tenant_id,
         run_id=row.run_id,
         node_id=row.node_id,
         tool_call_id=row.tool_call_id,
@@ -65,7 +64,6 @@ async def list_tool_audits(
     """分页查询脱敏工具审计摘要，按最新记录优先。"""
     rows, total = await tool_audit_repo.list(
         db,
-        tenant_id=_admin.tenant_id,
         run_id=run_id,
         node_id=node_id,
         tool_name=tool_name,
@@ -89,7 +87,7 @@ async def get_tool_audit(
     _admin: AuditReadDep,
 ) -> ToolAuditDetailOut:
     """查询单条工具审计，包括脱敏参数和受上限约束的结果。"""
-    row = await tool_audit_repo.get_for_tenant(db, audit_id, _admin.tenant_id)
+    row = await tool_audit_repo.get(db, audit_id)
     if row is None:
         raise NotFoundError(f"工具审计不存在：{audit_id}")
     return _to_detail(row)

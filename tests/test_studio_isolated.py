@@ -119,7 +119,7 @@ class _FakeAdmission:
         if self.unavailable:
             raise QuotaAdmissionError("quota_unavailable", "dispatcher 不可达")
         if self.deny:
-            raise QuotaAdmissionError("quota_exceeded", "tenant_budget 已满")
+            raise QuotaAdmissionError("quota_exceeded", "global_budget 已满")
         return "lease-1"
 
     async def release_quota(self, lease_id: str) -> bool:
@@ -408,7 +408,7 @@ async def test_sandbox_resource_usage_and_estimated_cost_are_recorded():
     stub, server = await _start(service)
     try:
         response = await _exec(
-            stub, skill="iso-skill", tenant_id="tenant-cost", request_id="cost-1"
+            stub, skill="iso-skill", request_id="cost-1"
         )
         assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
         assert response.cpu_seconds == pytest.approx(0.2)
@@ -421,8 +421,8 @@ async def test_sandbox_resource_usage_and_estimated_cost_are_recorded():
             line
             for line in text.splitlines()
             if line.startswith(
-                'studio_estimated_cost_total{tenant="tenant-cost",'
-                'skill="iso-skill",profile="isolated"}'
+                'studio_estimated_cost_total{skill="iso-skill",'
+                'profile="isolated"}'
             )
         )
         assert float(cost_line.rsplit(" ", 1)[1]) > 0.4
@@ -430,8 +430,8 @@ async def test_sandbox_resource_usage_and_estimated_cost_are_recorded():
         await server.stop(grace=1)
 
 
-async def test_isolated_admission_receives_tenant_and_releases_lease():
-    """isolated 请求使用共享租户配额面，并在执行后释放租约。"""
+async def test_isolated_admission_releases_lease():
+    """isolated 请求使用共享配额面，并在执行后释放租约。"""
     admission = _FakeAdmission()
     service = StudioService(
         _config(isolated_skill_codes=("iso-skill",)),
@@ -443,11 +443,10 @@ async def test_isolated_admission_receives_tenant_and_releases_lease():
         response = await _exec(
             stub,
             skill="iso-skill",
-            tenant_id="tenant-blue",
             request_id="quota-ok",
         )
         assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
-        assert admission.acquired[0]["tenant_id"] == "tenant-blue"
+        assert "tenant_id" not in admission.acquired[0]
         assert admission.acquired[0]["skill"] == "iso-skill"
         assert admission.acquired[0]["cost"] >= 1
         assert admission.released == ["lease-1"]
@@ -468,7 +467,7 @@ async def test_isolated_admission_denial_fails_closed():
     try:
         with pytest.raises(grpc.aio.AioRpcError) as excinfo:
             await _exec(
-                stub, skill="iso-skill", tenant_id="tenant-red", request_id="q-deny"
+                stub, skill="iso-skill", request_id="q-deny"
             )
         assert excinfo.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
         assert "quota_exceeded" in excinfo.value.details()
@@ -485,7 +484,7 @@ async def test_fast_profile_does_not_depend_on_shared_admission():
     stub, server = await _start(service)
     try:
         response = await _exec(
-            stub, skill="plain-skill", tenant_id="tenant-red", request_id="q-fast"
+            stub, skill="plain-skill", request_id="q-fast"
         )
         assert response.status == studio_pb2.EXEC_STATUS_COMPLETED
         assert response.stdout.strip() == "ok"
@@ -532,17 +531,17 @@ async def test_dispatcher_admission_errors_distinguish_unavailable_and_exceeded(
     monkeypatch.setattr(runtime, "_post", _unreachable)
     with pytest.raises(QuotaAdmissionError) as excinfo:
         await runtime.acquire_quota(
-            tenant_id="t", skill="s", cost=1.0, lease_ms=1000
+            skill="s", cost=1.0, lease_ms=1000
         )
     assert excinfo.value.code == "quota_unavailable"
 
     async def _denied(*args, **kwargs):
-        return 429, {"error_code": "quota_exceeded", "error": "tenant_budget 已满"}
+        return 429, {"error_code": "quota_exceeded", "error": "global_budget 已满"}
 
     monkeypatch.setattr(runtime, "_post", _denied)
     with pytest.raises(QuotaAdmissionError) as excinfo:
         await runtime.acquire_quota(
-            tenant_id="t", skill="s", cost=1.0, lease_ms=1000
+            skill="s", cost=1.0, lease_ms=1000
         )
     assert excinfo.value.code == "quota_exceeded"
 

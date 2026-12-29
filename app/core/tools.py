@@ -811,7 +811,7 @@ async def _disabled_tool_names() -> set[str]:
 
 
 async def build_openai_tools(
-    names: list[str] | None, tenant_id: str = "default"
+    names: list[str] | None,
 ) -> list[dict] | None:
     """把工具名列表展开成 OpenAI 的 ``tools`` 参数。
     schema（dict）。曾经这里直接 ``TOOL_REGISTRY.get(name)``，遇到 dict 会抛
@@ -834,7 +834,7 @@ async def build_openai_tools(
         return None
     # 管理员在「工具配置」里停用的工具不展开给模型（审查 M5）。
     disabled = await _disabled_tool_names()
-    mcp_specs = await _mcp_openai_specs(names, tenant_id=tenant_id)
+    mcp_specs = await _mcp_openai_specs(names)
     specs: list[dict] = []
     for name in names:
         if not isinstance(name, str):
@@ -862,7 +862,7 @@ async def build_openai_tools(
 
 
 async def _mcp_openai_specs(
-    names: list[str], tenant_id: str = "default"
+    names: list[str],
 ) -> dict[str, dict]:
     """把 MCP 工具名展开成 OpenAI function schema。
 
@@ -884,8 +884,8 @@ async def _mcp_openai_specs(
 
     out: dict[str, dict] = {}
     async with SessionLocal() as db:
-        rows = await mcp_tool_repo.list_all(db, tenant_id=tenant_id)
-        servers = await mcp_server_repo.map_by_id(db, tenant_id=tenant_id)
+        rows = await mcp_tool_repo.list_all(db)
+        servers = await mcp_server_repo.map_by_id(db)
     for row in rows:
         if row.qualified_name not in wanted:
             continue
@@ -911,7 +911,6 @@ async def execute_tool(
     name: str,
     arguments: str | dict,
     allowed: list[str] | None = None,
-    tenant_id: str = "default",
 ) -> tuple[bool, str]:
     """执行一个工具，返回 ``(是否成功, 给模型看的结果文本)``。
 
@@ -944,7 +943,7 @@ async def execute_tool(
         )
     if is_mcp_name(name):
         # MCP 分支：名字 → 服务器 → tools/call（§21.9）。白名单已经校验过。
-        ok, text = await _execute_mcp_tool(name, arguments, tenant_id=tenant_id)
+        ok, text = await _execute_mcp_tool(name, arguments)
         return await _screen_and_return(ok, text, name)
     spec = TOOL_REGISTRY.get(name)
     if spec is None:
@@ -977,7 +976,7 @@ async def execute_tool(
 
 
 async def _execute_mcp_tool(
-    name: str, arguments: str | dict, tenant_id: str = "default"
+    name: str, arguments: str | dict
 ) -> tuple[bool, str]:
     """执行一个 MCP 工具。
 
@@ -1008,7 +1007,7 @@ async def _execute_mcp_tool(
         return False, f"错误：{exc}"
 
     async with SessionLocal() as db:
-        server = await mcp_server_repo.get_by_code(db, server_code, tenant_id)
+        server = await mcp_server_repo.get_by_code(db, server_code)
     if server is None:
         return False, f"错误：MCP 服务器「{server_code}」不存在。"
     if not server.enabled:

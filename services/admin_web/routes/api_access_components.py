@@ -1,8 +1,8 @@
 """组件权限配置的 JSON API（V4.10）。
 
 与页面权限 API 同构，只是绑定对象从「页面」换成「页面下的组件」。
-判定依旧复用 ``routes/access.py`` 里的租户与绑定校验，审计动作沿用
-``admin_ui.component_permissions.*``。
+判定依旧复用页面权限的绑定校验，审计动作沿用
+``admin_ui.component_permissions.*``。多租户已删除，绑定不再分作用域。
 """
 
 from __future__ import annotations
@@ -16,12 +16,10 @@ from app.models.admin_control import (
     AdminComponentDefinition,
     AdminComponentPermission,
     AdminPageDefinition,
-    permission_binding_scope,
 )
 from services.admin_web.access_api import (
     parse_api_permissions,
     permission_catalog,
-    resolve_tenant,
 )
 from services.admin_web.api_support import (
     ApiError,
@@ -33,7 +31,6 @@ from services.admin_web.api_support import (
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.registry import page_spec
 from services.admin_web.access_api import (
-    available_tenants,
     bindable_permissions,
     may_bind_permissions,
 )
@@ -78,21 +75,13 @@ def _component_payload(
 
 def _group_bindings(rows: list[Any]) -> dict[tuple[str, str], list[dict[str, Any]]]:
     """把绑定行按（页面, 组件）分组。"""
-    grouped: dict[tuple[str, str], dict[str | None, list[str]]] = {}
+    grouped: dict[tuple[str, str], list[str]] = {}
     for row in rows:
         key = (row.page_code, row.component_code)
-        scope = grouped.setdefault(key, {})
-        scope.setdefault(row.tenant_id, []).append(
-            f"{row.object_name}.{row.action_name}"
-        )
+        grouped.setdefault(key, []).append(f"{row.object_name}.{row.action_name}")
     return {
-        key: [
-            {"tenantId": tenant_id, "permissions": sorted(permissions)}
-            for tenant_id, permissions in sorted(
-                scopes.items(), key=lambda item: (item[0] is not None, item[0] or "")
-            )
-        ]
-        for key, scopes in grouped.items()
+        key: [{"permissions": sorted(permissions)}]
+        for key, permissions in grouped.items()
     }
 
 
@@ -116,21 +105,8 @@ def register(app: Any) -> None:
                     )
                 )
             )
-            statement = sa.select(AdminComponentPermission)
-            if not principal.is_platform_super_admin:
-                statement = statement.where(
-                    sa.or_(
-                        AdminComponentPermission.tenant_id.is_(None),
-                        AdminComponentPermission.tenant_id == principal.tenant_id,
-                    )
-                )
-            rows = list(await db.scalars(statement))
+            rows = list(await db.scalars(sa.select(AdminComponentPermission)))
             grouped = _group_bindings(rows)
-            if not principal.is_platform_super_admin:
-                for key, scopes in list(grouped.items()):
-                    tenant_scopes = [scope for scope in scopes if scope["tenantId"]]
-                    if tenant_scopes:
-                        grouped[key] = tenant_scopes
             page_rows = list(await db.scalars(sa.select(AdminPageDefinition)))
             page_titles = {row.code: row.title for row in page_rows}
             bindable = await bindable_permissions(db, principal)
@@ -146,7 +122,6 @@ def register(app: Any) -> None:
                 {
                     "items": items,
                     "permissionOptions": permission_catalog(bindable),
-                    "tenantOptions": await available_tenants(db, principal, rows),
                 }
             )
         finally:
@@ -157,7 +132,7 @@ def register(app: Any) -> None:
     async def api_access_components_save(
         page_code: str, component_code: str, request: Request
     ):
-        """保存或重置某个租户范围下的组件权限绑定。"""
+        """保存或重置组件的权限绑定。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
@@ -168,7 +143,6 @@ def register(app: Any) -> None:
             )
             if definition is None:
                 raise ApiError("not_found", "组件不存在", status_code=404)
-            tenant_id = resolve_tenant(principal, body.get("tenantId"))
             operation = str(body.get("operation") or "save")
             if operation not in {"save", "reset"}:
                 raise ApiError(
@@ -176,15 +150,10 @@ def register(app: Any) -> None:
                 )
             target_id = f"{page_code}/{component_code}"
             if operation == "reset":
-                if tenant_id is None:
-                    raise ApiError(
-                        "invalid_input", "重置必须指定租户范围", status_code=400
-                    )
                 await db.execute(
                     sa.delete(AdminComponentPermission).where(
                         AdminComponentPermission.page_code == page_code,
                         AdminComponentPermission.component_code == component_code,
-                        AdminComponentPermission.tenant_id == tenant_id,
                     )
                 )
                 await audit_principal_action(
@@ -193,8 +162,6 @@ def register(app: Any) -> None:
                     action="admin_ui.component_permissions.reset",
                     target_type="admin_component",
                     target_id=target_id,
-                    tenant_id=tenant_id,
-                    detail={"scope": permission_binding_scope(tenant_id)},
                 )
                 await db.commit()
                 return json_response(
@@ -202,16 +169,11 @@ def register(app: Any) -> None:
                         "item": {
                             "pageCode": page_code,
                             "componentCode": component_code,
-                            "tenantId": tenant_id,
                             "permissions": [],
                         }
                     }
                 )
             permissions = parse_api_permissions(body.get("permissions"))
-            if tenant_id is not None and not permissions:
-                raise ApiError(
-                    "invalid_input", "租户级绑定不能为空", status_code=400
-                )
             if not await may_bind_permissions(db, principal, permissions):
                 raise ApiError(
                     "forbidden", "不能绑定超出自身范围的权限", status_code=403
@@ -220,18 +182,11 @@ def register(app: Any) -> None:
                 sa.delete(AdminComponentPermission).where(
                     AdminComponentPermission.page_code == page_code,
                     AdminComponentPermission.component_code == component_code,
-                    (
-                        AdminComponentPermission.tenant_id.is_(None)
-                        if tenant_id is None
-                        else AdminComponentPermission.tenant_id == tenant_id
-                    ),
                 )
             )
             for object_name, action in permissions:
                 db.add(
                     AdminComponentPermission(
-                        tenant_id=tenant_id,
-                        binding_scope=permission_binding_scope(tenant_id),
                         page_code=page_code,
                         component_code=component_code,
                         object_name=object_name,
@@ -244,9 +199,7 @@ def register(app: Any) -> None:
                 action="admin_ui.component_permissions.update",
                 target_type="admin_component",
                 target_id=target_id,
-                tenant_id=tenant_id,
                 detail={
-                    "scope": permission_binding_scope(tenant_id),
                     "permissions": [f"{name}.{action}" for name, action in permissions],
                 },
             )
@@ -256,7 +209,6 @@ def register(app: Any) -> None:
                     "item": {
                         "pageCode": page_code,
                         "componentCode": component_code,
-                        "tenantId": tenant_id,
                         "permissions": [
                             f"{name}.{action}" for name, action in permissions
                         ],

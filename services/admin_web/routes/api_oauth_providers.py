@@ -25,7 +25,6 @@ from services.admin_web.api_support import (
     json_response,
     parse_enabled,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import (
     audit_principal_action,
@@ -145,12 +144,12 @@ def register(app: Any) -> None:
     @app.get("/admin/api/oauth-providers")
     @api_route
     async def api_oauth_providers_list(request: Request):
-        """列出当前租户的 OAuth Provider。"""
+        """列出全部 OAuth Provider。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            rows = await oauth_provider_repo.list(db, tenant_of(principal, request))
+            rows = await oauth_provider_repo.list(db)
             return json_response(
                 {
                     "items": [provider_payload(row) for row in rows],
@@ -178,15 +177,13 @@ def register(app: Any) -> None:
                     status_code=400,
                     field_errors=_field_errors(exc),
                 ) from exc
-            tenant_id = tenant_of(principal, request)
-            if await oauth_provider_repo.get(db, payload.code, tenant_id):
+            if await oauth_provider_repo.get(db, payload.code):
                 raise ApiError(
                     "duplicate", "该供应商 code 已存在", status_code=409
                 )
             stored = _stored_fields(payload, exclude=("client_secret", "code"))
             row = await oauth_provider_repo.create(
                 db,
-                tenant_id=tenant_id,
                 code=payload.code,
                 client_secret=payload.client_secret,
                 **stored,
@@ -197,7 +194,6 @@ def register(app: Any) -> None:
                 action="oauth_provider.create",
                 target_type="oauth_provider",
                 target_id=row.code,
-                tenant_id=tenant_id,
                 detail={
                     "client_login": bool(row.client_login_enabled),
                     "admin_login": bool(row.admin_login_enabled),
@@ -220,8 +216,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            row = await oauth_provider_repo.get(db, code, tenant_id)
+            row = await oauth_provider_repo.get(db, code)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
             snake = _to_snake(body)
@@ -247,7 +242,6 @@ def register(app: Any) -> None:
                 action="oauth_provider.update",
                 target_type="oauth_provider",
                 target_id=code,
-                tenant_id=tenant_id,
                 detail={
                     "client_login": bool(row.client_login_enabled),
                     "admin_login": bool(row.admin_login_enabled),
@@ -267,8 +261,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            row = await oauth_provider_repo.get(db, code, tenant_id)
+            row = await oauth_provider_repo.get(db, code)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
             enabled = parse_enabled(body)
@@ -279,7 +272,6 @@ def register(app: Any) -> None:
                 action="oauth_provider.toggle",
                 target_type="oauth_provider",
                 target_id=code,
-                tenant_id=tenant_id,
                 detail={"enabled": enabled},
             )
             await db.commit()
@@ -295,8 +287,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            row = await oauth_provider_repo.get(db, code, tenant_id)
+            row = await oauth_provider_repo.get(db, code)
             if row is None:
                 raise ApiError("not_found", "供应商不存在", status_code=404)
             try:
@@ -310,7 +301,6 @@ def register(app: Any) -> None:
                     target_type="oauth_provider",
                     target_id=code,
                     outcome="denied",
-                    tenant_id=tenant_id,
                     detail={"code": "in_use"},
                 )
                 raise ApiError(
@@ -322,7 +312,6 @@ def register(app: Any) -> None:
                 action="oauth_provider.delete",
                 target_type="oauth_provider",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"ok": True})

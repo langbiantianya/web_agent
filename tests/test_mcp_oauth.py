@@ -1,4 +1,4 @@
-"""MCP OAuth machine identity, encrypted token cache and tenant isolation."""
+"""MCP OAuth machine identity, encrypted token cache and single-tenant visibility."""
 
 from __future__ import annotations
 
@@ -67,7 +67,6 @@ async def test_oauth_secret_is_encrypted_and_only_reported_as_configured(client)
         assert server.oauth_client_secret_cipher
         assert "super-secret-value" not in server.oauth_client_secret_cipher
         assert decrypt(server.oauth_client_secret_cipher) == "super-secret-value"
-        assert server.tenant_id == "default"
 
 
 async def test_oauth_token_is_cached_encrypted_and_refreshable(client, monkeypatch):
@@ -249,46 +248,31 @@ async def test_refresh_fallback_failure_keeps_refresh_token(client, monkeypatch)
 def test_lock_registry_releases_unused_locks():
     """令牌刷新锁随引用回收，不会每见一台服务器就永久留一条（I9）。"""
     oauth._LOCKS.clear()  # noqa: SLF001
-    lock = oauth._lock_for("tenant-x", "server-x")
-    assert oauth._lock_for("tenant-x", "server-x") is lock
+    lock = oauth._lock_for("server-x")
+    assert oauth._lock_for("server-x") is lock
     del lock
     gc.collect()
-    assert ("tenant-x", "server-x") not in oauth._LOCKS  # noqa: SLF001
+    assert "server-x" not in oauth._LOCKS  # noqa: SLF001
 
 
-async def test_mcp_servers_are_isolated_by_admin_tenant(client):
-    """A MCP server created in one tenant is invisible to another tenant."""
+async def test_mcp_server_is_visible_in_single_tenant(client):
+    """单租户下管理员创建的 MCP 服务器对所有管理员可见。"""
     suffix = uuid4().hex[:8]
-    tenant = f"tenant-{suffix}"
-    tenant_client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=admin_api_app()),
-        base_url="http://test",
-        timeout=30,
+    code = f"sharedmcp{suffix}"
+    created = await client.post(
+        "/api/mcp/servers",
+        headers=ADMIN_HEADERS,
+        json={
+            "code": code,
+            "transport": "http",
+            "url": "https://mcp.example.com/mcp",
+        },
     )
-    await authenticate_admin(
-        tenant_client,
-        tenant_id=tenant,
-        platform_super=False,
-        roles=("tenant_admin",),
-    )
-    code = f"tenantmcp{suffix}"
-    try:
-        created = await tenant_client.post(
-            "/api/mcp/servers",
-            json={
-                "code": code,
-                "transport": "http",
-                "url": "https://mcp.example.com/mcp",
-            },
-        )
-        assert created.status_code == 201, created.text
-        assert created.json()["tenant_id"] == tenant
-        assert (
-            await client.get(f"/api/mcp/servers/{code}")
-        ).status_code == 404
-        listing = await client.get("/api/mcp/servers")
-        assert code not in {item["code"] for item in listing.json()}
-    finally:
-        await tenant_client.aclose()
+    assert created.status_code == 201, created.text
+    assert "tenant_id" not in created.json()
+    detail = await client.get(f"/api/mcp/servers/{code}")
+    assert detail.status_code == 200
+    listing = await client.get("/api/mcp/servers")
+    assert code in {item["code"] for item in listing.json()}
 
 

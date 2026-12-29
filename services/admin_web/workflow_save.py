@@ -59,7 +59,6 @@ async def prepare_workflow_update(
     db: Any,
     form: Any,
     *,
-    tenant_id: str,
     locale: str = "zh-CN",
 ) -> tuple[WorkflowUpdate | None, list[dict[str, Any]]]:
     """校验一次工作流更新。
@@ -98,7 +97,6 @@ async def prepare_workflow_update(
     binding_errors = await _agent_binding_errors(
         db,
         payload.definition.model_dump(by_alias=True, exclude_none=True),
-        tenant_id,
         locale=locale,
     )
     if binding_errors:
@@ -109,8 +107,6 @@ async def prepare_workflow_update(
 async def prepare_workflow_create(
     db: Any,
     form: Any,
-    *,
-    tenant_id: str,
 ) -> tuple[WorkflowCreate | None, str]:
     """校验一次工作流创建。
 
@@ -131,9 +127,7 @@ async def prepare_workflow_create(
     raw_definition = str(form.get("definition") or "").strip()
     definition: Any
     if agent_code:
-        initial_agent = await agent_repo.get_by_code(
-            db, agent_code, tenant_id=tenant_id
-        )
+        initial_agent = await agent_repo.get_by_code(db, agent_code)
         if initial_agent is None or not initial_agent.enabled:
             # 初始 Agent 必须真实存在，否则建出来的编排一跑就找不到 Agent。
             return None, "invalid"
@@ -165,7 +159,7 @@ async def prepare_workflow_create(
             definition = json_object(raw_definition)
         except (ValidationError, ValueError):
             return None, "invalid"
-        if await _agent_binding_errors(db, definition, tenant_id):
+        if await _agent_binding_errors(db, definition):
             return None, "invalid"
     return await _create_payload(db, form, definition, fallback_source=agent_code)
 

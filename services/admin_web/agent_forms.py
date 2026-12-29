@@ -32,17 +32,16 @@ def _form_list(form, name: str) -> list[str]:
 
 async def _agent_form_values(
     db,
-    tenant_id: str,
     form,
     *,
     enabled_default: bool = True,
 ) -> dict:
     """解析并校验 Agent 表单，并解析所选 LLM 连接。"""
     skills = [row.code for row in await skill_repo.list(
-        db, only_enabled=True, limit=1000, tenant_id=tenant_id
+        db, only_enabled=True, limit=1000
     )]
     mcp_names = await mcp_tool_repo.qualified_names(
-        db, tenant_id=tenant_id, only_enabled=True
+        db, only_enabled=True
     )
     tools = normalize_tool_names(_form_list(form, "tools"), mcp_names)
     try:

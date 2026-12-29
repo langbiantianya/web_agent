@@ -21,7 +21,7 @@ def test_legacy_admin_key_is_gone_and_session_is_required():
 def test_platform_super_admin_can_manage_agents_and_workflows():
     """平台超级管理员绕过 Casbin，完成最小 CRUD。"""
     client = TestClient(admin_api_app())
-    authenticate_admin_sync(client, tenant_id="tenant-admin-api")
+    authenticate_admin_sync(client)
     tag = uuid4().hex[:8]
     agent_code = f"admin-agent-{tag}"
 
@@ -80,46 +80,5 @@ def test_viewer_can_read_but_cannot_write_management_resources():
     )
     assert denied.status_code == 403
     assert denied.json()["code"] == "forbidden"
-
-
-def test_oauth_admin_cannot_spoof_another_tenant():
-    """OAuth 管理员提交其他租户 Header 时直接拒绝。"""
-    client = TestClient(admin_api_app())
-    authenticate_admin_sync(
-        client,
-        tenant_id="tenant-a",
-        platform_super=False,
-        roles=("tenant_admin",),
-    )
-    client.headers["X-Tenant-ID"] = "tenant-b"
-    response = client.get("/api/agents")
-    assert response.status_code == 403
-
-
-def test_agent_records_are_isolated_by_effective_tenant():
-    """平台超级管理员切换租户后，不能读取或删除另一租户的 Agent。"""
-    client = TestClient(admin_api_app())
-    authenticate_admin_sync(client, tenant_id="tenant-a")
-    code = f"tenant-agent-{uuid4().hex[:8]}"
-    client.headers["X-Tenant-ID"] = "tenant-a"
-    created = client.post(
-        "/api/agents",
-        json={
-            "code": code,
-            "name": "Tenant A Agent",
-            "system_prompt": "tenant-a",
-            "model": "fake-model",
-        },
-    )
-    assert created.status_code == 201, created.text
-    assert created.json()["code"] == code
-
-    client.headers["X-Tenant-ID"] = "tenant-b"
-    assert client.get(f"/api/agents/{code}").status_code == 404
-    assert code not in {item["code"] for item in client.get("/api/agents").json()}
-    assert client.delete(f"/api/agents/{code}").status_code == 404
-
-    client.headers["X-Tenant-ID"] = "tenant-a"
-    assert client.delete(f"/api/agents/{code}").status_code == 204
 
 

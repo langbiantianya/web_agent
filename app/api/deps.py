@@ -77,8 +77,9 @@ async def optional_user_session(
 ) -> UserPrincipal | None:
     """可选终端用户身份；没有会话时返回 ``None``。
 
-    给**不需要登录也能读**、但登录后可以按租户细分的只读接口用（例如工具
-    目录）。刻意**不**引入后台 Session——客户端服务不该读管理域表。
+    给**不需要登录也能读**、登录后可识别调用者的只读接口用（例如工具
+    目录：登录与未登录看到的是同一份全局目录）。刻意**不**引入后台
+    Session——客户端服务不该读管理域表。
     """
     return await resolve_user_session(db, request_session_token(request))
 

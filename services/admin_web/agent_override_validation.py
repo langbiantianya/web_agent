@@ -19,7 +19,6 @@ from app.repo.tool_setting_repo import tool_setting_repo
 async def override_errors(
     db: Any,
     definition: dict,
-    tenant_id: str,
     *,
     locale: str = "zh-CN",
 ) -> list[dict[str, Any]]:
@@ -44,7 +43,7 @@ async def override_errors(
         if isinstance(raw.get("tools"), list):
             if mcp_names is None:
                 mcp_names = await mcp_tool_repo.qualified_names(
-                    db, tenant_id=tenant_id, only_enabled=True
+                    db, only_enabled=True
                 )
             if disabled_tools is None:
                 disabled_tools = await tool_setting_repo.disabled_names(db)
@@ -70,7 +69,6 @@ async def override_errors(
                         db,
                         only_enabled=True,
                         limit=1000,
-                        tenant_id=tenant_id,
                     )
                 }
             try:

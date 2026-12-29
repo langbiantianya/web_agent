@@ -25,7 +25,6 @@ from services.admin_web.api_support import (
     json_response,
     parse_enabled,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.codegen import generate_code
@@ -47,9 +46,9 @@ _VALIDATION_ERRORS = (
 )
 
 
-async def _code_taken(db: Any, code: str, tenant_id: str | None) -> bool:
+async def _code_taken(db: Any, code: str) -> bool:
     """该 MCP 服务器 code 是否已被占用。"""
-    return await mcp_server_repo.get_by_code(db, code, tenant_id) is not None
+    return await mcp_server_repo.get_by_code(db, code) is not None
 
 
 def register(app: Any) -> None:
@@ -68,14 +67,13 @@ def register(app: Any) -> None:
         try:
             body = await read_json_body(request)
             transport = str(body.get("transport") or "http")
-            tenant_id = tenant_of(principal, request)
             code = str(body.get("code") or "").strip()
             if not code:
                 # V4.18：不填 code 就按名称生成一个。
                 code = await generate_code(
                     str(body.get("name") or "").strip(),
                     prefix="mcp",
-                    exists=lambda candidate: _code_taken(db, candidate, tenant_id),
+                    exists=lambda candidate: _code_taken(db, candidate),
                 )
             try:
                 payload = McpServerCreate(
@@ -92,12 +90,11 @@ def register(app: Any) -> None:
                 )
             except _VALIDATION_ERRORS as exc:
                 raise invalid_error(exc, transport) from exc
-            if await mcp_server_repo.get_by_code(db, payload.code, tenant_id):
+            if await mcp_server_repo.get_by_code(db, payload.code):
                 raise ApiError("duplicate", "该 MCP 服务器 code 已存在", status_code=409)
             row = await mcp_server_repo.create(
                 db,
                 code=payload.code,
-                tenant_id=tenant_id,
                 name=payload.name or payload.code,
                 transport=payload.transport,
                 command=payload.command,
@@ -112,7 +109,6 @@ def register(app: Any) -> None:
                 action="mcp.create",
                 target_type="mcp_server",
                 target_id=row.code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"item": server_payload(row)}, status_code=201)
@@ -131,8 +127,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
+            existing = await mcp_server_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             # 部分更新：没传的端点字段沿用库里已有的值。只改「名字」的
@@ -162,7 +157,7 @@ def register(app: Any) -> None:
             )
             # 端点没变时，不要把未传的字段也写回库。
             if invalidates_tools and await mcp_server_repo.agents_using(
-                db, existing, tenant_id
+                db, existing
             ):
                 raise ApiError(
                     "in_use",
@@ -170,7 +165,7 @@ def register(app: Any) -> None:
                     status_code=409,
                 )
             row = await mcp_server_repo.update(
-                db, code, payload.model_dump(exclude_unset=True), tenant_id=tenant_id
+                db, code, payload.model_dump(exclude_unset=True)
             )
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
@@ -182,7 +177,6 @@ def register(app: Any) -> None:
                 action="mcp.update",
                 target_type="mcp_server",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"item": server_payload(row)})
@@ -201,15 +195,14 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
+            existing = await mcp_server_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             enabled = parse_enabled(body)
             if (
                 existing.enabled
                 and not enabled
-                and await mcp_server_repo.agents_using(db, existing, tenant_id)
+                and await mcp_server_repo.agents_using(db, existing)
             ):
                 raise ApiError(
                     "in_use",
@@ -217,7 +210,7 @@ def register(app: Any) -> None:
                     status_code=409,
                 )
             row = await mcp_server_repo.update(
-                db, code, {"enabled": 1 if enabled else 0}, tenant_id=tenant_id
+                db, code, {"enabled": 1 if enabled else 0}
             )
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
@@ -227,7 +220,6 @@ def register(app: Any) -> None:
                 action="mcp.toggle",
                 target_type="mcp_server",
                 target_id=code,
-                tenant_id=tenant_id,
                 detail={"enabled": bool(row.enabled)},
             )
             await db.commit()
@@ -250,8 +242,7 @@ def register(app: Any) -> None:
             write=True,
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            server = await mcp_server_repo.get_by_code(db, code, tenant_id)
+            server = await mcp_server_repo.get_by_code(db, code)
             if server is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             try:
@@ -270,7 +261,6 @@ def register(app: Any) -> None:
                 action="mcp.refresh",
                 target_type="mcp_server",
                 target_id=code,
-                tenant_id=tenant_id,
                 detail={"imported": len(result.imported)},
             )
             await db.commit()
@@ -289,11 +279,10 @@ def register(app: Any) -> None:
             write=True,
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            existing = await mcp_server_repo.get_by_code(db, code, tenant_id)
+            existing = await mcp_server_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
-            if await mcp_server_repo.agents_using(db, existing, tenant_id):
+            if await mcp_server_repo.agents_using(db, existing):
                 raise ApiError(
                     "in_use",
                     "该 MCP 服务器正被智能体引用，不能删除",
@@ -307,7 +296,7 @@ def register(app: Any) -> None:
                 actor_id=principal.principal_id,
                 actor_username=principal.username,
             )
-            if not await mcp_server_repo.delete(db, code, tenant_id):
+            if not await mcp_server_repo.delete(db, code):
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             await audit_principal_action(
                 db,
@@ -315,7 +304,6 @@ def register(app: Any) -> None:
                 action="mcp.delete",
                 target_type="mcp_server",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"ok": True, "undoId": entry.id})

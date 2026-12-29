@@ -13,7 +13,7 @@ flowchart TB
         API["FastAPI REST API<br/>Agent · Workflow · Conversation · Run · Skill · MCP"]
         AUTH["User OIDC + Server Session<br/>PKCE · Cookie · CSRF"]
         ADMIN["Admin Session + Casbin<br/>OAuth 管理员 / 超级管理员"]
-        TICKET["SSE Ticket<br/>user + tenant + run 绑定"]
+        TICKET["SSE Ticket<br/>user + run 绑定"]
     end
 
     subgraph Runtime["web_agent 运行时（可水平扩展）"]
@@ -103,8 +103,8 @@ flowchart TB
 ## 治理与运行期
 
 - 客户端管理 API 只接受独立 admin-web 签发的 OAuth 管理员或平台超级管理员
-  Session。OAuth 管理员按 Casbin object/action 授权并固定租户；平台超级管理员
-  可切租户。旧 `X-Admin-Key`、数据库管理员 Key 和轮换接口均已退役。
+  Session。OAuth 管理员按 Casbin 全局 policy 的 object/action 授权；平台超级
+  管理员绕过 Casbin 判权。旧 `X-Admin-Key`、数据库管理员 Key 和轮换接口均已退役。
 - Skill 使用草稿、发布、归档和恢复状态；修订资源保存原始字节，二进制也可逐字节回滚。
 - 审批支持会签、同一审批人去重、截止时间和 `reject/approve` 超时策略，默认 fail-closed。
 - Agent 可配置工具级启用、并发和超时；禁用工具不会进入模型工具清单，伪造调用会被拦截。
@@ -115,7 +115,7 @@ flowchart TB
 - 远程 MCP 支持 OAuth client credentials、加密 token 缓存、自动刷新与撤销。
 - W3C `traceparent` 从 HTTP 入口贯通到工具、gRPC、dispatcher 和 sandbox。
 - dispatcher 可取消并强删运行中的一次性容器；生产默认要求镜像固定 digest。
-- dispatcher 默认加载自定义 seccomp；共享 dispatcher 对多个 studio 的租户/技能并发与
+- dispatcher 默认加载自定义 seccomp；共享 dispatcher 对多个 studio 的全局/技能并发与
   活动预算统一准入。
 - sandbox 从 cgroup 采集真实 CPU 秒与内存峰值，studio 可按部署费率导出估算成本。
 - PostgreSQL 支持全量/增量物理备份、独立 WAL 归档和隔离时间点恢复，演练步骤见

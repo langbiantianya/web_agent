@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config.settings import settings
 from app.core.user_accounts import UserProvisionError, provision_oidc_user
 from app.models.admin_control import OAuthRoleMapping
 from app.models.admin_user import AdminUser
@@ -59,7 +58,6 @@ async def sync_oauth_admin(
                 for row in await casbin_service.role_rows(
                     db,
                     user_id=user.id,
-                    tenant_id=user.tenant_id,
                 )
                 if row.role
             }
@@ -72,7 +70,6 @@ async def sync_oauth_admin(
         admin = AdminUser(
             user_id=user.id,
             provider_id=provider.id,
-            tenant_id=user.tenant_id,
             status="active",
             enabled=1,
             version=1,
@@ -81,7 +78,6 @@ async def sync_oauth_admin(
         db.add(admin)
         await db.flush()
     admin.provider_id = provider.id
-    admin.tenant_id = user.tenant_id
     admin.status = "active" if mappings else "disabled"
     admin.enabled = 1 if mappings else 0
     admin.last_role_sync_at = utcnow()
@@ -90,7 +86,6 @@ async def sync_oauth_admin(
     await casbin_service.replace_user_roles(
         db,
         user_id=user.id,
-        tenant_id=user.tenant_id,
         role_codes=mappings,
     )
     # 每次重新认证都撤销旧 Session。新 Session 在本次回调中随后创建，
@@ -106,10 +101,9 @@ async def sync_oauth_admin(
 async def provider_for_admin_login(
     db: AsyncSession, code: str
 ) -> OAuthProvider | None:
-    """读取默认公开租户内启用的 OAuth 登录 provider。"""
+    """读取启用的 OAuth 登录 provider。"""
     provider = await db.scalar(
         sa.select(OAuthProvider).where(
-            OAuthProvider.tenant_id == settings.auth_default_tenant,
             OAuthProvider.code == code,
         )
     )

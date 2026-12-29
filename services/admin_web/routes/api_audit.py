@@ -18,7 +18,6 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
-    tenant_of,
 )
 from services.admin_web.listing import parse_list_params
 
@@ -66,7 +65,7 @@ def register(app: Any) -> None:
     @app.get("/admin/api/audit")
     @api_route
     async def api_audit_list(request: Request):
-        """按当前租户与筛选条件查询工具审计记录。"""
+        """按筛选条件查询工具审计记录。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
@@ -84,7 +83,6 @@ def register(app: Any) -> None:
             ok = _normalize_ok(request.query_params.get("ok"))
             rows, total = await tool_audit_repo.list(
                 db,
-                tenant_id=tenant_of(principal, request),
                 run_id=run_id,
                 tool_name=tool_name or None,
                 source=source,

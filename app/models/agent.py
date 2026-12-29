@@ -13,9 +13,6 @@ class Agent(Base):
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(sa.String(64), nullable=False, unique=True)
-    tenant_id: Mapped[str] = mapped_column(
-        sa.String(64), nullable=False, default="default"
-    )
     name: Mapped[str] = mapped_column(sa.String(128), nullable=False)
     description: Mapped[str] = mapped_column(sa.String(512), default="")
     system_prompt: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -77,7 +74,6 @@ class Agent(Base):
 
     __table_args__ = (
         sa.Index("idx_agent_enabled", "enabled"),
-        sa.Index("idx_agent_tenant", "tenant_id"),
         sa.Index("idx_agent_llm_endpoint", "llm_endpoint_code"),
         sa.Index("idx_agent_workflow", "workflow_code"),
     )

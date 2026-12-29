@@ -111,7 +111,6 @@ def register(app: Any) -> None:
                     action="llm.probe",
                     target_type="llm_endpoint",
                     target_id=target_id,
-                    tenant_id=principal.tenant_id,
                     outcome="denied",
                     detail={"mode": mode, "ok": False, "reason": exc.code},
                 )
@@ -131,7 +130,6 @@ def register(app: Any) -> None:
                 action="llm.probe",
                 target_type="llm_endpoint",
                 target_id=target_id,
-                tenant_id=principal.tenant_id,
                 detail={
                     "mode": mode,
                     "ok": True,

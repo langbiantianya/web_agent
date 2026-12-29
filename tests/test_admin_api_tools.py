@@ -277,7 +277,6 @@ async def test_mcp_tool_availability_follows_server_enabled() -> None:
             server = await mcp_server_repo.create(
                 db,
                 code=server_code,
-                tenant_id="default",
                 name="Tool catalog MCP",
                 transport="http",
                 url="https://tools.example/mcp",

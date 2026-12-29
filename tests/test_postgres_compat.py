@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -181,12 +182,11 @@ def test_three_dialects_share_the_same_tables_and_columns():
     assert set(pg) == _EXPECTED_TABLES, f"表数量变了：{sorted(pg)}"
 
 
-def test_migration_scripts_generate_postgresql_sql():
-    """三个迁移脚本要能在 PG 方言下生成可执行的 DDL。
+def _render_pg_sql() -> str:
+    """离线生成 PG 的完整 DDL（不连库）。
 
-    用 ``alembic upgrade head --sql`` 离线生成——不连库、不建表，只把迁移
-    脚本按 PG 方言渲染一遍。这条能抓到「迁移脚本里写了 MySQL 专属类型」
-    这类问题：在线模式下要到真建表时才炸，离线模式下当场就看出来。
+    用 ``alembic upgrade head --sql``：不建表、不连数据库，只把迁移脚本按
+    PG 方言渲染一遍。
     """
     env = {**os.environ, "DATABASE_URL": _PG_URL}
     proc = subprocess.run(
@@ -198,14 +198,103 @@ def test_migration_scripts_generate_postgresql_sql():
         timeout=120,
     )
     assert proc.returncode == 0, f"离线生成 PG SQL 失败：\n{proc.stderr}"
+    return proc.stdout
 
-    sql = proc.stdout
+
+def test_migration_scripts_generate_postgresql_sql():
+    """三个迁移脚本要能在 PG 方言下生成可执行的 DDL。
+
+    用 ``alembic upgrade head --sql`` 离线生成——不连库、不建表，只把迁移
+    脚本按 PG 方言渲染一遍。这条能抓到「迁移脚本里写了 MySQL 专属类型」
+    这类问题：在线模式下要到真建表时才炸，离线模式下当场就看出来。
+    """
+    sql = _render_pg_sql()
     assert "CREATE TABLE agent" in sql
     assert "BIGSERIAL" in sql, "迁移脚本没有在 PG 上生成自增主键"
     assert "TIMESTAMP WITHOUT TIME ZONE" in sql
     assert "JSON" in sql
     for marker in _MYSQL_ONLY_MARKERS:
         assert marker not in sql, f"迁移脚本在 PG 上生成了 MySQL 语法：{marker}"
+
+
+def test_offline_sql_never_writes_null_over_a_value():
+    """离线产物里不许出现"把某一列整体置空"的语句。
+
+    alembic 的离线模式（``--sql``）**不把 execute() 的绑定参数内联进 SQL**：
+    一条 ``UPDATE ... SET v0 = :new WHERE v0 = :old`` 会被渲染成
+    ``UPDATE casbin_rule SET v0 = NULL WHERE v0 = NULL``。在线执行不受影响
+    （参数正常绑定），但 DBA 拿离线产物手工执行，会把 Casbin 规则的 v0/v1
+    全部置空——权限全失，而且是静默的。
+
+    所以迁移里的 DML 一律用**字面量**（值都是代码里的常量，没有注入面）。
+    这条断言守住它：离线产物里不许出现 ``SET v0 = NULL`` / ``SET v1 = NULL``。
+
+    注意只查这两个列：0031 折叠 Casbin 时**本来就要**把 ``v3``/``v4``/``v5``
+    （以及 ``g`` 行的 ``v2``）置空，那是正确的语义。
+    """
+    sql = _render_pg_sql()
+    for pattern in ("SET v0 = NULL", "SET v1 = NULL"):
+        assert pattern not in sql, (
+            f"离线产物里有把 Casbin 列置空的语句（{pattern}）——"
+            "带绑定参数的 DML 在离线模式下会被渲染成 NULL，"
+            "手工执行会清空权限规则"
+        )
+
+
+def test_offline_sql_never_inserts_an_all_null_row():
+    """离线产物里不许插进一整行全 NULL 的数据。
+
+    这是"绑定参数没被内联"的第三个签名：``INSERT ... VALUES (:ptype, :v0, ...)``
+    在离线模式下会被渲染成 ``VALUES (NULL, NULL, NULL, NULL, NULL, NULL, NULL)``。
+
+    后果比"比较成 NULL"更严重：比较成 NULL 只是**匹配不到行**（删不到东西），
+    而全 NULL 的 INSERT 会**真的写进去一行垃圾数据**，同时把本该写入的值
+    （比如角色继承关系）整个丢掉——离线部署出来的库与在线迁移出来的库
+    行为分叉。
+
+    所以迁移里的 DML 一律用字面量（值都是代码里的常量，没有注入面）。
+    """
+    sql = _render_pg_sql()
+    pattern = re.compile(
+        r"VALUES\s*\(\s*NULL\s*,\s*NULL\s*,\s*NULL\s*,\s*NULL\s*,\s*NULL\s*,\s*NULL\s*,\s*NULL\s*\)",
+        re.IGNORECASE,
+    )
+    offenders = [
+        " ".join(statement.split())[:200]
+        for statement in sql.split(";")
+        if pattern.search(statement)
+    ]
+    assert not offenders, (
+        "离线产物里有一整行全 NULL 的 INSERT（绑定参数没被内联）：\n"
+        + "\n".join(offenders)
+    )
+
+
+def test_offline_sql_never_compares_against_null():
+    """离线产物里不许拿 NULL 当比较值。
+
+    这是"绑定参数没被内联"的另一个签名：``WHERE x = :param`` 会被渲染成
+    ``WHERE x = NULL``（永远不匹配），语义完全跑偏。
+
+    **查全产物**：任何迁移的 DML 都一样——离线产物一旦出现这种写法，就说明
+    那个迁移还在用绑定参数，离线部署出来的库就与在线迁移出来的库不一致。
+
+    ``IS NULL`` 是合法的，不在禁列范围内。
+    """
+    sql = _render_pg_sql()
+    offenders = []
+    for statement in sql.split(";"):
+        where = re.search(r"\bwhere\b(.*)", statement, re.IGNORECASE | re.DOTALL)
+        if not where:
+            continue
+        if re.search(r"(?:=|<>|!=)\s*NULL\b", where.group(1), re.IGNORECASE):
+            offenders.append(" ".join(statement.split())[:200])
+    assert not offenders, (
+        "离线产物里有拿 NULL 比较的语句（绑定参数没被内联）：\n"
+        + "\n".join(offenders)
+    )
+
+
 
 
 def test_pg_engine_pins_session_timezone_to_utc(monkeypatch):

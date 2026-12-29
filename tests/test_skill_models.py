@@ -24,7 +24,6 @@ def test_skill_table_columns():
         "origin",
         "content_hash",
         "enabled",
-        "tenant_id",
         "status",
         "deleted_at",
         "version",
@@ -33,11 +32,11 @@ def test_skill_table_columns():
     } <= cols
 
 
-def test_skill_code_is_unique_per_tenant():
-    """同一租户内 code 唯一，不同租户可以使用相同 code。"""
+def test_skill_code_is_unique():
+    """skill.code 全局唯一。"""
     tbl = Base.metadata.tables["skill"]
     assert any(
-        {c.name for c in u.columns} == {"tenant_id", "code"}
+        {c.name for c in u.columns} == {"code"}
         for u in tbl.constraints
         if isinstance(u, sa.UniqueConstraint)
     )

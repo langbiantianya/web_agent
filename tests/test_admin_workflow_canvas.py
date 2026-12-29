@@ -37,7 +37,6 @@ async def _seed_workflow() -> tuple[str, str]:
     async with AdminSessionLocal() as db:
         db.add(
             Agent(
-                tenant_id="default",
                 code=agent_code,
                 name="Planner",
                 model="test-model",

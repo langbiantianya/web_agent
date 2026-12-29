@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import itertools
 
 from app.repo.agent_repo import agent_repo
@@ -172,3 +173,38 @@ async def test_count_agents_using(db):
         skills=[code],
     )
     assert await skill_repo.count_agents_using(db, code) == 1
+
+
+def test_repo_signatures_have_no_tenant() -> None:
+    """删列之后，仓储层不允许再有 tenant_id 形参。"""
+    from app.repo.agent_repo import agent_repo
+    from app.repo.conversation_repo import conversation_repo
+    from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
+    from app.repo.oauth_provider_repo import oauth_provider_repo
+    from app.repo.run_repo import run_repo
+    from app.repo.skill_repo import skill_repo
+    from app.repo.tool_audit_repo import audit_filters, tool_audit_repo
+
+    checked = (
+        (agent_repo, ("get_by_code", "list", "count", "update", "delete",
+                      "llm_endpoint_binding_map", "skill_binding_map",
+                      "tool_binding_map")),
+        (mcp_server_repo, ("get_by_code", "list", "count", "update", "delete",
+                           "agents_using", "map_by_id")),
+        (mcp_tool_repo, ("list_all", "qualified_names")),
+        (skill_repo, ("get_by_code", "list", "count", "list_by_codes", "update",
+                      "soft_delete", "restore", "count_agents_using")),
+        (oauth_provider_repo, ("get", "list", "create")),
+        (conversation_repo, ("get_for_user", "get_by_session",
+                             "get_by_session_for_user", "list_for_user",
+                             "claim_active_run")),
+        (run_repo, ("get_for_user",)),
+        (tool_audit_repo, ("get", "list")),
+    )
+    for repo, methods in checked:
+        for name in methods:
+            params = inspect.signature(getattr(repo, name)).parameters
+            assert "tenant_id" not in params, f"{type(repo).__name__}.{name} 仍有 tenant_id"
+
+    # 模块级过滤函数同样不该再收租户。
+    assert "tenant_id" not in inspect.signature(audit_filters).parameters

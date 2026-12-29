@@ -26,7 +26,6 @@ from services.admin_web.api_support import (
     authorize,
     json_response,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.codegen import generate_code
@@ -36,9 +35,9 @@ PAGE_CODE = "skills"
 COMPONENT_CODE = "skill_editor"
 
 
-async def _code_taken(db: Any, code: str, tenant_id: str | None) -> bool:
-    """该技能 code 在租户内是否已被占用。"""
-    return await skill_repo.get_by_code(db, code, tenant_id) is not None
+async def _code_taken(db: Any, code: str) -> bool:
+    """该技能 code 是否已被占用。"""
+    return await skill_repo.get_by_code(db, code) is not None
 
 
 def skill_payload(row: Any, used_by: list[str] | None = None) -> dict[str, Any]:
@@ -93,12 +92,11 @@ def register(app: Any) -> None:
     @app.get("/admin/api/skills")
     @api_route
     async def api_skills_list(request: Request):
-        """列出当前租户的技能。"""
+        """列出全部技能。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -107,14 +105,13 @@ def register(app: Any) -> None:
                 db,
                 limit=params.size,
                 offset=params.offset,
-                tenant_id=tenant_id,
                 search=search or None,
                 sort=params.sort,
             )
             total = await skill_repo.count(
-                db, tenant_id=tenant_id, search=search or None
+                db, search=search or None
             )
-            bindings = await agent_repo.skill_binding_map(db, tenant_id)
+            bindings = await agent_repo.skill_binding_map(db)
             return json_response(
                 {
                     "items": [
@@ -141,11 +138,10 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            row = await skill_repo.get_by_code(db, code, tenant_id)
+            row = await skill_repo.get_by_code(db, code)
             if row is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
-            bindings = await agent_repo.skill_binding_map(db, tenant_id)
+            bindings = await agent_repo.skill_binding_map(db)
             return json_response(
                 {"item": skill_payload(row, bindings.get(row.code, []))}
             )
@@ -161,14 +157,13 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
             code = str(body.get("code") or "").strip()
             if not code:
                 # V4.18：不填 code 就按名称生成一个（技能名 = code）。
                 code = await generate_code(
                     str(body.get("name") or "").strip(),
                     prefix="skill",
-                    exists=lambda candidate: _code_taken(db, candidate, tenant_id),
+                    exists=lambda candidate: _code_taken(db, candidate),
                 )
             try:
                 payload = SkillCreate(
@@ -186,11 +181,10 @@ def register(app: Any) -> None:
                     status_code=400,
                     field_errors=_field_errors(exc),
                 ) from exc
-            if await skill_repo.get_by_code(db, payload.code, tenant_id):
+            if await skill_repo.get_by_code(db, payload.code):
                 raise ApiError("duplicate", "该技能 code 已存在", status_code=409)
             row = await skill_repo.create(
                 db,
-                tenant_id=tenant_id,
                 code=payload.code,
                 name=payload.code,
                 description=payload.description,
@@ -207,7 +201,6 @@ def register(app: Any) -> None:
                 action="skill.create",
                 target_type="skill",
                 target_id=row.code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"item": skill_payload(row)}, status_code=201)
@@ -223,8 +216,7 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
-            existing = await skill_repo.get_by_code(db, code, tenant_id)
+            existing = await skill_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
             try:
@@ -242,7 +234,7 @@ def register(app: Any) -> None:
                     status_code=400,
                     field_errors=_field_errors(exc),
                 ) from exc
-            bindings = await agent_repo.skill_binding_map(db, tenant_id)
+            bindings = await agent_repo.skill_binding_map(db)
             disables_active = (
                 bool(existing.enabled)
                 and (not payload.enabled or payload.status == "draft")
@@ -288,7 +280,7 @@ def register(app: Any) -> None:
                 payload.body or "",
                 [(item.path, item.content) for item in resources],
             )
-            row = await skill_repo.update(db, code, fields, tenant_id=tenant_id)
+            row = await skill_repo.update(db, code, fields)
             if row is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
             await audit_principal_action(
@@ -297,7 +289,6 @@ def register(app: Any) -> None:
                 action="skill.update",
                 target_type="skill",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"item": skill_payload(row)})
@@ -312,15 +303,14 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            bindings = await agent_repo.skill_binding_map(db, tenant_id)
+            bindings = await agent_repo.skill_binding_map(db)
             if code in bindings:
                 raise ApiError(
                     "in_use",
                     "该技能正被智能体引用，不能归档",
                     status_code=409,
                 )
-            if not await skill_repo.soft_delete(db, code, tenant_id):
+            if not await skill_repo.soft_delete(db, code):
                 raise ApiError("missing", "技能不存在", status_code=404)
             await audit_principal_action(
                 db,
@@ -328,7 +318,6 @@ def register(app: Any) -> None:
                 action="skill.archive",
                 target_type="skill",
                 target_id=code,
-                tenant_id=tenant_id,
             )
             await db.commit()
             return json_response({"ok": True})

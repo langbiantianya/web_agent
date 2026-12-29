@@ -23,7 +23,6 @@ from app.models.admin_control import (
     AdminComponentPermission,
     AdminPageDefinition,
     AdminPagePermission,
-    permission_binding_scope,
 )
 from services.admin_web.accounts import AdminPrincipal
 from services.admin_web.rbac import casbin_service
@@ -409,15 +408,12 @@ async def seed_registry(db: AsyncSession) -> None:
             exists = await db.scalar(
                 sa.select(AdminPagePermission.id).where(
                     AdminPagePermission.page_code == page.code,
-                    AdminPagePermission.tenant_id.is_(None),
                 )
             )
             if exists is None:
                 for object_name, action in page.permissions:
                     db.add(
                         AdminPagePermission(
-                            tenant_id=None,
-                            binding_scope=permission_binding_scope(None),
                             page_code=page.code,
                             object_name=object_name,
                             action_name=action,
@@ -437,15 +433,12 @@ async def seed_registry(db: AsyncSession) -> None:
                 sa.select(AdminComponentPermission.id).where(
                     AdminComponentPermission.page_code == page.code,
                     AdminComponentPermission.component_code == component.code,
-                    AdminComponentPermission.tenant_id.is_(None),
                 )
             )
             if exists_component is None:
                 for object_name, action in component.permissions:
                     db.add(
                         AdminComponentPermission(
-                            tenant_id=None,
-                            binding_scope=permission_binding_scope(None),
                             page_code=page.code,
                             component_code=component.code,
                             object_name=object_name,

@@ -1,12 +1,12 @@
-"""Casbin 角色写操作的 JSON API（V4.10，V4.20 去掉域名）。
+"""Casbin 角色写操作的 JSON API（V4.10）。
 
 覆盖角色创建、权限替换、继承替换与删除。判定沿用页面层时代的同一套规则：
 角色码正则、循环继承检测与「被引用就不能删」。
 
-**角色不分域名**（V4.20）：权限管理页不再让管理员挑域名，角色一律是全局
-角色——策略统一写在 ``ROLE_DOMAIN``（Casbin 的 ``tenant:*`` 域，经 keyMatch2
-匹配任意租户，内置角色一直如此）。请求体里即使带了 ``domain`` 也会被忽略：
-它不再是可配置项，留着只会让人以为还能按域名分权。
+**策略不再分域名**：角色一律是全局角色，``p`` 规则写成三段——主体 ``v0``、
+对象 ``v1``、操作 ``v2``；继承写成两段——子角色 ``v0``、父角色 ``v1``。
+请求体里即使带了 ``domain`` 也会被忽略：它不再是可配置项，留着只会让人
+以为还能按域名分权。
 
 请求体是 JSON，失败返回 ``{"code": ..., "message": ...}``。
 """
@@ -28,7 +28,6 @@ from services.admin_web.access_api import (
 from services.admin_web.access_policy import (
     BUILTIN_ROLES,
     ROLE_CODE_RE,
-    ROLE_DOMAIN,
     creates_role_cycle,
     permission_id,
 )
@@ -75,9 +74,8 @@ def register(app: Any) -> None:
                     CasbinRule(
                         ptype="p",
                         v0=f"role:{role_code}",
-                        v1=ROLE_DOMAIN,
-                        v2=object_name,
-                        v3=action,
+                        v1=object_name,
+                        v2=action,
                     )
                 )
             await casbin_service.bump_version(db)
@@ -121,13 +119,13 @@ def register(app: Any) -> None:
                 raise ApiError(
                     "invalid_input", "不能绑定超出自身范围的权限", status_code=400
                 )
-            if role_code == "tenant_admin" and not {
+            if role_code == "admin" and not {
                 ("admin_ui", "manage"),
                 ("casbin", "mapping_manage"),
             }.issubset(permissions):
                 raise ApiError(
                     "invalid_input",
-                    "租户管理员必须保留界面管理与映射管理权限",
+                    "管理员角色必须保留界面管理与映射管理权限",
                     status_code=400,
                 )
             current = list(
@@ -135,17 +133,15 @@ def register(app: Any) -> None:
                     sa.select(CasbinRule).where(
                         CasbinRule.ptype == "p",
                         CasbinRule.v0 == f"role:{role_code}",
-                        CasbinRule.v1 == ROLE_DOMAIN,
                     )
                 )
             )
-            wanted = {(rule.v2 or "", rule.v3 or "") for rule in current}
+            wanted = {(rule.v1 or "", rule.v2 or "") for rule in current}
             if set(permissions) != wanted:
                 await db.execute(
                     sa.delete(CasbinRule).where(
                         CasbinRule.ptype == "p",
                         CasbinRule.v0 == f"role:{role_code}",
-                        CasbinRule.v1 == ROLE_DOMAIN,
                     )
                 )
                 for object_name, action in permissions:
@@ -153,9 +149,8 @@ def register(app: Any) -> None:
                         CasbinRule(
                             ptype="p",
                             v0=f"role:{role_code}",
-                            v1=ROLE_DOMAIN,
-                            v2=object_name,
-                            v3=action,
+                            v1=object_name,
+                            v2=action,
                         )
                     )
                 await casbin_service.bump_version(db)
@@ -218,7 +213,6 @@ def register(app: Any) -> None:
                 sa.delete(CasbinRule).where(
                     CasbinRule.ptype == "g",
                     CasbinRule.v0 == f"role:{role_code}",
-                    CasbinRule.v2 == ROLE_DOMAIN,
                 )
             )
             for parent in parents:
@@ -227,7 +221,6 @@ def register(app: Any) -> None:
                         ptype="g",
                         v0=f"role:{role_code}",
                         v1=f"role:{parent}",
-                        v2=ROLE_DOMAIN,
                     )
                 )
             await casbin_service.bump_version(db)
@@ -263,7 +256,7 @@ def register(app: Any) -> None:
                 raise ApiError("in_use", "内置角色不可删除", status_code=409)
             if not await role_exists(db, role_code):
                 raise ApiError("not_found", "角色不存在", status_code=404)
-            # 成员（user → role）记在租户域里，所以引用计数不分域，按角色全量数。
+            # 成员（user → role）也是 g 规则，所以引用计数按角色全量数。
             references = await db.scalar(
                 sa.select(sa.func.count())
                 .select_from(CasbinRule)
@@ -281,10 +274,6 @@ def register(app: Any) -> None:
                 )
                 .where(OAuthRoleMapping.role_code == role_code)
             )
-            if not principal.is_platform_super_admin:
-                mapping_statement = mapping_statement.where(
-                    OAuthProvider.tenant_id == principal.tenant_id
-                )
             mapping_count = await db.scalar(mapping_statement)
             if references or mapping_count:
                 raise ApiError("in_use", "角色仍被引用，不能删除", status_code=409)
@@ -294,12 +283,10 @@ def register(app: Any) -> None:
                         sa.and_(
                             CasbinRule.ptype == "p",
                             CasbinRule.v0 == f"role:{role_code}",
-                            CasbinRule.v1 == ROLE_DOMAIN,
                         ),
                         sa.and_(
                             CasbinRule.ptype == "g",
                             CasbinRule.v0 == f"role:{role_code}",
-                            CasbinRule.v2 == ROLE_DOMAIN,
                         ),
                     )
                 )

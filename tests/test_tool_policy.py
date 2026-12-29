@@ -182,7 +182,7 @@ async def test_tool_concurrency_gate_is_process_wide_across_runners(monkeypatch)
 
     monkeypatch.setattr(runner_mod, "execute_tool", _slow)
     monkeypatch.setattr(runner_mod, "record_tool_audit", _no_audit)
-    # 两个 Runner = 同一个租户、同名工具、两个「节点」。
+    # 两个 Runner = 同名工具、两个「节点」。
     first = _Runner(agent=_agent(concurrency=1), node_id="n1", run_id=1, hub=None)
     second = _Runner(agent=_agent(concurrency=1), node_id="n2", run_id=1, hub=None)
     started = time.monotonic()
@@ -196,15 +196,21 @@ async def test_tool_concurrency_gate_is_process_wide_across_runners(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_tool_concurrency_gate_is_per_tenant(monkeypatch):
-    """不同租户互不阻塞：闸门按 (tenant_id, tool_name) 索引。"""
+async def test_tool_concurrency_gate_is_shared_across_agents(monkeypatch):
+    """不同 Agent 的同名工具共享同一闸门：单值键 tool_name 下必须串行。"""
     from app.core import tool_gates
 
     tool_gates.reset_gates()
+    active = 0
+    peak = 0
 
     async def _slow(*_args, **_kwargs):
-        """模拟耗时工具调用。"""
+        """记录同时在跑的峰值。"""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
         await asyncio.sleep(0.08)
+        active -= 1
         return True, "ok"
 
     async def _no_audit(**_kwargs):
@@ -214,9 +220,7 @@ async def test_tool_concurrency_gate_is_per_tenant(monkeypatch):
     monkeypatch.setattr(runner_mod, "execute_tool", _slow)
     monkeypatch.setattr(runner_mod, "record_tool_audit", _no_audit)
     agent_a = _agent(concurrency=1)
-    agent_a.tenant_id = "tenant-a"
     agent_b = _agent(concurrency=1)
-    agent_b.tenant_id = "tenant-b"
     runner_a = _Runner(agent=agent_a, node_id="n", run_id=1, hub=None)
     runner_b = _Runner(agent=agent_b, node_id="n", run_id=2, hub=None)
     started = time.monotonic()
@@ -224,7 +228,9 @@ async def test_tool_concurrency_gate_is_per_tenant(monkeypatch):
         runner_a._execute_one_tool_call(_call(1)),
         runner_b._execute_one_tool_call(_call(2)),
     )
-    assert time.monotonic() - started < 0.15
+    elapsed = time.monotonic() - started
+    assert peak == 1, f"不同 Agent 的同名工具应共享闸门，实际峰值 {peak}"
+    assert elapsed >= 0.11, f"两次调用应串行，实际 {elapsed:.3f}s"
 
 
 @pytest.mark.asyncio

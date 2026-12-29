@@ -24,7 +24,6 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
-    tenant_of,
 )
 from services.admin_web.listing import parse_list_params, search_term
 from services.admin_web.tool_catalog import compact_options, tool_catalog
@@ -40,12 +39,11 @@ def register(app: Any) -> None:
     @app.get("/admin/api/agents")
     @api_route
     async def api_agents_list(request: Request):
-        """列出当前租户的 Agent，并附上表单需要的候选项。"""
+        """列出全部 Agent，并附上表单需要的候选项。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -54,12 +52,11 @@ def register(app: Any) -> None:
                 db,
                 limit=params.size,
                 offset=params.offset,
-                tenant_id=tenant_id,
                 search=search or None,
                 sort=params.sort,
             )
             total = await agent_repo.count(
-                db, tenant_id=tenant_id, search=search or None
+                db, search=search or None
             )
             return json_response(
                 {
@@ -91,19 +88,19 @@ def register(app: Any) -> None:
                                 "status": row.status,
                             }
                             for row in await skill_repo.list(
-                                db, limit=1000, tenant_id=tenant_id
+                                db, limit=1000
                             )
                         ],
                         "mcpServers": [
                             {"code": row.code, "name": row.name}
                             for row in await mcp_server_repo.list(
-                                db, limit=1000, tenant_id=tenant_id
+                                db, limit=1000
                             )
                         ],
                         # 工具下拉：内置 + MCP 的完整目录（V4.22），带
                         # 「智能体可用」开关与来源；不再只列 MCP 工具。
                         "tools": compact_options(
-                            await tool_catalog(db, tenant_id)
+                            await tool_catalog(db)
                         ),
                         # 编排工作流候选（V4.14）：智能体可以绑定一条默认编排，
                         # 由它决定这个智能体「怎么跑」而不只是「说什么」。
@@ -129,9 +126,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
         try:
-            row = await agent_repo.get_by_code(
-                db, code, tenant_id=tenant_of(principal, request)
-            )
+            row = await agent_repo.get_by_code(db, code)
             if row is None:
                 raise ApiError("missing", "Agent 不存在", status_code=404)
             return json_response({"item": agent_payload(row)})

@@ -50,7 +50,7 @@ def agent_payload(row: Any) -> dict[str, Any]:
 
 
 async def resolve_agent_values(
-    db, tenant_id: str | None, body: dict[str, Any], *, partial: bool = False
+    db, body: dict[str, Any], *, partial: bool = False
 ) -> dict[str, Any]:
     """校验跨表引用（Skill / MCP 工具 / LLM 连接）并整理成写入用的值。
 
@@ -80,7 +80,7 @@ async def resolve_agent_values(
         skills = {
             row.code
             for row in await skill_repo.list(
-                db, only_enabled=True, limit=1000, tenant_id=tenant_id
+                db, only_enabled=True, limit=1000
             )
         }
         try:
@@ -91,7 +91,7 @@ async def resolve_agent_values(
 
     if wanted("tools"):
         mcp_names = await mcp_tool_repo.qualified_names(
-            db, tenant_id=tenant_id, only_enabled=True
+            db, only_enabled=True
         )
         # 「工具配置」里停用的工具不能再绑给智能体（V4.22）。
         disabled = await tool_setting_repo.disabled_names(db)

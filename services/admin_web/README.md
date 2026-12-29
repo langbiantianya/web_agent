@@ -71,8 +71,8 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
   `200.html`、`_app/immutable/**` 长缓存、带扩展名找不到即 404、`/admin/api/**`
   等后端前缀回 JSON 404、尾斜杠规范化与目录穿越拒绝。
 
-访问控制等共用的判定（`may_bind_permissions`、`available_tenants`、
-`mapping_counts` …）放在 `services/admin_web/access_api.py`，偏好白名单放在
+访问控制等共用的判定（`may_bind_permissions`、`mapping_counts` …）放在
+`services/admin_web/access_api.py`，偏好白名单放在
 `services/admin_web/preference_values.py`——**判定只有一份**。
 单个文件仍遵守 350 行上限。
 
@@ -94,8 +94,8 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 **认证、CSRF、权限、错误形状**。写操作的 CSRF 令牌从 `X-CSRF-Token` 头取
 ——服务端持有会话 Cookie 与令牌，浏览器全程不参与。
 
-访问控制那组还共用 `services/admin_web/access_api.py`：租户范围解析、权限值
-解析、权限目录投影。四组端点各写一遍解析逻辑，迟早会在「跨租户」这条线上
+访问控制那组还共用 `services/admin_web/access_api.py`：权限值解析、权限目录
+投影；权限绑定只有全局一组。四组端点各写一遍解析逻辑，迟早会在授权判定上
 出现不一致——而漂移方向通常是放行。
 
 权限树（V4.14）的投影与整树保存在 `services/admin_web/access_tree.py`：
@@ -212,10 +212,10 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 - `/admin/access`：权限管理（V4.18 把原来的「页面权限」「组件权限」「角色与
   权限」三页合成一张「角色 × 权限树」）。左栏是角色列表与新建角色，右栏按
   权限树（导航分组 → 页面 → 组件 → 权限点）给选中角色勾权限；第二个页签配「页面 /
-  组件需要哪些权限」（整树一次保存 `PUT /admin/api/access/bindings`，租户范围下清空
-  某节点 = 删掉覆盖、回落全局默认）。
+  组件需要哪些权限」（整树一次保存 `PUT /admin/api/access/bindings`，整组替换该
+  页面 / 组件的绑定；关键页面不能清空）。
   角色**不分域名**（V4.20）：写接口不再有 `domain` 字段，策略一律写在 Casbin 的
-  `tenant:*` 域（对全部租户生效，内置角色一直如此）；支持创建角色（可复制现有角色的
+  全局 policy（无域）；支持创建角色（可复制现有角色的
   权限）、原子替换权限、配置角色继承以及在无引用时删除自定义角色。内置角色
   可以调整权限但不能删除；存在成员、映射或子角色引用时也会阻止删除。
 - `/admin/access/mappings`：OAuth 外部角色到 Casbin role 的映射；支持新增、
@@ -225,7 +225,7 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 - `/admin/workflows`：Workflow 图定义、启停和删除。
 - `/admin/workflows/{code}`：Workflow 画布编排器（拖拽节点、连线、条件边、
   属性检查器、实时校验、撤销重做、自动布局）。
-- `/admin/agents`：租户内 Agent、模型、提示词、工具与 Skill 绑定，以及输出格式（文本/JSON）与可选 JSON Schema。
+- `/admin/agents`：全局 Agent、模型、提示词、工具与 Skill 绑定，以及输出格式（文本/JSON）与可选 JSON Schema。
   表单（V4.22）按「基本信息 / 系统提示词 / 模型与参数 / 能力绑定 / 输出 / 运行状态」
   六节排布，每个输入旁的 `?` 悬浮显示字段说明与填写示例（`HelpTip.svelte`）；
   工具与技能从已有配置里下拉多选（`MultiSelect.svelte`，候选项来自 `options.tools` /
@@ -269,8 +269,9 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
 - 画布编排器的校验走 `POST /admin/api/workflows/validate`，与保存共用同一份
   `app/core/workflow_def.py` 规则；前端不自行判断图是否合法。
 - 只允许枚举主题、色温、密度、页面 key、组件 key 和权限 object/action。
-- 用户权限配置使用非空 `binding_scope` 唯一键，兼容 SQLite、PostgreSQL 和 MySQL
-  对 `NULL` 唯一约束的不同语义。
+- 页面与组件权限绑定分别使用唯一键 `(page_code, object_name, action_name)` 与
+  `(page_code, component_code, object_name, action_name)`，兼容 SQLite、PostgreSQL
+  和 MySQL。
 - 平台超级管理员密码只保存 Argon2id 摘要，只能随机生成、重置或按 30 天周期轮换。
 - 密码、Session、CSRF、SMTP 和云短信密钥不写日志、页面、URL 或审计正文。
 - 首次 owner 密码按安装要求只输出一次启动日志；除此之外，密码和 client secret
@@ -296,5 +297,5 @@ python -m pytest tests/test_admin_structure.py tests/test_admin_complete.py -q
 **为什么**基线该变——正常情况下基线红了是代码该改，不是基线该更新。
 
 完整设计与验收项见 [V4.7 设计](../../app/design/v4.7-oauth-admin.md)。迁移结果：
-OAuth 管理员角色固定租户；平台超级管理员绕过 Casbin 并按请求选择租户；普通用户
+OAuth 管理员按 Casbin 全局 policy 判权；平台超级管理员绕过 Casbin；普通用户
 只能读取 `/api/catalog` 公开摘要。

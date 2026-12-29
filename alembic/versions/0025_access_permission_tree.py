@@ -30,13 +30,17 @@ def upgrade() -> None:
     """删除被合并的三个旧页面及其组件 / 权限绑定。"""
     bind = op.get_bind()
     for page_code in _LEGACY_PAGES:
+        # 值用**字面量**而不是绑定参数：离线渲染（``alembic upgrade head
+        # --sql``）不把绑定参数内联，带参数会被渲染成 ``WHERE page_code = NULL``——
+        # 删不到任何行，离线部署出来的库与在线迁移出来的库不一致。值来自模块级
+        # 常量 ``_LEGACY_PAGES``，不是外部输入，没有注入面。
         for statement in (
-            "DELETE FROM admin_component_permission WHERE page_code = :code",
-            "DELETE FROM admin_component_definition WHERE page_code = :code",
-            "DELETE FROM admin_page_permission WHERE page_code = :code",
-            "DELETE FROM admin_page_definition WHERE code = :code",
+            f"DELETE FROM admin_component_permission WHERE page_code = '{page_code}'",
+            f"DELETE FROM admin_component_definition WHERE page_code = '{page_code}'",
+            f"DELETE FROM admin_page_permission WHERE page_code = '{page_code}'",
+            f"DELETE FROM admin_page_definition WHERE code = '{page_code}'",
         ):
-            bind.execute(sa.text(statement), {"code": page_code})
+            bind.execute(sa.text(statement))
 
 
 def downgrade() -> None:

@@ -78,21 +78,30 @@ EXPECTED_TABLES = {
 }
 
 
+def _run_alembic_upgrade(target: str, db_path: Path) -> subprocess.CompletedProcess:
+    """开子进程跑 ``alembic upgrade`` 到指定版本，返回子进程结果。
+
+    必须用子进程：当前进程里已经建好的 engine 会持有 SQLite 连接，
+    alembic 再去改同一个库会撞文件锁。
+    """
+    env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{db_path.as_posix()}"}
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", target],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
 def _alembic_upgrade(db_path: Path) -> None:
     """开子进程跑 ``alembic upgrade head`` 到指定库文件。
 
     必须用子进程：当前进程里已经建好的 engine 会持有 SQLite 连接，
     alembic 再去改同一个库会撞文件锁。
     """
-    env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{db_path.as_posix()}"}
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = _run_alembic_upgrade("head", db_path)
     assert result.returncode == 0, result.stderr
 
 
@@ -217,16 +226,15 @@ def test_primary_keys_are_rowid_aliases(migrated_db: Path):
         (
             "conversation",
             # ``idx_user`` 随旧的 ``user_id`` 列一起删除（V4.10 收紧归属）。
+            # ``idx_conversation_tenant_owner_updated`` 随 ``tenant_id`` 一起删除（0031 去多租户）。
             # ``idx_conversation_active_run`` 由 0030 新增（审查 M1 原子占位）。
-            {"idx_conversation_tenant_owner_updated", "idx_conversation_active_run"},
+            {"idx_conversation_active_run"},
         ),
-        ("app_user", {"idx_app_user_tenant_status"}),
         ("user_session", {"idx_user_session_user_active", "idx_user_session_expiry"}),
         ("llm_endpoint", {"idx_llm_endpoint_enabled_priority"}),
         (
             "tool_call_audit",
             {
-                "idx_tool_audit_tenant_created",
                 "idx_tool_audit_run_created",
                 "idx_tool_audit_expires",
             },
@@ -238,6 +246,440 @@ def test_design_indexes_exist(migrated_db: Path, table: str, expected: set[str])
     indexes = {r[1] for r in _query(migrated_db, f"PRAGMA index_list({table})")}
     missing = expected - indexes
     assert not missing, f"{table} 缺少索引：{missing}"
+
+
+#: 迁移 0031 会删掉 ``tenant_id`` 列的表（与迁移里的 ``PREFLIGHT_TABLES`` 一致）。
+TENANT_TABLES = (
+    "agent",
+    "mcp_server",
+    "skill",
+    "oauth_provider",
+    "oauth_login_attempt",
+    "conversation",
+    "conversation_owner_event",
+    "tool_call_audit",
+    "app_user",
+    "admin_user",
+    "admin_audit_event",
+    "admin_page_permission",
+    "admin_component_permission",
+)
+
+#: 随 ``tenant_id`` 一起失效的索引（表名, 索引名）。
+TENANT_INDEXES = (
+    ("agent", "idx_agent_tenant"),
+    ("mcp_server", "idx_mcp_server_tenant_enabled"),
+    ("skill", "idx_skill_tenant_status"),
+    ("oauth_provider", "idx_oauth_provider_tenant_enabled"),
+    ("conversation", "idx_conversation_tenant_owner_updated"),
+    ("tool_call_audit", "idx_tool_audit_tenant_created"),
+    ("app_user", "idx_app_user_tenant_status"),
+    ("admin_user", "idx_admin_user_tenant"),
+    ("admin_audit_event", "idx_admin_audit_tenant"),
+    ("admin_page_permission", "idx_admin_page_permission_tenant"),
+    ("admin_component_permission", "idx_admin_component_permission_tenant"),
+)
+
+#: 迁移 0031 的前一个版本——"库还没迁移"时数据库停在这里。
+PRE_MIGRATION_REVISION = "c3f7a9b2d4e6"
+
+#: 迁移 0031 自己的版本号。
+MIGRATION_0031_REVISION = "d1f0a7c93b52"
+
+
+def _unique_column_sets(db_path: Path, table: str) -> set[tuple[str, ...]]:
+    """取一张表上所有**唯一约束**的列组合。
+
+    SQLite 把唯一约束存成匿名 auto-index（``sqlite_autoindex_<表>_N``），
+    名字查不到，但列组合查得到——这正是判断"唯一键是不是只覆盖一列"的依据
+    （租户复合唯一 ``(tenant_id, code)`` 与单列唯一 ``(code,)`` 的区别）。
+    """
+    with closing(sqlite3.connect(db_path)) as conn:
+        names = [
+            row[1]
+            for row in conn.execute(f"PRAGMA index_list({table})")
+            if row[3] == "u"  # origin='u'：唯一约束（'c' 普通索引 / 'pk' 主键）
+        ]
+        sets: set[tuple[str, ...]] = set()
+        for name in names:
+            # PRAGMA 的参数是标识符而不是值，只能拼——名字来自上面反射出来的
+            # 索引列表，不是外部输入。
+            pragma = "PRAGMA index_info(" + name + ")"
+            rows = conn.execute(pragma).fetchall()
+            sets.add(tuple(row[2] for row in rows))
+        return sets
+
+
+def test_tenant_columns_are_gone(migrated_db: Path):
+    """迁移 0031 之后，库里不能再有 ``tenant_id`` / ``binding_scope`` 列。
+
+    这两张列留着，模型与库就永远对不上：ORM 写不进去，SQL 又能绕过 ORM 写，
+    最后变成"只有某条路径看得见租户"这种查不出来的分叉。
+    """
+    for table in TENANT_TABLES:
+        columns = {r[1] for r in _query(migrated_db, f"PRAGMA table_info({table})")}
+        assert "tenant_id" not in columns, f"{table} 还留着 tenant_id 列"
+        if table in {"admin_page_permission", "admin_component_permission"}:
+            assert "binding_scope" not in columns, f"{table} 还留着 binding_scope 列"
+
+
+def test_tenant_indexes_are_gone(migrated_db: Path):
+    """租户索引必须跟着列一起删掉——索引建在不存在的列上，SQLite 会直接报错。"""
+    stale = set()
+    for table, index in TENANT_INDEXES:
+        indexes = {r[1] for r in _query(migrated_db, f"PRAGMA index_list({table})")}
+        if index in indexes:
+            stale.add(index)
+    assert not stale, f"还留着租户索引：{stale}"
+
+
+def test_app_user_username_is_globally_unique(migrated_db: Path):
+    """``app_user`` 的用户名唯一性不再按租户区分——同库同名必须报冲突。
+
+    唯一约束在 SQLite 里是匿名 auto-index，查不到名字，所以只能验证行为。
+    """
+    with closing(sqlite3.connect(migrated_db)) as conn:
+        conn.execute("INSERT INTO app_user (id, username) VALUES ('u-1', 'dup')")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO app_user (id, username) VALUES ('u-2', 'dup')")
+        conn.rollback()
+
+
+# ---------------------------------------------------------------------------
+# 迁移 0031 的**数据变换**路径
+#
+# 上面的断言全是"结构不存在"型，而且跑在空库上——折叠、改名、去重、预检中止
+# 一次都没被真正执行过。这里补上带存量数据的用例。
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def pre_migration_db(tmp_path_factory) -> Path:
+    """停在 0030 的库——迁移 0031 之前的样子（还有 tenant_id / binding_scope 列）。"""
+    db_path = tmp_path_factory.mktemp("pre_migration") / "pre_migration.db"
+    result = _run_alembic_upgrade(PRE_MIGRATION_REVISION, db_path)
+    assert result.returncode == 0, result.stderr
+    return db_path
+
+
+@pytest.fixture
+def pre_migration_copy(tmp_path, pre_migration_db: Path) -> Path:
+    """0030 库的一份可写副本——每个用例改自己的那份，互不干扰。"""
+    target = tmp_path / "pre_migration_copy.db"
+    # 用 sqlite3 的备份 API 而不是 shutil.copy：库可能带着 -wal/-shm 副文件，
+    # 直接拷主文件会丢掉 WAL 里还没落盘的数据。
+    with closing(sqlite3.connect(pre_migration_db)) as src:
+        with closing(sqlite3.connect(target)) as dst:
+            src.backup(dst)
+    return target
+
+
+def _seed_pre_migration_data(db_path: Path) -> None:
+    """往 0030 的库里塞进"迁移前"的存量数据。
+
+    覆盖四种情形：
+
+    1. 旧列位的 ``p`` 行（``v0=sub, v1=dom, v2=obj, v3=act``）；
+    2. 旧列位的 ``g`` 行（``v0=sub, v1=role, v2=dom``）——角色名在 ``v1``；
+    3. 两条**折叠后会变成完全相同**的 ``p`` 行（域名不同、对象与操作相同）；
+    4. 一条 ``role_code='tenant_admin'`` 的 ``oauth_role_mapping``。
+
+    id 从 100 起：0029 已经往 ``casbin_rule`` 里补写过内置角色的继承规则
+    （id 1..3），这里用一段不重叠的 id，断言时好过滤。
+    """
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            """
+            INSERT INTO casbin_rule (id, ptype, v0, v1, v2, v3, v4, v5) VALUES
+                (100, 'p', 'role:tenant_admin', 'tenant:*', 'llm', 'write', NULL, NULL),
+                (101, 'g', 'user:u1', 'role:tenant_admin', 'tenant:default', NULL, NULL, NULL),
+                (102, 'p', 'role:viewer', 'tenant:a', 'agent', 'read', NULL, NULL),
+                (103, 'p', 'role:viewer', 'tenant:b', 'agent', 'read', NULL, NULL);
+            INSERT INTO oauth_provider (code, display_name, issuer, client_id)
+                VALUES ('idp-1', 'IdP One', 'https://idp.example', 'cid-1');
+            INSERT INTO oauth_role_mapping
+                (provider_id, claim_name, external_value, role_code)
+                SELECT id, 'groups', 'grp-a', 'tenant_admin'
+                FROM oauth_provider WHERE code = 'idp-1';
+            INSERT INTO admin_page_definition (code, route_key, title)
+                VALUES ('page_a', '/page-a', 'Page A');
+            INSERT INTO admin_component_definition
+                (page_code, code, render_key, kind, label)
+                VALUES ('page_a', 'comp_a', 'page_a.comp_a', 'field', 'Field');
+            INSERT INTO admin_page_permission
+                (tenant_id, binding_scope, page_code, object_name, action_name)
+                VALUES (NULL, 'global', 'page_a', 'global-obj', 'read');
+            INSERT INTO admin_page_permission
+                (tenant_id, binding_scope, page_code, object_name, action_name)
+                VALUES ('default', 'tenant:default', 'page_a', 'tenant-obj', 'read');
+            INSERT INTO admin_component_permission
+                (tenant_id, binding_scope, page_code, component_code, object_name, action_name)
+                VALUES (NULL, 'global', 'page_a', 'comp_a', 'global-obj', 'read');
+            INSERT INTO admin_component_permission
+                (tenant_id, binding_scope, page_code, component_code, object_name, action_name)
+                VALUES ('default', 'tenant:default', 'page_a', 'comp_a', 'tenant-obj', 'read');
+            INSERT INTO app_user (id, tenant_id, username, status)
+                VALUES ('u-1', 'default', 'dup-user', 'active');
+            """
+        )
+        conn.commit()
+
+
+def test_migration_0031_transforms_existing_data(pre_migration_copy: Path) -> None:
+    """带存量数据跑 0031：折叠、改名、去重、版本递增必须真的生效。
+
+    这条是**数据变换**的护栏。最脆弱的是"改名必须排在折叠前面"这条顺序
+    约束：``g`` 行的角色名在 ``v1``、``p`` 行在 ``v0``；折叠之后 ``p`` 行的
+    ``v1`` 变成了对象名，顺序一反就改错地方——而这种错误在空库上永远看不出来。
+    """
+    _seed_pre_migration_data(pre_migration_copy)
+    version_before = _query(
+        pre_migration_copy, "SELECT version FROM authz_policy_version WHERE id = 1"
+    )[0][0]
+    result = _run_alembic_upgrade("head", pre_migration_copy)
+    assert result.returncode == 0, result.stderr
+
+    # p 行折成 (v0=sub, v1=obj, v2=act)；g 行折成 (v0=sub, v1=role)。
+    # id=103 与 id=102 折叠后完全相同，去重只留 id 最小的那条。
+    rules = _query(
+        pre_migration_copy,
+        "SELECT id, ptype, v0, v1, v2, v3, v4, v5 FROM casbin_rule"
+        " WHERE id >= 100 ORDER BY id",
+    )
+    assert rules == [
+        (100, "p", "role:admin", "llm", "write", None, None, None),
+        (101, "g", "user:u1", "role:admin", None, None, None, None),
+        (102, "p", "role:viewer", "agent", "read", None, None, None),
+    ], "Casbin 的折叠 / 改名 / 去重结果不对"
+
+    # 0029 补写的内置继承规则里也有 role:tenant_admin，同样要改名。
+    inherited = _query(
+        pre_migration_copy,
+        "SELECT v0, v1 FROM casbin_rule WHERE ptype = 'g' AND v0 = 'role:admin'"
+        " ORDER BY v1",
+    )
+    assert inherited == [
+        ("role:admin", "role:operator"),
+        ("role:admin", "role:viewer"),
+    ], "内置角色继承规则没有跟着改名"
+
+    # OAuth 角色映射改名。
+    mappings = _query(pre_migration_copy, "SELECT role_code FROM oauth_role_mapping")
+    assert mappings == [("admin",)], "oauth_role_mapping 的角色没改成 admin"
+
+    # 策略版本递增（0014 建表时是 1，0026 / 0029 各加过一次）。
+    versions = _query(
+        pre_migration_copy, "SELECT version FROM authz_policy_version WHERE id = 1"
+    )
+    assert versions == [(version_before + 1,)], "authz_policy_version 没有递增"
+
+    # 租户范围的权限绑定被删掉，全局绑定留下。
+    page_bindings = _query(
+        pre_migration_copy,
+        "SELECT page_code, object_name, action_name FROM admin_page_permission ORDER BY id",
+    )
+    assert page_bindings == [("page_a", "global-obj", "read")]
+    component_bindings = _query(
+        pre_migration_copy,
+        "SELECT component_code, object_name, action_name"
+        " FROM admin_component_permission ORDER BY id",
+    )
+    assert component_bindings == [("comp_a", "global-obj", "read")]
+
+    # 列与索引都没了。
+    for table in TENANT_TABLES:
+        columns = {r[1] for r in _query(pre_migration_copy, f"PRAGMA table_info({table})")}
+        assert "tenant_id" not in columns, f"{table} 还留着 tenant_id 列"
+        if table in {"admin_page_permission", "admin_component_permission"}:
+            assert "binding_scope" not in columns, f"{table} 还留着 binding_scope 列"
+    stale = set()
+    for table, index in TENANT_INDEXES:
+        indexes = {
+            r[1] for r in _query(pre_migration_copy, f"PRAGMA index_list({table})")
+        }
+        if index in indexes:
+            stale.add(index)
+    assert not stale, f"还留着租户索引：{stale}"
+
+    # 新唯一约束真的变成**单列**了。
+    assert _unique_column_sets(pre_migration_copy, "app_user") == {
+        ("username",),
+        ("phone",),
+        ("email",),
+    }
+    assert _unique_column_sets(pre_migration_copy, "skill") == {("code",)}
+    assert _unique_column_sets(pre_migration_copy, "oauth_provider") == {("code",)}
+    assert _unique_column_sets(pre_migration_copy, "conversation") == {("session_id",)}
+    assert _unique_column_sets(pre_migration_copy, "admin_page_permission") == {
+        ("page_code", "object_name", "action_name"),
+    }
+    assert _unique_column_sets(pre_migration_copy, "admin_component_permission") == {
+        ("page_code", "component_code", "object_name", "action_name"),
+    }
+
+    # 单列唯一约束真的生效。
+    with closing(sqlite3.connect(pre_migration_copy)) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO app_user (id, username) VALUES ('u-2', 'dup-user')")
+        conn.rollback()
+
+
+def test_migration_0031_aborts_on_foreign_tenant_and_keeps_columns(
+    pre_migration_copy: Path,
+) -> None:
+    """库里还有非 default 租户数据时，迁移必须中止且**什么都不改**。
+
+    "什么都不改"是关键：MySQL 的 DDL 隐式提交，中途失败会留下改了一半的库。
+    这里失败得越早越好——列还在、索引还在、``alembic_version`` 还在 0030，
+    人工处理完数据重跑即可。
+    """
+    with closing(sqlite3.connect(pre_migration_copy)) as conn:
+        conn.execute(
+            "INSERT INTO agent (code, tenant_id, name, description, system_prompt,"
+            " model, base_url, api_key_cipher, temperature, max_tokens, enabled,"
+            " version) VALUES ('dirty-a', 'tenant-x', 'a', '', 'x', 'm',"
+            " 'http://127.0.0.1:1/v1', 'x', 0.7, 2048, 1, 1)"
+        )
+        conn.commit()
+
+    result = _run_alembic_upgrade("head", pre_migration_copy)
+    assert result.returncode != 0, "脏库竟然升级成功了"
+    assert "RuntimeError" in result.stderr, result.stderr
+    assert "tenant-x" in result.stderr, result.stderr
+
+    versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
+    assert versions == [(PRE_MIGRATION_REVISION,)], "版本号被推进了"
+    columns = {r[1] for r in _query(pre_migration_copy, "PRAGMA table_info(agent)")}
+    assert "tenant_id" in columns, "中止前就把 tenant_id 删了"
+    indexes = {r[1] for r in _query(pre_migration_copy, "PRAGMA index_list(agent)")}
+    assert "idx_agent_tenant" in indexes, "中止前就把租户索引删了"
+
+
+def test_migration_0031_survives_missing_tenant_indexes(pre_migration_copy: Path) -> None:
+    """租户索引不在时，迁移照样要能跑完。
+
+    MySQL 的 DDL 是隐式提交的：迁移中途失败会留下"删了一半索引、但
+    ``alembic_version`` 还停在 0030"的库。这时候重跑**必须**能继续，否则只能
+    人工恢复。索引删除因此要判存在性——同一个函数里，列删除本来就有这层守卫。
+    """
+    with closing(sqlite3.connect(pre_migration_copy)) as conn:
+        for table, index in TENANT_INDEXES:
+            conn.execute(f"DROP INDEX {index}")
+        conn.commit()
+
+    result = _run_alembic_upgrade("head", pre_migration_copy)
+    assert result.returncode == 0, result.stderr
+    versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
+    assert versions == [(MIGRATION_0031_REVISION,)]
+
+
+def test_migration_0031_rerun_does_not_refold_casbin_rows(
+    pre_migration_copy: Path,
+) -> None:
+    """MySQL 半失败后重跑 0031：已折叠的 p 行**不能**再折一次。
+
+    MySQL 的 DDL 隐式提交：0031 先跑 DML（折叠 / 改名 / 去重 / 版本递增），
+    再跑第一条 DDL。哪怕第一个 ``drop_index`` 就失败，DML 已经落库，而
+    ``alembic_version`` 还停在 0030——运维重跑就会再执行一遍折叠。
+
+    没有未折叠守卫时，第二次折叠会把已经折好的 ``(v1=对象, v2=操作, v3=NULL)``
+    再折成 ``(v1=操作, v2=NULL, v3=NULL)``：对象名被操作名覆盖、权限判定随之
+    错位，而且退出码是 0（静默损坏）。这里复现的正是这个场景。
+    """
+    _seed_pre_migration_data(pre_migration_copy)
+    first = _run_alembic_upgrade("head", pre_migration_copy)
+    assert first.returncode == 0, first.stderr
+
+    def _snapshot() -> list[tuple]:
+        """抓一份 casbin_rule 全量快照（含 0029 补写的内置规则）。"""
+        return _query(
+            pre_migration_copy,
+            "SELECT id, ptype, v0, v1, v2, v3, v4, v5 FROM casbin_rule ORDER BY id",
+        )
+
+    rules_after_first = _snapshot()
+    version_after_first = _query(
+        pre_migration_copy, "SELECT version FROM authz_policy_version WHERE id = 1"
+    )[0][0]
+    unique_tables = (
+        "app_user",
+        "skill",
+        "oauth_provider",
+        "conversation",
+        "admin_page_permission",
+        "admin_component_permission",
+    )
+    unique_after_first = {
+        table: _unique_column_sets(pre_migration_copy, table) for table in unique_tables
+    }
+
+    # 模拟「DML 已落库、版本号还没推进」的半失败状态。
+    with closing(sqlite3.connect(pre_migration_copy)) as conn:
+        conn.execute(
+            "UPDATE alembic_version SET version_num = ?",
+            (PRE_MIGRATION_REVISION,),
+        )
+        conn.commit()
+
+    rerun = _run_alembic_upgrade("head", pre_migration_copy)
+    assert rerun.returncode == 0, rerun.stderr
+
+    rules_after_rerun = _snapshot()
+    assert rules_after_rerun == rules_after_first, (
+        "重跑把已经折叠过的 Casbin 行又折叠了一次：" f"{rules_after_rerun}"
+    )
+    # 显式点名最关键的 p 行：v1 仍是对象名 llm，v2 仍是操作名 write。
+    assert (100, "p", "role:admin", "llm", "write", None, None, None) in rules_after_rerun
+    assert (101, "g", "user:u1", "role:admin", None, None, None, None) in rules_after_rerun
+
+    # 唯一约束仍是目标列组合，没有重复建 / 被误删。
+    for table in unique_tables:
+        assert _unique_column_sets(pre_migration_copy, table) == unique_after_first[table], (
+            f"重跑后 {table} 的唯一约束列组合变了"
+        )
+
+    # 版本号最终停在 0031。
+    versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
+    assert versions == [(MIGRATION_0031_REVISION,)]
+
+    # authz_policy_version 重跑时会**再递增一次**——这是预期的无害行为：
+    # 它只是缓存失效器，多递增一次只会让其它副本多刷新一遍策略。
+    version_after_rerun = _query(
+        pre_migration_copy, "SELECT version FROM authz_policy_version WHERE id = 1"
+    )[0][0]
+    assert version_after_rerun == version_after_first + 1
+
+
+def test_migration_0031_aborts_on_binding_scope_conflict(
+    pre_migration_copy: Path,
+) -> None:
+    """同一权限键同时有 global 与 tenant 两种绑定时，迁移必须中止。
+
+    ``_preflight`` 的第二条 ``RuntimeError`` 分支：折叠成单列唯一约束之后
+    这些行会撞键，所以宁可中止也不自动选一个。
+    """
+    _seed_pre_migration_data(pre_migration_copy)
+    with closing(sqlite3.connect(pre_migration_copy)) as conn:
+        # 与播种的 global-obj 同键，只是 binding_scope 不同。
+        conn.execute(
+            "INSERT INTO admin_page_permission"
+            " (tenant_id, binding_scope, page_code, object_name, action_name)"
+            " VALUES ('default', 'tenant:default', 'page_a', 'global-obj', 'read')"
+        )
+        conn.commit()
+
+    result = _run_alembic_upgrade("head", pre_migration_copy)
+    assert result.returncode != 0, "权限绑定冲突竟然升级成功了"
+    assert "RuntimeError" in result.stderr, result.stderr
+    assert "global/tenant 冲突" in result.stderr, result.stderr
+
+    versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
+    assert versions == [(PRE_MIGRATION_REVISION,)], "版本号被推进了"
+    columns = {
+        r[1]
+        for r in _query(pre_migration_copy, "PRAGMA table_info(admin_page_permission)")
+    }
+    assert {"tenant_id", "binding_scope"} <= columns, "中止前就把列删了"
 
 
 @pytest.mark.parametrize(

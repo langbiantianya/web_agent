@@ -156,7 +156,7 @@ curl -N -H "Cookie: wa_session=$COOKIE" \
 ```
 
 创建消息的响应是 `202`，生成在后台继续执行。SSE ticket 有效期为 60 秒，
-绑定 `user + tenant + run`；每次重连都应重新签发。用户、消息、run、审批和流都按
+绑定 `user + run`；每次重连都应重新签发。用户、消息、run、审批和流都按
 服务端会话身份查询，客户端不能提交 `user_id`。
 
 单条 SSE 连接最多存活一个 ticket TTL。到期时服务端发送不占 `seq` 的

@@ -39,21 +39,22 @@ TARGET_DOMAIN = "tenant:*"
 def upgrade() -> None:
     """把存量角色定义（p 规则 + 角色继承 g 规则）归到 ``tenant:*`` 并去重。"""
     bind = op.get_bind()
+    # 目标域名用**字面量**而不是绑定参数：离线渲染（``alembic upgrade head
+    # --sql``）不把绑定参数内联，带参数会被渲染成 ``SET v1 = NULL``——
+    # DBA 拿离线产物手工执行会把角色的权限规则清空。值是代码里的常量。
     bind.execute(
         sa.text(
-            "UPDATE casbin_rule SET v1 = :domain "
+            f"UPDATE casbin_rule SET v1 = '{TARGET_DOMAIN}' "
             "WHERE ptype = 'p' AND v0 LIKE 'role:%' "
-            "AND COALESCE(v1, '') <> :domain"
+            f"AND COALESCE(v1, '') <> '{TARGET_DOMAIN}'"
         ),
-        {"domain": TARGET_DOMAIN},
     )
     bind.execute(
         sa.text(
-            "UPDATE casbin_rule SET v2 = :domain "
+            f"UPDATE casbin_rule SET v2 = '{TARGET_DOMAIN}' "
             "WHERE ptype = 'g' AND v0 LIKE 'role:%' "
-            "AND COALESCE(v2, '') <> :domain"
+            f"AND COALESCE(v2, '') <> '{TARGET_DOMAIN}'"
         ),
-        {"domain": TARGET_DOMAIN},
     )
     # 版本号先加一：多副本部署时其它副本会跟着刷新内存里的
     # Casbin 策略，不会留着旧域名的规则继续判定。

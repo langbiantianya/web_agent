@@ -8,8 +8,8 @@ Runner（``orchestrator.py`` 的 ``_run_node``）。把信号量建在 Runner �
 各起一个 Runner，配 ``max_concurrency=1`` 也拦不住跨分支并发。
 
 ``app/core/README.md`` 写下的口径本来就是「同名工具并发」——全局的。所以闸门
-放在进程级注册表里，按 ``(tenant_id, tool_name)`` 索引：同一租户的同名工具在
-所有 run、所有并行分支之间共享同一个上限；不同租户互不影响。
+放在进程级注册表里，按 ``tool_name`` 索引：同名工具在所有 run、所有并行分支、
+所有 Agent 之间共享同一个上限。
 
 ## 为什么不用 asyncio.Semaphore
 
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 class ToolGate:
-    """一个 ``(tenant_id, tool_name)`` 的进程级并发闸门。"""
+    """一个 ``tool_name`` 的进程级并发闸门。"""
 
     def __init__(self, limit: int = DEFAULT_MAX_CONCURRENCY) -> None:
         """按初始额度建闸门。
@@ -128,23 +128,22 @@ class ToolGate:
             self.release()
 
 
-#: 进程级注册表：``(tenant_id, tool_name) -> ToolGate``。
-#: 条目数被「租户数 × 工具数」封顶（每个工具名都是注册表里的固定名字或 MCP
+#: 进程级注册表：``tool_name -> ToolGate``。
+#: 条目数被「工具数」封顶（每个工具名都是注册表里的固定名字或 MCP
 #: 限定名），不会随 run 数增长。
-_GATES: dict[tuple[str, str], ToolGate] = {}
+_GATES: dict[str, ToolGate] = {}
 
 
-def gate_for(tenant_id: str | None, tool_name: str) -> ToolGate:
-    """取（或建）某个租户、某个工具名的进程级闸门。
+def gate_for(tool_name: str) -> ToolGate:
+    """取（或建）某个工具名的进程级闸门。
 
     Args:
-        tenant_id: 租户；空串 / ``None`` 归到 ``default``。
         tool_name: 工具名（内置名或 MCP 限定名）。
 
     Returns:
         进程内唯一的 :class:`ToolGate`。
     """
-    key = ((tenant_id or "default"), tool_name)
+    key = tool_name
     gate = _GATES.get(key)
     if gate is None:
         gate = ToolGate()

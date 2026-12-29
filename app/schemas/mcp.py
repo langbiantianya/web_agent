@@ -85,7 +85,6 @@ class McpServerOut(BaseModel):
 
     id: int
     code: str
-    tenant_id: str = "default"
     name: str
     transport: str
     command: str | None = None

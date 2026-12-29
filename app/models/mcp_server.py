@@ -31,9 +31,6 @@ class McpServer(Base):
     # 业务主键。**不是** MCP 协议里的 serverInfo.name——后者是服务端自报的，
     # 不同服务器可能重名，不能拿来当主键（§21.5）。
     code: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    tenant_id: Mapped[str] = mapped_column(
-        sa.String(64), nullable=False, default="default"
-    )
     name: Mapped[str] = mapped_column(sa.String(128), nullable=False, default="")
     transport: Mapped[str] = mapped_column(sa.String(16), nullable=False)
     # --- stdio：启动命令与参数 ---
@@ -93,7 +90,6 @@ class McpServer(Base):
 
     __table_args__ = (
         sa.UniqueConstraint("code", name="uq_mcp_server_code"),
-        sa.Index("idx_mcp_server_tenant_enabled", "tenant_id", "enabled"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover

@@ -85,7 +85,6 @@ async def _seed_full_chain() -> None:
         server = await mcp_server_repo.create(
             db,
             code="scmcp",
-            tenant_id="default",
             name="自检 MCP",
             transport="stdio",
             command="/usr/local/bin/python",
@@ -207,7 +206,7 @@ async def test_unpublished_skill_warns(client):
     """技能没发布时是「提醒」而不是「失败」——它不一定影响这次运行。"""
     await _seed_full_chain()
     async with SessionLocal() as db:
-        row = await skill_repo.get_by_code(db, "sc-skill", tenant_id="default")
+        row = await skill_repo.get_by_code(db, "sc-skill")
         row.status = "draft"
         await db.commit()
     body = (await client.get("/api/selfcheck")).json()

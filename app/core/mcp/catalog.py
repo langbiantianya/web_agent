@@ -105,9 +105,7 @@ async def refresh_catalog(db: AsyncSession, server) -> CatalogResult:
     discovered = {row["qualified_name"] for row in rows}
     from app.repo.agent_repo import agent_repo
 
-    bindings = await agent_repo.tool_binding_map(
-        db, tenant_id=server.tenant_id
-    )
+    bindings = await agent_repo.tool_binding_map(db)
     removed_bound = [
         row.qualified_name
         for row in current

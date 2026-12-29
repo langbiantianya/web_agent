@@ -3,7 +3,7 @@
 V4.18 把「页面权限」「组件权限」「角色与权限」三页合成一张「角色 × 权限树」：
 ``GET /admin/api/access/workspace`` 一次取齐角色、权限树与绑定，
 ``PUT /admin/api/access/bindings`` 整树保存页面 / 组件的「所需权限」。
-这里钉住：投影形状、整树保存与租户覆盖回落、先全量校验再写库、越权绑定被拒。
+这里钉住：投影形状、整树保存与清空回落、先全量校验再写库、越权绑定被拒。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import uuid
 from typing import Any
 
 import httpx
+import pytest
 
 from services.admin_web.accounts import create_super_admin_session
 from services.admin_web.db import AdminSessionLocal
@@ -121,15 +122,14 @@ async def test_workspace_projects_tree_roles_and_bindings() -> None:
         await client.aclose()
 
 
-async def test_workspace_bindings_save_tree_and_reset_tenant_override() -> None:
-    """整树保存页面 / 组件所需权限；租户覆盖空数组 = 删掉覆盖、回落全局。"""
+async def test_workspace_bindings_save_tree_and_clear_page() -> None:
+    """整树保存页面 / 组件所需权限；某页传空数组 = 清空该页绑定。"""
     client = await _client()
     try:
         saved = await client.put(
             "/admin/api/access/bindings",
             headers=_headers(client),
             json={
-                "tenantId": None,
                 "pages": {"skills": ["skill.read"]},
                 "components": {"skills/skill_editor": ["skill.write"]},
             },
@@ -147,29 +147,21 @@ async def test_workspace_bindings_save_tree_and_reset_tenant_override() -> None:
         )
         assert {leaf["id"] for leaf in component["required"]} == {"skill.write"}
 
-        override = await client.put(
+        cleared = await client.put(
             "/admin/api/access/bindings",
             headers=_headers(client),
-            json={
-                "tenantId": "default",
-                "pages": {"skills": ["skill.read", "skill.write"]},
-            },
+            json={"pages": {"skills": []}},
         )
-        assert override.status_code == 200, override.text
-        bindings = (await client.get("/admin/api/access/workspace")).json()["bindings"]
-        override_scopes = next(
-            item for item in bindings["pages"]["skills"] if item["tenantId"] == "default"
-        )
-        assert override_scopes["permissions"] == ["skill.read", "skill.write"]
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["saved"]["pages"] == {"skills": []}
 
-        reset = await client.put(
-            "/admin/api/access/bindings",
-            headers=_headers(client),
-            json={"tenantId": "default", "pages": {"skills": []}},
-        )
-        assert reset.status_code == 200, reset.text
-        bindings = (await client.get("/admin/api/access/workspace")).json()["bindings"]
-        assert all(item["tenantId"] is None for item in bindings["pages"]["skills"])
+        payload = (await client.get("/admin/api/access/workspace")).json()
+        page = _page(payload, "skills")
+        assert page["required"] == []
+        # 组件绑定不受清空页面影响。
+        assert payload["bindings"]["components"]["skills/skill_editor"] == [
+            {"permissions": ["skill.write"]}
+        ]
     finally:
         await client.aclose()
 
@@ -183,7 +175,7 @@ async def test_workspace_bindings_validate_everything_before_writing() -> None:
         critical = await client.put(
             "/admin/api/access/bindings",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"dashboard": []}},
+            json={"pages": {"dashboard": []}},
         )
         assert critical.status_code == 400, critical.text
         assert critical.json()["code"] == "invalid_input"
@@ -192,7 +184,6 @@ async def test_workspace_bindings_validate_everything_before_writing() -> None:
             "/admin/api/access/bindings",
             headers=_headers(client),
             json={
-                "tenantId": None,
                 "pages": {"mcp": ["mcp.read"]},
                 "components": {"mcp/not_a_component": []},
             },
@@ -203,7 +194,7 @@ async def test_workspace_bindings_validate_everything_before_writing() -> None:
 
         without_csrf = await client.put(
             "/admin/api/access/bindings",
-            json={"tenantId": None, "pages": {"skills": ["skill.read"]}},
+            json={"pages": {"skills": ["skill.read"]}},
         )
         assert without_csrf.status_code == 403, without_csrf.text
         assert without_csrf.json()["code"] == "invalid_csrf"
@@ -216,22 +207,22 @@ async def test_workspace_bindings_validate_everything_before_writing() -> None:
         bad_shape = await client.put(
             "/admin/api/access/bindings",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"skills": "skill.read"}},
+            json={"pages": {"skills": "skill.read"}},
         )
         assert bad_shape.status_code == 400, bad_shape.text
 
         unknown = await client.put(
             "/admin/api/access/bindings",
             headers=_headers(client),
-            json={"tenantId": None, "pages": {"skills": ["nope.read"]}},
+            json={"pages": {"skills": ["nope.read"]}},
         )
         assert unknown.status_code == 400, unknown.text
     finally:
         await client.aclose()
 
 
-async def test_workspace_blocks_out_of_scope_bindings_for_tenant_admin() -> None:
-    """租户管理员能读工作区，但不能绑定超出自身范围的权限。"""
+async def test_workspace_blocks_unknown_and_out_of_scope_bindings_for_admin() -> None:
+    """管理员能读工作区，但未知权限 400、超出自身范围的权限 403。"""
     from services.admin_web.app import app as admin_asgi_app
 
     async with AdminSessionLocal() as db:
@@ -243,23 +234,30 @@ async def test_workspace_blocks_out_of_scope_bindings_for_tenant_admin() -> None
         follow_redirects=False,
     )
     try:
-        await authenticate_admin(client, platform_super=False, roles=("tenant_admin",))
+        await authenticate_admin(client, platform_super=False, roles=("admin",))
         readable = await client.get("/admin/api/access/workspace")
         assert readable.status_code == 200, readable.text
         payload = readable.json()
-        # 租户管理员绑不了平台级权限：页面 / 组件上对应的叶子必须是不可绑。
+        # 非超管绑不了平台级权限：页面 / 组件上对应的叶子必须是不可绑。
         dashboard = _page(payload, "dashboard")
         assert all(leaf["bindable"] for leaf in dashboard["permissions"])
         assert "platform_admin.owner" not in {
             leaf["id"] for leaf in payload["otherPermissions"]
         }
 
-        response = await client.put(
+        unknown = await client.put(
             "/admin/api/access/bindings",
-            json={"tenantId": None, "pages": {"agents": ["cross_tenant.read"]}},
+            json={"pages": {"agents": ["cross_tenant.read"]}},
         )
-        assert response.status_code == 403, response.text
-        assert response.json()["code"] == "forbidden"
+        assert unknown.status_code == 400, unknown.text
+        assert unknown.json()["code"] == "invalid_input"
+
+        forbidden = await client.put(
+            "/admin/api/access/bindings",
+            json={"pages": {"agents": ["platform_admin.owner"]}},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+        assert forbidden.json()["code"] == "forbidden"
     finally:
         await client.aclose()
 
@@ -276,3 +274,33 @@ async def test_workspace_requires_login() -> None:
         assert response.status_code == 401, response.text
     finally:
         await client.aclose()
+
+
+@pytest.fixture
+async def admin_client():
+    """带平台超级管理员会话的 ASGI 客户端，用完关闭。"""
+    client = await _client()
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
+async def test_workspace_payload_has_no_tenant(admin_client) -> None:
+    """工作区载荷不再有租户选项，绑定里不再有 tenantId。"""
+    resp = await admin_client.get("/admin/api/access/workspace")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "tenantOptions" not in body
+    for bindings in body["bindings"]["pages"].values():
+        for binding in bindings:
+            assert "tenantId" not in binding
+    for bindings in body["bindings"]["components"].values():
+        for binding in bindings:
+            assert "tenantId" not in binding
+
+
+async def test_tenant_query_param_is_ignored(admin_client) -> None:
+    """管理的查询参数不再接受 tenantId，带了也照常返回 200。"""
+    resp = await admin_client.get("/admin/api/agents", params={"tenantId": "acme"})
+    assert resp.status_code == 200

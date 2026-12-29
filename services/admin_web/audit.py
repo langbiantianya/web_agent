@@ -53,7 +53,6 @@ def _audit_row(
     target_type: str,
     target_id: str,
     outcome: str = "success",
-    tenant_id: str | None = None,
     detail: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> AdminAuditEvent:
@@ -62,7 +61,6 @@ def _audit_row(
         actor_kind=actor_kind,
         actor_id=actor_id,
         actor_username=actor_username[:64],
-        tenant_id=tenant_id,
         action=action[:128],
         target_type=target_type[:64],
         target_id=target_id[:128],
@@ -82,7 +80,6 @@ async def record_admin_audit(
     target_type: str,
     target_id: str,
     outcome: str = "success",
-    tenant_id: str | None = None,
     detail: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> AdminAuditEvent:
@@ -95,7 +92,6 @@ async def record_admin_audit(
         target_type=target_type,
         target_id=target_id,
         outcome=outcome,
-        tenant_id=tenant_id,
         detail=detail,
         trace_id=trace_id,
     )
@@ -113,7 +109,6 @@ async def record_admin_audit_detached(
     target_type: str,
     target_id: str,
     outcome: str = "success",
-    tenant_id: str | None = None,
     detail: dict[str, Any] | None = None,
     trace_id: str | None = None,
 ) -> AdminAuditEvent | None:
@@ -135,7 +130,6 @@ async def record_admin_audit_detached(
         target_type=target_type,
         target_id=target_id,
         outcome=outcome,
-        tenant_id=tenant_id,
         detail=detail,
         trace_id=trace_id,
     )
@@ -156,7 +150,6 @@ async def audit_principal_action_detached(
     target_type: str,
     target_id: str,
     outcome: str = "success",
-    tenant_id: str | None = None,
     detail: dict[str, Any] | None = None,
 ) -> AdminAuditEvent | None:
     """从已验证后台主体用独立会话写入审计记录。"""
@@ -168,7 +161,6 @@ async def audit_principal_action_detached(
         target_type=target_type,
         target_id=target_id,
         outcome=outcome,
-        tenant_id=tenant_id,
         detail=detail,
     )
 
@@ -181,7 +173,6 @@ async def audit_principal_action(
     target_type: str,
     target_id: str,
     outcome: str = "success",
-    tenant_id: str | None = None,
     detail: dict[str, Any] | None = None,
 ) -> AdminAuditEvent:
     """从已验证后台主体写入审计记录。"""
@@ -194,6 +185,5 @@ async def audit_principal_action(
         target_type=target_type,
         target_id=target_id,
         outcome=outcome,
-        tenant_id=tenant_id,
         detail=detail,
     )

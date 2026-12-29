@@ -1,7 +1,7 @@
 """Verify cross-instance sandbox quota and real resource accounting.
 
 The script sends a long-running isolated execution through one studio instance,
-then sends another request for the same tenant and skill through a second studio
+then sends another request for the same skill through a second studio
 instance. Both instances must share one dispatcher admission plane, so the
 second request receives ``RESOURCE_EXHAUSTED`` with ``quota_exceeded``.
 
@@ -33,7 +33,6 @@ async def _exec(stub, *, request_id: str, sleep_seconds: float):
     return await stub.Exec(
         studio_pb2.ExecRequest(
             skill="quota-smoke",
-            tenant_id="quota-smoke-tenant",
             script="scripts/sleep.py",
             language="python",
             content=f"import time\ntime.sleep({sleep_seconds})\n",

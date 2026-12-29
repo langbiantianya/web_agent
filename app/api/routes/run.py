@@ -60,7 +60,7 @@ async def get_run(
     run 不存在返回 404。
     """
     run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
+        db, run_id, user.user_id
     )
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
@@ -76,7 +76,7 @@ async def get_run_messages(
 ) -> list[MessageOut]:
     """run 的最终消息。事件被归档清理（410 场景）后，前端靠这个接口拿最终内容。"""
     run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
+        db, run_id, user.user_id
     )
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
@@ -90,7 +90,7 @@ async def cancel_run(
 ) -> CancelOut:
     """取消生成：置取消标志，执行中的 LLM 流在下一个 chunk 收尾。"""
     run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
+        db, run_id, user.user_id
     )
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
@@ -127,7 +127,7 @@ async def get_pending_approval(
     页面刷新后靠它重建审批卡片——SSE 断了不代表审批消失了，run 还挂着等决策。
     """
     run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
+        db, run_id, user.user_id
     )
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
@@ -141,7 +141,6 @@ async def get_pending_approval(
 async def _await_waiting(
     db,
     run_id: int,
-    tenant_id: str,
     user_id: str,
     timeout: float = 5.0,
 ):
@@ -157,7 +156,6 @@ async def _await_waiting(
     Args:
         db: 请求级数据库会话。
         run_id: run id。
-        tenant_id: 租户。
         user_id: 用户 id。
         timeout: 最长等待秒数。
 
@@ -167,7 +165,7 @@ async def _await_waiting(
     deadline = time.monotonic() + timeout
     while True:
         await db.rollback()
-        run = await run_repo.get_for_user(db, run_id, tenant_id, user_id)
+        run = await run_repo.get_for_user(db, run_id, user_id)
         if run is None:
             return None
         if run.status == RunStatus.WAITING.value:
@@ -225,7 +223,7 @@ async def submit_approval(
         ConflictError: run 不在等待审批状态，或该审批已被决策过。
     """
     run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
+        db, run_id, user.user_id
     )
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
@@ -249,7 +247,7 @@ async def submit_approval(
         )
     if run.status != RunStatus.WAITING.value:
         run = await _await_waiting(
-            db, run_id, user.tenant_id, user.user_id, timeout=5.0
+            db, run_id, user.user_id, timeout=5.0
         )
         if run is None:
             raise NotFoundError(f"run 不存在：{run_id}")
@@ -337,9 +335,7 @@ async def list_approval_votes(
     user: CurrentUserDep,
 ) -> list[ApprovalVoteOut]:
     """列出一张会签单的投票记录。"""
-    run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
-    )
+    run = await run_repo.get_for_user(db, run_id, user.user_id)
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
     approval = await run_approval_repo.get_by_id(db, approval_id)
@@ -377,15 +373,10 @@ async def stream_run(
     - 心跳由 EventSourceResponse 以 ``: ping`` 注释行发送，不占 seq、不落库。
     """
     ticket_data = verify_ticket(ticket, run_id=run_id)
-    if (
-        ticket_data.get("uid") != user.user_id
-        or ticket_data.get("tenant") != user.tenant_id
-    ):
+    if ticket_data.get("uid") != user.user_id:
         raise NotFoundError(f"run 不存在：{run_id}")
 
-    run = await run_repo.get_for_user(
-        db, run_id, user.tenant_id, user.user_id
-    )
+    run = await run_repo.get_for_user(db, run_id, user.user_id)
     if run is None:
         raise NotFoundError(f"run 不存在：{run_id}")
 

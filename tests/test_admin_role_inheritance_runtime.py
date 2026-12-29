@@ -23,7 +23,7 @@ from app.models.admin_control import CasbinRule, OAuthRoleMapping
 from app.models.oauth import OAuthProvider
 from services.admin_web.db import AdminSessionLocal
 from services.admin_web.oauth_admin import sync_oauth_admin
-from services.admin_web.rbac import ROLE_DOMAIN, casbin_service
+from services.admin_web.rbac import casbin_service
 from services.admin_web.registry import seed_registry
 
 
@@ -33,7 +33,6 @@ async def _provider_with_mapping(*, external_value: str, role_code: str) -> int:
     async with AdminSessionLocal() as db:
         await seed_registry(db)
         provider = OAuthProvider(
-            tenant_id="default",
             code=f"idp-{tag}",
             display_name="Inheritance Test IdP",
             issuer=f"https://inherit-{tag}.example",
@@ -79,13 +78,12 @@ async def _login(provider_id: int, *, subject: str, group: str):
 
 
 async def _user_roles(user_id: str) -> list[str]:
-    """读回某用户在同一租户域直接持有的角色（不含继承展开）。"""
+    """读回某用户直接持有的角色（不含继承展开）。"""
     async with AdminSessionLocal() as db:
         rows = await db.scalars(
             sa.select(CasbinRule).where(
                 CasbinRule.ptype == "g",
                 CasbinRule.v0 == f"user:{user_id}",
-                CasbinRule.v2 == "tenant:default",
             )
         )
         return sorted((row.v1 or "").removeprefix("role:") for row in rows)
@@ -97,7 +95,6 @@ async def _can_read_admin(user_id: str) -> bool:
         return await casbin_service.can(
             db,
             user_id=user_id,
-            tenant_id="default",
             object_name="admin",
             action="read",
         )
@@ -111,7 +108,6 @@ async def test_default_inheritance_is_seeded_as_casbin_rules() -> None:
             sa.select(CasbinRule).where(
                 CasbinRule.ptype == "g",
                 CasbinRule.v0.like("role:%"),
-                CasbinRule.v2 == ROLE_DOMAIN,
             )
         )
         pairs = {
@@ -127,22 +123,22 @@ async def test_default_inheritance_is_seeded_as_casbin_rules() -> None:
 async def test_revoked_inheritance_stays_revoked_after_next_login() -> None:
     """撤掉继承 → 判定立即拒绝 → 再次登录也不会被补回来。"""
     provider_id = await _provider_with_mapping(
-        external_value="ops", role_code="tenant_admin"
+        external_value="ops", role_code="admin"
     )
     subject = f"sub-{uuid.uuid4().hex[:8]}"
     user_id = await _login(provider_id, subject=subject, group="ops")
 
     # 只写了直接角色，没有把继承结果摊平成直接持有的角色。
-    assert await _user_roles(user_id) == ["tenant_admin"]
-    # 继承链在，tenant_admin 通过 operator → viewer 拿到 admin.read。
+    assert await _user_roles(user_id) == ["admin"]
+    # 继承链在，admin 通过 operator → viewer 拿到 admin.read。
     assert await _can_read_admin(user_id) is True
 
-    # 管理员撤掉 tenant_admin 的继承（等价于 PUT .../inheritance {"parents": []}）。
+    # 管理员撤掉 admin 的继承（等价于 PUT .../inheritance {"parents": []}）。
     async with AdminSessionLocal() as db:
         await db.execute(
             sa.delete(CasbinRule).where(
                 CasbinRule.ptype == "g",
-                CasbinRule.v0 == "role:tenant_admin",
+                CasbinRule.v0 == "role:admin",
             )
         )
         await casbin_service.bump_version(db)
@@ -151,7 +147,7 @@ async def test_revoked_inheritance_stays_revoked_after_next_login() -> None:
 
     # 下一次 OAuth 登录：replace_user_roles 只写直接角色，不能复活继承。
     await _login(provider_id, subject=subject, group="ops")
-    assert await _user_roles(user_id) == ["tenant_admin"]
+    assert await _user_roles(user_id) == ["admin"]
     assert await _can_read_admin(user_id) is False
 
 
@@ -168,7 +164,17 @@ async def test_inheritance_still_grants_permissions_when_not_revoked() -> None:
         assert await casbin_service.can(
             db,
             user_id=user_id,
-            tenant_id="default",
             object_name="workflow",
             action="write",
         )
+
+
+async def test_can_without_tenant(db) -> None:
+    """策略判定不再需要租户：角色 + 对象 + 操作即可。"""
+    from app.core.admin_authz import casbin_service
+
+    await casbin_service.seed_defaults(db)
+    await casbin_service.replace_user_roles(db, user_id="u1", role_codes=["viewer"])
+
+    assert await casbin_service.can(db, user_id="u1", object_name="agent", action="read") is True
+    assert await casbin_service.can(db, user_id="u1", object_name="agent", action="write") is False

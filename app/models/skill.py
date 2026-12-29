@@ -31,9 +31,6 @@ class Skill(Base):
     __tablename__ = "skill"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(
-        sa.String(64), nullable=False, default="default"
-    )
     # 技能的业务主键。与 frontmatter 的 name 必须一致（§22.5）。
     code: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(64), nullable=False)
@@ -69,9 +66,8 @@ class Skill(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "code", name="uq_skill_tenant_code"),
+        sa.UniqueConstraint("code", name="uq_skill_code"),
         sa.Index("idx_skill_enabled", "enabled"),
-        sa.Index("idx_skill_tenant_status", "tenant_id", "status"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover

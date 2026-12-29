@@ -43,7 +43,7 @@ def _is_sqlite_locked(exc: BaseException) -> bool:
     return "database is locked" in str(exc).lower()
 
 
-async def _resolve_entry_workflow(db, payload: ConversationCreate, tenant_id: str):
+async def _resolve_entry_workflow(db, payload: ConversationCreate):
     """把「工作流入口」或「智能体入口」都解析成一条可跑的工作流（V4.14）。
 
     智能体入口走的是它绑定的**默认编排**（``agent.workflow_code``）：现代
@@ -51,19 +51,15 @@ async def _resolve_entry_workflow(db, payload: ConversationCreate, tenant_id: st
     那条工作流。没有绑定编排的智能体（只有提示词的旧式配置）不能作为入口，
     直接 409 说清楚，而不是悄悄退化成单节点跑一次。
 
-    智能体查询按**调用方所在租户**过滤（V4.24）：``agent.code`` 只在租户内
-    唯一，不带租户条件就会命中别的租户的同名 Agent，等于跨租户把会话绑上去。
-
     Args:
         db: 数据库会话。
         payload: 建会话请求。
-        tenant_id: 调用方租户。
 
     Returns:
         可作为会话入口的工作流行。
     """
     if payload.agent_code:
-        agent = await agent_repo.get_by_code(db, payload.agent_code, tenant_id)
+        agent = await agent_repo.get_by_code(db, payload.agent_code)
         if agent is None:
             raise NotFoundError(f"智能体不存在：{payload.agent_code}")
         if not agent.enabled:
@@ -96,19 +92,16 @@ async def create_conversation(
 
     入口可以是工作流，也可以是一个绑定了编排工作流的**智能体**（V4.14）。
     """
-    wf = await _resolve_entry_workflow(db, payload, user.tenant_id)
+    wf = await _resolve_entry_workflow(db, payload)
 
     session_id = payload.session_id or uuid.uuid4().hex
-    if await conversation_repo.get_by_session_in_tenant(
-        db, session_id, user.tenant_id
-    ):
+    if await conversation_repo.get_by_session(db, session_id):
         raise ConflictError(f"session_id 已存在：{session_id}")
 
     conv = await conversation_repo.create(
         db,
         session_id=session_id,
         workflow_id=wf.id,
-        tenant_id=user.tenant_id,
         owner_user_id=user.user_id,
         title=payload.title,
     )
@@ -126,7 +119,7 @@ async def get_conversation_by_session(
     ``active-run`` 与历史消息，即「会话级别恢复」的两步。
     """
     conv = await conversation_repo.get_by_session_for_user(
-        db, session_id, user.tenant_id, user.user_id
+        db, session_id, user.user_id
     )
     if conv is None:
         raise NotFoundError(f"会话不存在：{session_id}")
@@ -142,7 +135,7 @@ async def list_conversations(
 ) -> list[ConversationOut]:
     """列出当前登录用户的会话，分页 limit/offset，响应不含总数。"""
     items = await conversation_repo.list_for_user(
-        db, user.tenant_id, user.user_id, limit, offset
+        db, user.user_id, limit, offset
     )
     return [ConversationOut.model_validate(c) for c in items]
 
@@ -157,7 +150,7 @@ async def list_messages(
 ) -> list[MessageOut]:
     """会话历史——「会话级别恢复」的第一层：页面刷新后先把历史拉回来。"""
     conv = await conversation_repo.get_for_user(
-        db, conversation_id, user.tenant_id, user.user_id
+        db, conversation_id, user.user_id
     )
     if conv is None:
         raise NotFoundError(f"会话不存在：{conversation_id}")
@@ -175,7 +168,7 @@ async def get_active_run(
     没有进行中的 run 时返回 null（HTTP 200 + body null）。
     """
     conv = await conversation_repo.get_for_user(
-        db, conversation_id, user.tenant_id, user.user_id
+        db, conversation_id, user.user_id
     )
     if conv is None:
         raise NotFoundError(f"会话不存在：{conversation_id}")
@@ -223,7 +216,7 @@ async def send_message(
         )
 
     conv = await conversation_repo.get_for_user(
-        db, conversation_id, user.tenant_id, user.user_id
+        db, conversation_id, user.user_id
     )
     if conv is None:
         raise NotFoundError(f"会话不存在：{conversation_id}")
@@ -251,7 +244,7 @@ async def send_message(
         # 原子守卫（审查 M1）：条件 UPDATE 抢占 active_run_id。抢不到说明并发
         # 请求刚建了 run 并提交，回滚本请求（连 run 一起撤掉）并 409。
         claimed = await conversation_repo.claim_active_run(
-            db, conversation_id, user.tenant_id, user.user_id, run.id
+            db, conversation_id, user.user_id, run.id
         )
         if not claimed:
             await db.rollback()

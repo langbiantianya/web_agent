@@ -96,7 +96,7 @@ async def test_oauth_provider_crud_round_trip() -> None:
 
         # **落库必须是密文**：明文只进不出的另一条证据。
         async with AdminSessionLocal() as db:
-            row = await oauth_provider_repo.get(db, code, "default")
+            row = await oauth_provider_repo.get(db, code)
             assert row is not None
             assert row.client_secret_cipher.startswith("fernet:")
             assert "s3cret-value" not in row.client_secret_cipher
@@ -154,7 +154,7 @@ async def test_oauth_provider_secret_can_be_cleared() -> None:
         assert cleared.json()["item"]["hasClientSecret"] is False
     finally:
         async with AdminSessionLocal() as db:
-            row = await oauth_provider_repo.get(db, code, "default")
+            row = await oauth_provider_repo.get(db, code)
             if row is not None:
                 await oauth_provider_repo.delete(db, row)
                 await db.commit()
@@ -185,7 +185,7 @@ async def test_oauth_provider_rejects_duplicate_and_missing() -> None:
         assert missing.status_code == 404, missing.text
     finally:
         async with AdminSessionLocal() as db:
-            row = await oauth_provider_repo.get(db, code, "default")
+            row = await oauth_provider_repo.get(db, code)
             if row is not None:
                 await oauth_provider_repo.delete(db, row)
                 await db.commit()

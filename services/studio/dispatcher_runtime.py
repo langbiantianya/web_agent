@@ -89,7 +89,6 @@ class DispatcherRuntime:
             )
         payload = {
             "skill": spec.skill,
-            "tenant_id": spec.tenant_id,
             "script": spec.script,
             "language": spec.language,
             "content": spec.content,
@@ -191,7 +190,6 @@ class DispatcherRuntime:
     async def acquire_quota(
         self,
         *,
-        tenant_id: str,
         skill: str,
         cost: float,
         lease_ms: int,
@@ -209,7 +207,6 @@ class DispatcherRuntime:
             status, data = await self._post(
                 "/v1/quota/acquire",
                 {
-                    "tenant_id": tenant_id or "default",
                     "skill": skill or "unknown",
                     "cost": max(0.001, float(cost)),
                     "lease_ms": max(1000, int(lease_ms)),

@@ -20,14 +20,12 @@ from typing import Any
 from ludic.web import Request
 from starlette.responses import JSONResponse
 
-from app.core.admin_access import TenantScopeError
 from app.core.admin_auth import request_csrf_cookie
 from services.admin_web.accounts import verify_session_csrf
 from services.admin_web.common import (
     as_bool,
     can_access_resource,
     origin_ok,
-    tenant_id_of,
     with_auth,
 )
 from services.admin_web.security import csrf_matches
@@ -118,8 +116,8 @@ async def authorize(
     由调用点统一渲染。
 
     **读路径也判权限**：读端点过去只做「已登录 + Origin」两步，``page_code``
-    传进来却从不使用——租户内的角色级读权限因此完全失效（只含 ``agent.read``
-    的角色照样能读到本租户全部 Agent 配置）。现在读写都走同一个判定入口
+    传进来却从不使用——角色级读权限因此完全失效（只含 ``agent.read``
+    的角色照样能读到全部 Agent 配置）。现在读写都走同一个判定入口
     :func:`~services.admin_web.common.can_access_resource`：读判页面可见性，
     写判页面 + 组件可见性。
 
@@ -184,27 +182,3 @@ def parse_enabled(body: dict[str, Any]) -> bool:
             field_errors={"enabled": "必须显式传 true 或 false"},
         )
     return as_bool(body.get("enabled"))
-
-
-def tenant_of(principal, request: Request | None = None) -> str:
-    """当前请求作用的租户（管理面资源域**唯一**入口，审查 I13）。
-
-    平台超级管理员不再被锁死在默认租户：请求可以带 ``?tenantId=`` 指定目标
-    租户（缺省仍是默认租户）；租户管理员只能操作自己租户，显式指定别的租户
-    一律 403，而不是被静默忽略。
-
-    解析口径统一在 :func:`app.core.admin_access.resolve_tenant_scope`——访问
-    控制域（``access_api.resolve_tenant``）与遗留 FastAPI 层调的是同一份。
-    """
-    raw = None
-    if request is not None:
-        raw = request.query_params.get("tenantId")
-    try:
-        return tenant_id_of(principal, raw)
-    except TenantScopeError as exc:
-        raise ApiError(
-            exc.code,
-            exc.message,
-            status_code=exc.status_code,
-            field_errors={exc.field: exc.message} if exc.field else None,
-        ) from exc

@@ -23,7 +23,6 @@ from services.admin_web.api_support import (
     json_response,
     parse_enabled,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.common import as_bool, can_edit_resource
@@ -86,7 +85,6 @@ def register(app: Any) -> None:
                                 db,
                                 only_enabled=True,
                                 limit=500,
-                                tenant_id=tenant_of(principal, request),
                             )
                         ],
                         # V4.16：常用 Agent 工作流模板。前端只拿展示信息，
@@ -141,7 +139,6 @@ def register(app: Any) -> None:
                 db,
                 only_enabled=True,
                 limit=500,
-                tenant_id=tenant_of(principal, request),
             )
             return json_response(
                 {
@@ -174,9 +171,8 @@ def register(app: Any) -> None:
         )
         try:
             body = await read_json_body(request)
-            tenant_id = tenant_of(principal, request)
             payload, error = await prepare_workflow_create(
-                db, JsonForm(body), tenant_id=tenant_id
+                db, JsonForm(body)
             )
             if payload is None:
                 raise workflow_create_error(error)
@@ -198,7 +194,6 @@ def register(app: Any) -> None:
                 action="workflow.create",
                 target_type="workflow",
                 target_id=row.code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"item": workflow_payload(row)}, status_code=201)
@@ -241,7 +236,6 @@ def register(app: Any) -> None:
                             "definition": body.get("definition"),
                         }
                     ),
-                    tenant_id=tenant_of(principal, request) or "default",
                     locale=locale,
                 )
                 if payload is None:
@@ -275,7 +269,6 @@ def register(app: Any) -> None:
                 action="workflow.update",
                 target_type="workflow",
                 target_id=code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"ok": True, "item": workflow_payload(row)})
@@ -305,7 +298,6 @@ def register(app: Any) -> None:
                 action="workflow.toggle",
                 target_type="workflow",
                 target_id=code,
-                tenant_id=principal.tenant_id,
                 detail={"enabled": bool(row.enabled)},
             )
             await db.commit()
@@ -341,7 +333,6 @@ def register(app: Any) -> None:
                 action="workflow.delete",
                 target_type="workflow",
                 target_id=code,
-                tenant_id=principal.tenant_id,
             )
             await db.commit()
             return json_response({"ok": True, "undoId": entry.id})

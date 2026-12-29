@@ -41,7 +41,6 @@ LEGACY_CONVERSATION_DDL = """
 CREATE TABLE conversation (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id VARCHAR(64) NOT NULL,
-    tenant_id VARCHAR(64) NOT NULL,
     owner_user_id VARCHAR(36),
     workflow_id BIGINT NOT NULL,
     user_id VARCHAR(64),
@@ -80,12 +79,11 @@ async def legacy_session(tmp_path, monkeypatch):
     await engine.dispose()
 
 
-async def _make_user(factory, username: str, tenant_id: str = "default") -> AppUser:
+async def _make_user(factory, username: str) -> AppUser:
     """建一个本地用户。"""
     async with factory() as db:
         user = AppUser(
-            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"owner-tool:{tenant_id}:{username}")),
-            tenant_id=tenant_id,
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"owner-tool:{username}")),
             username=username,
             status="active",
         )
@@ -105,12 +103,11 @@ async def _make_workflow(factory, code: str) -> Workflow:
         return wf
 
 
-async def _make_orphan(factory, session_id: str, workflow_id: int, tenant_id: str = "default"):
+async def _make_orphan(factory, session_id: str, workflow_id: int):
     """直接插一行**无主**会话（模拟升级前的存量数据）。"""
     async with factory() as db:
         conn = Conversation(
             session_id=session_id,
-            tenant_id=tenant_id,
             owner_user_id=None,
             workflow_id=workflow_id,
             title="",
@@ -247,24 +244,6 @@ async def test_assign_skips_already_owned_and_unknown_targets(
         assert row.owner_user_id == owner.id
 
 
-async def test_assign_rejects_cross_tenant_mapping(legacy_session, tmp_path, capsys):
-    """跨租户的映射必须被拒绝——归属不能跨租户乱指。"""
-    factory = legacy_session
-    wf = await _make_workflow(factory, "wf-cross")
-    other = await _make_user(factory, "cross-other", tenant_id="tenant-b")
-    conv = await _make_orphan(factory, "sess-cross-1", wf.id)
-
-    mapping = tmp_path / "map.json"
-    mapping.write_text(json.dumps({"sess-cross-1": other.id}), encoding="utf-8")
-    args = tools.build_parser().parse_args(["assign", "--map", str(mapping)])
-    assert await tools._assign(args) == 0
-    assert "租户" in capsys.readouterr().err
-
-    async with factory() as db:
-        row = await db.get(Conversation, conv.id)
-        assert row.owner_user_id is None
-
-
 def test_mapping_file_must_be_string_to_string(tmp_path):
     """映射文件里出现列表或嵌套对象一律拒绝——那多半是写错了。"""
     bad = tmp_path / "bad.json"
@@ -366,7 +345,6 @@ async def test_conversation_requires_owner():
         db.add(
             Conversation(
                 session_id="sess-notnull-1",
-                tenant_id="default",
                 owner_user_id=None,
                 workflow_id=wf.id,
             )

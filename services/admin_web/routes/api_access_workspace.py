@@ -13,7 +13,6 @@ from typing import Any
 
 from ludic.web import Request
 
-from services.admin_web.access_api import resolve_tenant
 from services.admin_web.access_binding_tree import save_binding_tree
 from services.admin_web.access_workspace import workspace_payload
 from services.admin_web.api_support import (
@@ -45,15 +44,14 @@ def register(app: Any) -> None:
     @app.put("/admin/api/access/bindings")
     @api_route
     async def api_access_bindings_save(request: Request):
-        """整棵树保存某个范围的页面 / 组件「所需权限」。"""
+        """整棵树保存页面 / 组件「所需权限」。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=True
         )
         try:
             body = await read_json_body(request)
-            tenant_id = resolve_tenant(principal, body.get("tenantId"))
             saved = await save_binding_tree(
-                db, principal, tenant_id, body.get("pages"), body.get("components")
+                db, principal, body.get("pages"), body.get("components")
             )
             await db.commit()
             return json_response({"saved": saved})

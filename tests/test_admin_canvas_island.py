@@ -75,7 +75,6 @@ async def _seed_workflow(client: httpx.AsyncClient) -> tuple[str, str]:
         await agent_repo.create(
             db,
             code=agent_code,
-            tenant_id=None,
             name="入口 Agent",
             description="",
             system_prompt="hi",

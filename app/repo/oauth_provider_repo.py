@@ -22,12 +22,11 @@ NULLABLE_PROVIDER_FIELDS = frozenset(
 
 class OAuthProviderRepo:
     async def get(
-        self, db: AsyncSession, code: str, tenant_id: str
+        self, db: AsyncSession, code: str
     ) -> OAuthProvider | None:
-        """按租户与公开 code 查询供应商。"""
+        """按公开 code 查询供应商。"""
         return await db.scalar(
             sa.select(OAuthProvider).where(
-                OAuthProvider.tenant_id == tenant_id,
                 OAuthProvider.code == code,
             )
         )
@@ -37,10 +36,10 @@ class OAuthProviderRepo:
         return await db.get(OAuthProvider, provider_id)
 
     async def list(
-        self, db: AsyncSession, tenant_id: str, enabled_only: bool = False
+        self, db: AsyncSession, enabled_only: bool = False
     ) -> list[OAuthProvider]:
         """列出供应商，按 code 稳定排序。"""
-        stmt = sa.select(OAuthProvider).where(OAuthProvider.tenant_id == tenant_id)
+        stmt = sa.select(OAuthProvider)
         if enabled_only:
             stmt = stmt.where(OAuthProvider.enabled == 1)
         return list(await db.scalars(stmt.order_by(OAuthProvider.code.asc())))
@@ -49,13 +48,11 @@ class OAuthProviderRepo:
         self,
         db: AsyncSession,
         *,
-        tenant_id: str,
         client_secret: str | None,
         **fields,
     ) -> OAuthProvider:
         """创建供应商；client secret 只以密文落库。"""
         row = OAuthProvider(
-            tenant_id=tenant_id,
             client_secret_cipher=encrypt(client_secret),
             **fields,
         )

@@ -46,14 +46,11 @@ class SkillRepo:
         self,
         db: AsyncSession,
         code: str,
-        tenant_id: str = "default",
         *,
         include_deleted: bool = False,
     ) -> Skill | None:
         """按业务唯一 code 取技能。"""
-        stmt = sa.select(Skill).where(
-            Skill.code == code, Skill.tenant_id == tenant_id
-        )
+        stmt = sa.select(Skill).where(Skill.code == code)
         if not include_deleted:
             stmt = stmt.where(Skill.status != "archived")
         return await db.scalar(stmt)
@@ -64,7 +61,6 @@ class SkillRepo:
         only_enabled: bool = False,
         limit: int = 200,
         offset: int = 0,
-        tenant_id: str = "default",
         include_deleted: bool = False,
         search: str | None = None,
         sort: str = "",
@@ -74,7 +70,7 @@ class SkillRepo:
         ``search`` 按编码或名称做包含匹配，``sort`` 支持 ``name`` /
         ``code``（管理端列表，UX-06）。
         """
-        stmt = sa.select(Skill).where(Skill.tenant_id == tenant_id)
+        stmt = sa.select(Skill)
         if not include_deleted:
             stmt = stmt.where(Skill.status != "archived")
         if only_enabled:
@@ -94,14 +90,11 @@ class SkillRepo:
         self,
         db: AsyncSession,
         *,
-        tenant_id: str = "default",
         include_deleted: bool = False,
         search: str | None = None,
     ) -> int:
         """统计符合条件的技能数量（管理端分页用，UX-06）。"""
-        stmt = sa.select(sa.func.count(Skill.id)).where(
-            Skill.tenant_id == tenant_id
-        )
+        stmt = sa.select(sa.func.count(Skill.id))
         if not include_deleted:
             stmt = stmt.where(Skill.status != "archived")
         if search:
@@ -115,7 +108,7 @@ class SkillRepo:
         return int(await db.scalar(stmt) or 0)
 
     async def list_by_codes(
-        self, db: AsyncSession, codes: list[str], tenant_id: str = "default"
+        self, db: AsyncSession, codes: list[str]
     ) -> list[Skill]:
         """按 code 集合取技能，**按传入顺序返回**。
 
@@ -135,7 +128,6 @@ class SkillRepo:
             await db.scalars(
                 sa.select(Skill).where(
                     Skill.code.in_(codes),
-                    Skill.tenant_id == tenant_id,
                     Skill.status != "archived",
                 )
             )
@@ -149,10 +141,9 @@ class SkillRepo:
         code: str,
         fields: dict,
         bump_version: bool = True,
-        tenant_id: str = "default",
     ) -> Skill | None:
         """按 code 局部更新字段（值为 None 的键跳过）；不存在时返回 None。"""
-        skill = await self.get_by_code(db, code, tenant_id)
+        skill = await self.get_by_code(db, code)
         if skill is None:
             return None
         for key, value in fields.items():
@@ -162,7 +153,7 @@ class SkillRepo:
             # 原子自增：读出来 +1 再写回在并发更新下会丢版本。
             await db.execute(
                 sa.update(Skill)
-                .where(Skill.code == code, Skill.tenant_id == tenant_id)
+                .where(Skill.code == code)
                 .values(version=Skill.version + 1)
             )
         await db.commit()
@@ -212,10 +203,9 @@ class SkillRepo:
         self,
         db: AsyncSession,
         code: str,
-        tenant_id: str = "default",
     ) -> bool:
         """把技能标记为归档并停用，保留资源与修订。"""
-        skill = await self.get_by_code(db, code, tenant_id)
+        skill = await self.get_by_code(db, code)
         if skill is None:
             return False
         skill.enabled = 0
@@ -229,12 +219,9 @@ class SkillRepo:
         self,
         db: AsyncSession,
         code: str,
-        tenant_id: str = "default",
     ) -> Skill | None:
         """恢复归档技能为草稿，必须再次发布才会注入提示词。"""
-        skill = await self.get_by_code(
-            db, code, tenant_id, include_deleted=True
-        )
+        skill = await self.get_by_code(db, code, include_deleted=True)
         if skill is None or skill.status != "archived":
             return None
         skill.status = "draft"
@@ -410,7 +397,7 @@ class SkillRepo:
     # ------------------------------------------------------------- 引用
 
     async def count_agents_using(
-        self, db: AsyncSession, code: str, tenant_id: str | None = None
+        self, db: AsyncSession, code: str
     ) -> int:
         """有几个 Agent 绑着这个技能。
 
@@ -427,8 +414,6 @@ class SkillRepo:
             绑着它的 Agent 数量。
         """
         stmt = sa.select(Agent.skills)
-        if tenant_id is not None:
-            stmt = stmt.where(Agent.tenant_id == tenant_id)
         rows = await db.scalars(stmt)
         count = 0
         for raw in rows:

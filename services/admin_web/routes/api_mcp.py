@@ -19,7 +19,6 @@ from services.admin_web.api_support import (
     api_route,
     authorize,
     json_response,
-    tenant_of,
 )
 from services.admin_web.listing import parse_list_params, search_term
 from services.admin_web.mcp_api import (
@@ -37,7 +36,7 @@ def register(app: Any) -> None:
     @app.get("/admin/api/mcp")
     @api_route
     async def api_mcp_list(request: Request):
-        """列出当前租户的 MCP 服务器。"""
+        """列出全部 MCP 服务器。"""
         db, principal, _csrf = await authorize(
             request,
             page_code=PAGE_CODE,
@@ -45,7 +44,6 @@ def register(app: Any) -> None:
             write=False,
         )
         try:
-            tenant_id = tenant_of(principal, request)
             params = parse_list_params(
                 request, allowed_sorts=("name", "code", "created")
             )
@@ -54,17 +52,16 @@ def register(app: Any) -> None:
                 db,
                 limit=params.size,
                 offset=params.offset,
-                tenant_id=tenant_id,
                 search=search or None,
                 sort=params.sort,
             )
             total = await mcp_server_repo.count(
-                db, tenant_id=tenant_id, search=search or None
+                db, search=search or None
             )
             items = []
             for row in rows:
                 tools = await mcp_tool_repo.list_by_server(db, row.id)
-                used_by = await mcp_server_repo.agents_using(db, row, tenant_id)
+                used_by = await mcp_server_repo.agents_using(db, row)
                 items.append(server_payload(row, tool_count=len(tools), used_by=used_by))
             return json_response(
                 {
@@ -92,12 +89,11 @@ def register(app: Any) -> None:
             write=False,
         )
         try:
-            tenant_id = tenant_of(principal, request)
-            row = await mcp_server_repo.get_by_code(db, code, tenant_id)
+            row = await mcp_server_repo.get_by_code(db, code)
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             tools = await mcp_tool_repo.list_by_server(db, row.id)
-            used_by = await mcp_server_repo.agents_using(db, row, tenant_id)
+            used_by = await mcp_server_repo.agents_using(db, row)
             return json_response(
                 {"item": server_payload(row, tool_count=len(tools), used_by=used_by)}
             )

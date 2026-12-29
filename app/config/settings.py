@@ -51,7 +51,6 @@ class Settings(BaseSettings):
 
     # ---- 终端用户 OAuth / 会话（V4.6）----
     # 用户接口始终要求服务端会话。客户端提交的 user_id 不参与身份判断。
-    auth_default_tenant: str = "default"
     user_session_cookie_secure: bool = True
     user_session_idle_minutes: int = 30
     user_session_absolute_hours: int = 12

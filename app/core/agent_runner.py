@@ -260,7 +260,7 @@ class AgentRunner:
         # 工具并发闸门**不在这里**建：Runner 是「一次节点执行」的生命周期
         # （编排器每个节点新建一个），建在实例上等于「每节点 × 每工具名」各一个
         # 信号量，并行分支数会把上限乘掉。闸门在
-        # :mod:`app.core.tool_gates` 的进程级注册表里，按 (租户, 工具名) 索引。
+        # :mod:`app.core.tool_gates` 的进程级注册表里，按工具名索引。
 
     async def run(
         self, messages: list[dict], *, force_no_tools: bool = False
@@ -633,16 +633,15 @@ class AgentRunner:
         """执行一个 tool_call，并独立写审计与事件。
 
         多个调用由 :func:`asyncio.gather` 并行调度；同名工具再经过**进程级**
-        并发闸门限制（:mod:`app.core.tool_gates`：按 (租户, 工具名) 索引，跨
-        节点、跨并行分支共享同一个上限）。返回值保持与原调用列表一一对应，
-        调用方据此按协议顺序回灌。
+        并发闸门限制（:mod:`app.core.tool_gates`：按工具名索引，跨节点、跨并行
+        分支共享同一个上限）。返回值保持与原调用列表一一对应，调用方据此按
+        协议顺序回灌。
         """
         fn = tc.get("function") or {}
         name = fn.get("name") or ""
         tool_call_id = str(tc.get("id") or "")
         arguments = fn.get("arguments") or "{}"
         policy = policy_for(self.agent.tool_policy, name)
-        tenant_id = getattr(self.agent, "tenant_id", "default")
         started = time.monotonic()
         exec_token = set_exec_context(
             StudioExecContext(
@@ -650,15 +649,14 @@ class AgentRunner:
                 node_id=str(self.node_id),
                 tool_call_id=tool_call_id,
                 traceparent=child_traceparent(),
-                tenant_id=tenant_id,
             )
         )
         try:
-            gate = tool_gate_for(tenant_id, name)
+            gate = tool_gate_for(name)
             async with gate.slot(policy.max_concurrency):
                 try:
                     ok, output = await self._run_tool_with_timeout(
-                        name, arguments, policy, tenant_id
+                        name, arguments, policy
                     )
                 except asyncio.TimeoutError:
                     duration_ms = int((time.monotonic() - started) * 1000)
@@ -672,7 +670,6 @@ class AgentRunner:
                         "远端可能仍在执行。"
                     )
                     await record_tool_audit(
-                        tenant_id=tenant_id,
                         run_id=self.run_id,
                         node_id=self.node_id,
                         tool_call_id=tool_call_id,
@@ -687,7 +684,6 @@ class AgentRunner:
                 except Exception as exc:
                     duration_ms = int((time.monotonic() - started) * 1000)
                     await record_tool_audit(
-                        tenant_id=tenant_id,
                         run_id=self.run_id,
                         node_id=self.node_id,
                         tool_call_id=tool_call_id,
@@ -708,7 +704,6 @@ class AgentRunner:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         await record_tool_audit(
-            tenant_id=tenant_id,
             run_id=self.run_id,
             node_id=self.node_id,
             tool_call_id=tool_call_id,
@@ -740,7 +735,6 @@ class AgentRunner:
         name: str,
         arguments: str,
         policy: ToolPolicy,
-        tenant_id: str,
     ) -> tuple[bool, str]:
         """跑一次工具；超过策略时限就**取消**它并放弃等待（I7）。
 
@@ -758,7 +752,6 @@ class AgentRunner:
             name: 工具名。
             arguments: 模型给的参数（JSON 字符串）。
             policy: 该工具的策略（取 ``timeout_sec``）。
-            tenant_id: 租户。
 
         Returns:
             ``(ok, text)``，与 :func:`execute_tool` 一致。
@@ -772,7 +765,6 @@ class AgentRunner:
                 name,
                 arguments,
                 allowed=self._allowed_tools(),
-                tenant_id=tenant_id,
             )
         )
         done, _pending = await asyncio.wait({task}, timeout=policy.timeout_sec)
@@ -910,7 +902,6 @@ class AgentRunner:
         }
         tools = await build_openai_tools(
             effective_tool_names(self.agent),
-            tenant_id=getattr(self.agent, "tenant_id", "default"),
         )
         if tools:
             kwargs["tools"] = tools

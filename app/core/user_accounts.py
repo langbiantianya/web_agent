@@ -72,7 +72,6 @@ async def provision_oidc_user(
         for _ in range(5):
             taken = await db.scalar(
                 sa.select(AppUser.id).where(
-                    AppUser.tenant_id == provider.tenant_id,
                     AppUser.username == username,
                 )
             )
@@ -85,7 +84,6 @@ async def provision_oidc_user(
         username = claim_username
         taken = await db.scalar(
             sa.select(AppUser.id).where(
-                AppUser.tenant_id == provider.tenant_id,
                 AppUser.username == username,
             )
         )
@@ -102,7 +100,6 @@ async def provision_oidc_user(
             continue
         taken = await db.scalar(
             sa.select(AppUser.id).where(
-                AppUser.tenant_id == provider.tenant_id,
                 column == value,
             )
         )
@@ -111,7 +108,6 @@ async def provision_oidc_user(
 
     user = AppUser(
         id=str(uuid.uuid4()),
-        tenant_id=provider.tenant_id,
         username=username,
         phone=phone,
         phone_verified=(

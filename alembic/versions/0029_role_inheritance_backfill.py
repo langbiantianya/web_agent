@@ -16,6 +16,13 @@ V4.23 之前，内置角色的继承关系（``operator → viewer``、
 
 补写后把 ``authz_policy_version`` 加一，多副本部署里其它副本会跟着刷新内存
 里的 Casbin 策略。
+
+**离线产物**：本迁移的 DML 一律用**字面量**而不是绑定参数——alembic 的离线
+模式（``alembic upgrade head --sql``）不把绑定参数内联，带参数的语句会被
+渲染成 ``VALUES (NULL, NULL, NULL, NULL, NULL, NULL, NULL)``：DBA 拿离线
+产物手工执行会插进一整行全 NULL 的垃圾数据，而真正的角色继承关系一条都
+没写进去（离线部署出来的库与在线迁移行为不一致）。字面量的值来自模块级常量
+（``DEFAULT_ROLE_INHERITANCE`` / ``ROLE_DOMAIN``），不是外部输入，没有注入面。
 """
 
 from __future__ import annotations
@@ -44,16 +51,20 @@ def upgrade() -> None:
     bind = op.get_bind()
     added = 0
     for child, parent in DEFAULT_ROLE_INHERITANCE:
+        child_role = f"role:{child}"
+        parent_role = f"role:{parent}"
+        # 值用**字面量**而不是绑定参数：离线渲染（``alembic upgrade head
+        # --sql``）不把绑定参数内联，带参数会被渲染成 ``v0 = NULL``——
+        # DBA 拿离线产物手工执行会插进一整行全 NULL 的垃圾数据，而真正的
+        # 角色继承关系一条都没写进去（离线部署出来的库与在线迁移行为不一致）。
+        # 值全部来自模块级常量（``DEFAULT_ROLE_INHERITANCE`` / ``ROLE_DOMAIN``），
+        # 不是外部输入，没有注入面。
         exists = bind.execute(
             sa.text(
-                "SELECT id FROM casbin_rule "
-                "WHERE ptype = 'g' AND v0 = :child AND v1 = :parent AND v2 = :domain"
-            ),
-            {
-                "child": f"role:{child}",
-                "parent": f"role:{parent}",
-                "domain": ROLE_DOMAIN,
-            },
+                f"SELECT id FROM casbin_rule "
+                f"WHERE ptype = 'g' AND v0 = '{child_role}' "
+                f"AND v1 = '{parent_role}' AND v2 = '{ROLE_DOMAIN}'"
+            )
         )
         # 离线 DDL 渲染（``alembic upgrade head --sql``）不会真正执行查询，
         # ``execute`` 返回 None；那里只需继续渲染 INSERT。
@@ -62,14 +73,9 @@ def upgrade() -> None:
         bind.execute(
             sa.text(
                 "INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5) "
-                "VALUES (:ptype, :v0, :v1, :v2, NULL, NULL, NULL)"
-            ),
-            {
-                "ptype": "g",
-                "v0": f"role:{child}",
-                "v1": f"role:{parent}",
-                "v2": ROLE_DOMAIN,
-            },
+                f"VALUES ('g', '{child_role}', '{parent_role}', '{ROLE_DOMAIN}', "
+                "NULL, NULL, NULL)"
+            )
         )
         added += 1
     if added:

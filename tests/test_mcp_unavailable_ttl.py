@@ -43,7 +43,7 @@ async def test_reprobe_recovers_server_when_connection_works(monkeypatch):
     server = SimpleNamespace(code="srv", enabled=1)
     probed: list[object] = []
 
-    async def _fake_get_by_code(db, code, tenant_id=None):  # noqa: ARG001
+    async def _fake_get_by_code(db, code):  # noqa: ARG001
         assert code == "srv"
         return server
 
@@ -70,7 +70,7 @@ async def test_reprobe_renews_ttl_when_still_failing(monkeypatch):
     monkeypatch.setattr(settings, "mcp_unavailable_ttl_sec", 0.0)
     server = SimpleNamespace(code="srv", enabled=1)
 
-    async def _fake_get_by_code(db, code, tenant_id=None):  # noqa: ARG001
+    async def _fake_get_by_code(db, code):  # noqa: ARG001
         return server
 
     async def _failing_list_tools(_target):
@@ -95,7 +95,7 @@ async def test_reprobe_clears_marker_for_missing_server(monkeypatch):
     manager = McpClientManager()
     monkeypatch.setattr(settings, "mcp_unavailable_ttl_sec", 0.0)
 
-    async def _fake_get_by_code(db, code, tenant_id=None):  # noqa: ARG001
+    async def _fake_get_by_code(db, code):  # noqa: ARG001
         return None
 
     monkeypatch.setattr(mcp_server_repo, "get_by_code", _fake_get_by_code)

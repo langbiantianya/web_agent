@@ -20,7 +20,6 @@ import sqlalchemy as sa
 from app.models.admin_control import (
     AdminPageDefinition,
     AdminPagePermission,
-    permission_binding_scope,
 )
 from services.admin_web.access_api import (
     may_bind_permissions,
@@ -86,17 +85,13 @@ def permission_tree(
 async def save_permission_tree(
     db: Any,
     principal: Any,
-    tenant_id: str | None,
     raw_pages: Any,
 ) -> list[dict[str, Any]]:
-    """按权限树整棵保存某个租户范围的页面权限。
+    """按权限树整棵保存页面权限。
 
     语义与单页保存（``PUT /admin/api/access/pages/{page_code}``）逐条对齐，
-    只是把「一次一页」换成「一次一棵树」：
-
-    - 全局范围：整组替换该页的全局绑定；**关键页面不能为空**；
-    - 租户范围：非空 = 整组替换该租户的覆盖；**空数组 = 删掉覆盖、回落到全局**
-      （等价于单页接口的 reset）。
+    只是把「一次一页」换成「一次一棵树」：整组替换该页的绑定，
+    **关键页面不能为空**。
 
     校验先全量做、写库放最后：任何一页不合法，整批都不落地。调用方负责
     ``commit``——校验失败时抛 :class:`ApiError`，事务里不会留下半棵树。
@@ -113,7 +108,7 @@ async def save_permission_tree(
         if definition is None:
             raise ApiError("not_found", f"页面不存在：{page_code}", status_code=404)
         permissions = parse_api_permissions(raw_permissions)
-        if tenant_id is None and definition.code in CRITICAL_PAGES and not permissions:
+        if definition.code in CRITICAL_PAGES and not permissions:
             raise ApiError(
                 "invalid_input",
                 f"关键页面不能被完全关闭：{definition.code}",
@@ -125,21 +120,14 @@ async def save_permission_tree(
         planned.append((definition.code, permissions))
 
     for page_code, permissions in planned:
-        scope_clause = (
-            AdminPagePermission.tenant_id.is_(None)
-            if tenant_id is None
-            else AdminPagePermission.tenant_id == tenant_id
-        )
         await db.execute(
             sa.delete(AdminPagePermission).where(
-                AdminPagePermission.page_code == page_code, scope_clause
+                AdminPagePermission.page_code == page_code
             )
         )
         for object_name, action in permissions:
             db.add(
                 AdminPagePermission(
-                    tenant_id=tenant_id,
-                    binding_scope=permission_binding_scope(tenant_id),
                     page_code=page_code,
                     object_name=object_name,
                     action_name=action,
@@ -151,9 +139,7 @@ async def save_permission_tree(
             action="admin_ui.page_permissions.update",
             target_type="admin_page",
             target_id=page_code,
-            tenant_id=tenant_id,
             detail={
-                "scope": permission_binding_scope(tenant_id),
                 "permissions": [f"{name}.{action}" for name, action in permissions],
                 "via": "tree",
             },
@@ -161,7 +147,6 @@ async def save_permission_tree(
     return [
         {
             "pageCode": page_code,
-            "tenantId": tenant_id,
             "permissions": [f"{name}.{action}" for name, action in permissions],
         }
         for page_code, permissions in planned

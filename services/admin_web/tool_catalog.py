@@ -75,7 +75,7 @@ def _entry(
     }
 
 
-async def tool_catalog(db: Any, tenant_id: str | None) -> list[dict[str, Any]]:
+async def tool_catalog(db: Any) -> list[dict[str, Any]]:
     """列出全部工具：内置 → studio 代码执行 → MCP 快照。
 
     ``available`` 表示**来源**当前是否可用：
@@ -85,7 +85,7 @@ async def tool_catalog(db: Any, tenant_id: str | None) -> list[dict[str, Any]]:
     - MCP 工具要求所属服务器已启用（服务器停用后它的工具在 Agent 保存期也会被拒）。
     """
     settings = await tool_setting_repo.enabled_map(db)
-    used = await agent_repo.tool_binding_map(db, tenant_id)
+    used = await agent_repo.tool_binding_map(db)
 
     items: list[dict[str, Any]] = []
 
@@ -125,8 +125,8 @@ async def tool_catalog(db: Any, tenant_id: str | None) -> list[dict[str, Any]]:
             )
         )
 
-    servers = await mcp_server_repo.map_by_id(db, tenant_id=tenant_id)
-    for row in await mcp_tool_repo.list_all(db, tenant_id=tenant_id):
+    servers = await mcp_server_repo.map_by_id(db)
+    for row in await mcp_tool_repo.list_all(db):
         server = servers.get(row.server_id)
         server_enabled = bool(server is not None and server.enabled)
         items.append(

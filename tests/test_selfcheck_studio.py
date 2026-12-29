@@ -63,7 +63,7 @@ async def _seed_skill_with_script(code: str) -> None:
         code: 技能 code。
     """
     async with SessionLocal() as db:
-        row = await skill_repo.get_by_code(db, code, tenant_id="default")
+        row = await skill_repo.get_by_code(db, code)
         if row is None:
             row = await skill_repo.create(
                 db,

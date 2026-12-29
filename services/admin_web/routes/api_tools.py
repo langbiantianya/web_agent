@@ -27,7 +27,6 @@ from services.admin_web.api_support import (
     json_response,
     parse_enabled,
     read_json_body,
-    tenant_of,
 )
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.tool_catalog import tool_catalog
@@ -37,9 +36,9 @@ TABLE_COMPONENT_CODE = "tool_table"
 TOGGLE_COMPONENT_CODE = "tool_toggle"
 
 
-async def _find_item(db: Any, tenant_id: str, name: str) -> dict[str, Any] | None:
+async def _find_item(db: Any, name: str) -> dict[str, Any] | None:
     """在目录里按工具名找一条。"""
-    for entry in await tool_catalog(db, tenant_id):
+    for entry in await tool_catalog(db):
         if entry["name"] == name:
             return entry
     return None
@@ -56,7 +55,7 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=TABLE_COMPONENT_CODE, write=False
         )
         try:
-            items = await tool_catalog(db, tenant_of(principal, request))
+            items = await tool_catalog(db)
             return json_response({"items": items, "total": len(items)})
         finally:
             await db.close()
@@ -69,10 +68,9 @@ def register(app: Any) -> None:
             request, page_code=PAGE_CODE, component_code=TOGGLE_COMPONENT_CODE, write=True
         )
         try:
-            tenant_id = tenant_of(principal, request)
             body = await read_json_body(request)
             enabled = parse_enabled(body)
-            item = await _find_item(db, tenant_id, name)
+            item = await _find_item(db, name)
             if item is None:
                 raise ApiError("missing", "工具不存在", status_code=404)
             if not enabled and item["usedBy"]:
@@ -97,11 +95,10 @@ def register(app: Any) -> None:
                 action="tool.toggle",
                 target_type="tool",
                 target_id=name,
-                tenant_id=tenant_id,
                 detail={"enabled": enabled},
             )
             await db.commit()
-            updated = await _find_item(db, tenant_id, name)
+            updated = await _find_item(db, name)
             return json_response({"item": updated or item})
         finally:
             await db.close()
