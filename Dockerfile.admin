@@ -55,6 +55,10 @@ COPY --from=admin-ui-build /ui/build ./admin_static
 # 都必须进镜像——少了任何一个，容器会在启动时才发现。
 COPY scripts/__init__.py scripts/admin_healthcheck.py scripts/bootstrap_superadmin.py \
      scripts/admin_entrypoint.py scripts/separate_db_accounts.py ./scripts/
+# 管理端刷新 MCP 工具目录时会在这个容器里拉起 stdio 服务器（V4.28）：验收用的
+# MCP 服务器脚本要跟着镜像走，和客户端镜像保持同一份（客户端镜像 COPY 整个
+# scripts/ 目录）。
+COPY scripts/e2e_mcp_server.py ./scripts/
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
 

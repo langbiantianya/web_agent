@@ -1,6 +1,10 @@
 # ---- V4.7 独立 admin-web ----
-# 只安装独立后台实际需要的依赖；不把编排、MCP、studio 和客户端工具链塞进
+# 只安装独立后台实际需要的依赖；不把编排、studio 和客户端工具链塞进
 # admin 镜像。
+# 例外：MCP 客户端 SDK 必须装（V4.28）——管理端的「刷新工具目录」
+# （/admin/api/mcp/{code}/refresh 与 /api/mcp/servers/{code}/refresh）会在
+# 管理进程里真正连一次 MCP 服务器（app.core.mcp.catalog.refresh_catalog），
+# 少了它刷新永远 409 mcp_unreachable。
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic-settings>=2.4
@@ -30,6 +34,13 @@ cryptography>=42.0
 aliyun-python-sdk-core>=2.16
 aliyun-python-sdk-dysmsapi>=2.0
 tencentcloud-sdk-python-sms>=3.0
+
+# ---- MCP 客户端（V4.28）----
+# 版本与 requirements.txt 保持一致（管理端与客户端用同一份 app.core.mcp 实现）。
+mcp>=2.3,<3
+# MCP SDK 2.x 用的 httpx 分支（与本项目自己用的 httpx 1.x 并存）：Streamable
+# HTTP 传输直接 import 它，管理端刷新 http 类型的服务器也要走这条路。
+httpx2>=2.10
 
 # ---- studio gRPC（V4.23）----
 # 管理端启动期要探活 studio，决定「studio 代码执行类工具」（skill_exec /

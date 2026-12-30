@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -182,6 +183,21 @@ def test_dockerfile_runs_migrations_from_entrypoint():
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert "scripts/admin_entrypoint.py" in text
     assert 'ENTRYPOINT ["python", "-m", "scripts.admin_entrypoint"]' in text
+
+
+def test_admin_image_can_refresh_mcp_catalog():
+    """管理端刷新 MCP 工具目录要真连服务器：镜像里必须有 SDK 与验收脚本。
+
+    ``/admin/api/mcp/{code}/refresh`` 在管理进程里调
+    ``app.core.mcp.catalog.refresh_catalog``——它 ``import mcp`` 并会拉起 stdio
+    子进程。requirements.admin.txt 此前刻意不带 MCP SDK，部署后刷新永远
+    409 ``mcp_unreachable``，本地测试（装了全套依赖）却全绿。
+    """
+    requirements = (ROOT / "requirements.admin.txt").read_text(encoding="utf-8")
+    assert re.search(r"^mcp>=2\.3,<3$", requirements, re.M)
+    assert re.search(r"^httpx2>=2\.10$", requirements, re.M)
+    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+    assert "COPY scripts/e2e_mcp_server.py ./scripts/" in dockerfile
 
 
 def test_entrypoint_module_imports_without_side_effects():
