@@ -21,6 +21,7 @@
 | 标准技能包（zip）导入与技能配置流程 | V4.25 | **已完成**：`parse_skill_package` 认标准目录包（`<name>/SKILL.md` + `scripts/` `references/` `assets/`，可外层套目录，目录名须等于 `name`）；管理面新增 `/admin/api/skills/import/preview`、`/admin/api/skills/import`（overwrite 覆盖导入）与 `/admin/api/skills/{code}/resources` 上传 / 删除；`/admin/skills` 改为「上传预览 → 导入 → 编辑（含运行档与资源）」 |
 | Skill CLI 执行（复用 studio） | V4.26 | **已完成**（V4.27 修订）：按 SKILL.md 正文里写的相对路径执行 `scripts/` 下的脚本；`ExecRequest.files` 携带 `scripts/`、`assets/` 多文件运行包（64 文件 / 1 MiB 上限），fast 与 isolated 都在技能根临时目录还原（含 `PYTHONPATH`）；无扩展名脚本按 shebang 白名单识别 python / bash / node。原先自创的 `metadata.cli-entry` 已在 V4.27 移除 |
 | Agent Skills 规范一致性 | V4.27 | **已完成**：对齐 agentskills.io 规范与参考实现 `skills-ref validate`——frontmatter 只允许规范六字段并按原文约束校验、name 支持 Unicode 小写字母数字并做 NFKC、`allowed-tools` 统一空格分隔、资源路径放开 Unicode/空格（仍挡路径安全问题）、导出改为 `<name>/SKILL.md` 标准目录包、progressive 目录为 `<available_skills>`、`skill_read` 返回 `<skill_content>` + `<skill_resources>` 清单；删除 `metadata.cli-entry`（`skill_exec.script` 必填） |
+| 短篇小说多智能体工作流 | V4.29 | **已完成**：工作流模板 `short_story`（设定 → 人工确认 → 写作 → 审校 → 排版）与管理端模板下拉入口；安装脚本 `scripts/install_short_story_workflow.py` 幂等装入四个专用智能体 + 审批节点的工作流 `short_story` 并绑定入口智能体；排版技能 `short-story-typesetter` 是标准 Agent Skills 目录包（`SKILL.md` + `scripts/format_markdown.py`），排版智能体 `skill_read` → `skill_exec` 生成带 YAML frontmatter 的 Markdown 文件 |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
@@ -69,6 +70,7 @@
 | [V4.25：标准技能包（zip）导入与技能配置流程](../../app/design/v4.25-skill-package-import.md) | Agent Skills 目录包归一、zip 预览 / 导入 / 覆盖导入、技能资源上传删除、表单补齐 license / compatibility / 运行档 |
 | [V4.26：Skill CLI 执行（复用 studio）](../../app/design/v4.26-skill-cli.md) | `ExecRequest.files` 多文件运行包（`scripts/`、`assets/`）、shebang 推断、fast / isolated 双档还原（V4.27 移除了 `metadata.cli-entry`） |
 | [V4.27：Agent Skills 规范一致性](../../app/design/v4.27-agent-skills-spec.md) | frontmatter 字段全集与约束、Unicode name + NFKC、`allowed-tools` 空格分隔、目录包导出、`<available_skills>` / `<skill_content>` 渐进披露、移除自定义 CLI 入口 |
+| [V4.29：短篇小说多智能体工作流](../../app/design/v4.29-short-story-workflow.md) | 模板 `short_story`、审批确认闸门、四智能体实例安装脚本、标准排版技能（`scripts/format_markdown.py`）与 Markdown 产物 |
 | [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 
 ### studio 服务
@@ -130,6 +132,7 @@
 | V4.25 | 标准技能包（zip）导入与技能配置流程 | 标准 Agent Skills 目录包可导入（预览不落库、默认草稿 + 停用、撞码需显式覆盖）；资源可上传 / 删除；表单可配 license / compatibility / 运行档；校验全部在后端 | 已完成 |
 | V4.26 | Skill CLI 执行（复用 studio） | 按 SKILL.md 正文的相对路径执行 `scripts/` 脚本；`ExecRequest.files` 携带 `scripts/`、`assets/` 运行包；fast / isolated 都在技能根临时目录还原并执行 | 已完成 |
 | V4.27 | Agent Skills 规范一致性 | 对齐官方规范与 `skills-ref validate`；标准目录包导出；`<available_skills>` 目录与 `<skill_content>` 激活结果；删除自创的 `metadata.cli-entry` | 已完成 |
+| V4.29 | 短篇小说多智能体工作流 | 模板 `short_story` + 安装脚本装入四智能体实例：设定 → 用户确认（审批节点）→ 写作 → 审校 → 排版；排版智能体调 `skill_read` / `skill_exec` 跑标准技能输出 Markdown 文件 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -218,6 +221,7 @@
 | 上传标准 Skill 包（zip）、导入预览 / 覆盖、技能资源管理或技能配置表单 | [V4.25](../../app/design/v4.25-skill-package-import.md) |
 | 执行技能里的 CLI（多文件 helper / assets、shebang 入口） | [V4.26](../../app/design/v4.26-skill-cli.md) |
 | 核对 / 修改 Agent Skills 规范一致性（frontmatter 校验、name、allowed-tools、目录包导出、激活结果） | [V4.27](../../app/design/v4.27-agent-skills-spec.md) |
+| 新增 / 修改短篇小说工作流、它的审批确认闸门或排版技能 | [V4.29](../../app/design/v4.29-short-story-workflow.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |

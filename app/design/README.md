@@ -51,6 +51,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.25 | [标准技能包（zip）导入与技能配置流程](v4.25-skill-package-import.md) | Agent Skills 目录包归一、zip 预览 / 导入 / 覆盖导入、技能资源上传删除、表单补齐 license / compatibility / 运行档 |
 | V4.26 | [Skill CLI 执行（复用 studio）](v4.26-skill-cli.md) | 按 SKILL.md 正文里的相对路径执行 `scripts/` 下的脚本、`ExecRequest.files` 多文件运行包（helper / assets）、shebang 推断与 fast / isolated 双档还原（V4.27 移除了自创的 `metadata.cli-entry`） |
 | V4.27 | [Agent Skills 规范一致性](v4.27-agent-skills-spec.md) | 对齐 agentskills.io 规范与 `skills-ref validate`：frontmatter 字段全集与约束、Unicode name + NFKC、`allowed-tools` 空格分隔、资源路径放开 Unicode、导出标准目录包、`<available_skills>` 目录与 `<skill_content>` 激活结果、删除 `metadata.cli-entry` |
+| V4.29 | [短篇小说多智能体工作流](v4.29-short-story-workflow.md) | 模板 `short_story`（设定 → 人工确认 → 写作 → 审校 → 排版）、安装脚本装入四智能体实例 `short_story`、标准排版技能 `short-story-typesetter`（`scripts/format_markdown.py` 输出 Markdown 文件） |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -81,5 +82,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 上传 / 导入标准 Skill 包（zip）、改技能配置流程或技能资源：读 V4.25。
 - 执行技能里的 CLI（多文件 helper / assets / shebang 入口）：读 V4.26。
 - 核对 Agent Skills 规范一致性（frontmatter 校验、name、allowed-tools、目录包导出、激活结果）：读 V4.27。
+- 新增或修改短篇小说工作流、审批确认闸门与排版技能：读 V4.29。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

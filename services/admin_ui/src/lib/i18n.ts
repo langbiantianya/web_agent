@@ -131,6 +131,7 @@ export type MessageKey =
 	| 'err.llm_endpoint_required'
 	| 'err.agent_not_enabled'
 	| 'err.template_not_found'
+	| 'err.invalid_definition'
 	| 'err.critical_page_locked'
 	| 'err.invalid_type'
 	| 'err.invalid_value'
@@ -923,6 +924,7 @@ const EN: Record<MessageKey, string> = {
 	'err.llm_endpoint_required': 'Configure an enabled model configuration first.',
 	'err.agent_not_enabled': 'Select an enabled agent.',
 	'err.template_not_found': 'Select a valid workflow template.',
+	'err.invalid_definition': 'The workflow definition is invalid.',
 	'err.critical_page_locked': 'Critical pages cannot be fully turned off.',
 	'err.invalid_type': 'Provide an array of permission values.',
 	'err.invalid_value': 'The value is not valid.',
@@ -1524,6 +1526,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'err.llm_endpoint_required': '请先配置一个启用的模型配置。',
 	'err.agent_not_enabled': '请选择一个已启用的智能体。',
 	'err.template_not_found': '请选择一个有效的工作流模板。',
+	'err.invalid_definition': '工作流定义不合法。',
 	'err.critical_page_locked': '关键页面不能被完全关闭。',
 	'err.invalid_type': '必须是权限值数组。',
 	'err.invalid_value': '取值不合法。',
@@ -1916,6 +1919,7 @@ const API_ERROR_KEYS: Record<string, MessageKey> = {
 	llm_endpoint_required: 'err.llm_endpoint_required',
 	agent_not_enabled: 'err.agent_not_enabled',
 	template_not_found: 'err.template_not_found',
+	invalid_definition: 'err.invalid_definition',
 	critical_page_locked: 'err.critical_page_locked',
 	invalid_type: 'err.invalid_type',
 	invalid_value: 'err.invalid_value',

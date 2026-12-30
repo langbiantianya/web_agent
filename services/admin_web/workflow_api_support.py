@@ -162,6 +162,15 @@ def workflow_create_error(error: str) -> ApiError:
             status_code=400,
             field_errors={"templateId": "template_not_found"},
         )
+    if error == "invalid_definition":
+        # 直接提交 definition JSON 的路径（不走初始 Agent / 模板）失败，
+        # 报错要落在 definition 上；沿用「初始 Agent 不存在」会把人带偏。
+        return ApiError(
+            "invalid_input",
+            "工作流定义不合法",
+            status_code=400,
+            field_errors={"definition": "invalid_definition"},
+        )
     return ApiError(
         "invalid_input",
         "初始 Agent 不存在或已停用",

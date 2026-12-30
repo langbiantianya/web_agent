@@ -111,8 +111,8 @@ async def prepare_workflow_create(
     """校验一次工作流创建。
 
     返回 ``(payload, error)``：``payload`` 非空表示可以落库；否则
-    ``error`` 是稳定的错误码（``invalid`` / ``template`` / ``duplicate``），
-    由路由翻成提示。
+    ``error`` 是稳定的错误码（``invalid`` / ``invalid_definition`` /
+    ``invalid_template``），由路由翻成提示。
 
     新表单收「初始 Agent code」与可选的 ``templateId``：后者由
     :mod:`app.core.workflow_templates` 展开成常用多节点骨架；没有模板时
@@ -154,13 +154,13 @@ async def prepare_workflow_create(
         if template_id and not template_exists(template_id):
             return None, "invalid_template"
         if not raw_definition:
-            return None, "invalid"
+            return None, "invalid_definition"
         try:
             definition = json_object(raw_definition)
         except (ValidationError, ValueError):
-            return None, "invalid"
+            return None, "invalid_definition"
         if await _agent_binding_errors(db, definition):
-            return None, "invalid"
+            return None, "invalid_definition"
     return await _create_payload(db, form, definition, fallback_source=agent_code)
 
 

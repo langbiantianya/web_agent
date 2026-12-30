@@ -64,6 +64,20 @@ TEMPLATES: tuple[WorkflowTemplate, ...] = (
         description="初稿必须经过人工审批，批准后再生成最终版本。",
         description_en="Draft, pause for human approval, then produce the final version.",
     ),
+    WorkflowTemplate(
+        id="short_story",
+        name="短篇小说创作（设定 → 确认 → 写作 → 审校 → 排版）",
+        name_en="Short story (setting → confirm → write → review → typeset)",
+        description=(
+            "先补全世界观、人物关系与剧情逻辑，经用户确认后由写作智能体成稿、"
+            "审核智能体审校，最后由排版智能体调用技能输出 Markdown。"
+        ),
+        description_en=(
+            "Expand the world, characters and plot, wait for the user's "
+            "confirmation, then draft, review and finally typeset Markdown "
+            "with a skill."
+        ),
+    ),
 )
 
 _TEMPLATE_IDS = {spec.id for spec in TEMPLATES}
@@ -107,6 +121,7 @@ def build_template_definition(template_id: str, agent_code: str) -> dict[str, An
         "sequential": _sequential,
         "parallel_review": _parallel_review,
         "approval_flow": _approval_flow,
+        "short_story": _short_story,
     }
     builder = builders.get(template_id)
     if builder is None:
@@ -301,7 +316,131 @@ def _approval_flow(agent_code: str) -> dict[str, Any]:
     }
 
 
+#: 「短篇小说」模板四个智能体角色的提示词（V4.29）。
+#:
+#: 模板把同一个 Agent 依次当作四个角色（``systemPromptMode: "replace"``）；
+#: 安装脚本 ``scripts/install_short_story_workflow.py`` 把同一份文案落成四个
+#: 专用 Agent 的 ``system_prompt``。两边共用一份，避免模板与实例各写各的。
+SHORT_STORY_ROLE_PROMPTS: dict[str, str] = {
+    "worldbuild": (
+        "你是短篇小说设定师。根据用户提示词补全并输出三部分设定：\n"
+        "1. 世界观：时代、地点、社会规则与氛围基调；\n"
+        "2. 人物关系：主要人物的身份、动机、彼此关系与核心冲突；\n"
+        "3. 剧情逻辑：起因、发展、转折、高潮、结局的因果链。\n"
+        "只输出设定本身，不要写小说正文；提示词没写到的部分按合理逻辑主动补全。"
+    ),
+    "write": (
+        "你是短篇小说作家。输入里的「上游结果」按 ## <outputKey> 分节："
+        "## setting 是已确认的世界观、人物关系与剧情逻辑，"
+        "## confirm 是用户确认时留下的审批意见。"
+        "请以此为准并结合用户提示词写出完整短篇小说初稿："
+        "有具体的场景、动作与对话，起承转合完整；"
+        "## confirm 里提出修改要求时必须逐条落实；"
+        "用户没有指定篇幅时控制在 1500–2500 字。"
+        "只输出小说正文，不要输出提纲、解释或额外说明。"
+    ),
+    "review": (
+        "你是短篇小说审校。输入里的「上游结果」按 ## <outputKey> 分节："
+        "## setting 是设定，## draft 是初稿。请对照设定审查初稿："
+        "人物言行是否前后一致、剧情因果是否成立、有无逻辑漏洞与表达问题；"
+        "直接改掉发现的问题，输出审校后的完整定稿正文。"
+        "不要只给修改意见，也不要附加解释。"
+    ),
+    "format": (
+        "你是排版智能体。输入里的「上游结果」按 ## <outputKey> 分节，"
+        "## final_story 是审校后的定稿正文。请把这份定稿排版成规范的 Markdown 文件："
+        "若绑定了排版类技能，先调用 skill_read 读取技能说明，再按说明调用 skill_exec "
+        "执行其中的排版脚本；没有可用技能时直接排版输出"
+        "（含标题、分段与必要的章节标题）。"
+        "最终只输出排版后的 Markdown 全文，不要解释过程。"
+    ),
+}
+
+#: 「短篇小说」模板审批节点的提示语（安装脚本复用同一句）。
+SHORT_STORY_APPROVAL_PROMPT = (
+    "请确认上面的世界观、人物关系与剧情逻辑。"
+    "批准后写作智能体开始写作（可在审批意见里写修改要求）；驳回则终止本次创作。"
+)
+
+
+def _short_story(agent_code: str) -> dict[str, Any]:
+    """短篇小说创作模板：设定 → 人工确认 → 写作 → 审校 → 排版。
+
+    五个节点依次承担四个角色，再插一个**人工审批**节点当确认闸门：设定
+    不经用户确认就不会开始写作。默认只有一个初始 ``agentCode`` 可用，所以
+    四个角色都落在同一个 Agent 上、靠 ``systemPromptMode: "replace"`` 换角色；
+    想用四个专用 Agent（带排版技能）时把节点的 ``agentCode`` 换掉即可。
+    """
+    return {
+        "entry": "worldbuild",
+        "nodes": [
+            {
+                "id": "worldbuild",
+                "type": "agent",
+                "label": "世界观与剧情设定",
+                "agentCode": agent_code,
+                "outputKey": "setting",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": SHORT_STORY_ROLE_PROMPTS["worldbuild"],
+                },
+            },
+            {
+                "id": "confirm",
+                "type": "approval",
+                "label": "确认设定",
+                "prompt": SHORT_STORY_APPROVAL_PROMPT,
+                "outputKey": "confirm",
+                "requiredApprovals": 1,
+                "approvalTimeoutAction": "reject",
+            },
+            {
+                "id": "write",
+                "type": "agent",
+                "label": "写作初稿",
+                "agentCode": agent_code,
+                "outputKey": "draft",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": SHORT_STORY_ROLE_PROMPTS["write"],
+                },
+            },
+            {
+                "id": "review",
+                "type": "agent",
+                "label": "审校定稿",
+                "agentCode": agent_code,
+                "outputKey": "final_story",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": SHORT_STORY_ROLE_PROMPTS["review"],
+                },
+            },
+            {
+                "id": "format",
+                "type": "agent",
+                "label": "排版输出 Markdown",
+                "agentCode": agent_code,
+                "outputKey": "markdown",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": SHORT_STORY_ROLE_PROMPTS["format"],
+                },
+            },
+        ],
+        "edges": [
+            {"from": "worldbuild", "to": "confirm"},
+            {"from": "confirm", "to": "write"},
+            {"from": "write", "to": "review"},
+            {"from": "review", "to": "format"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
 __all__ = [
+    "SHORT_STORY_APPROVAL_PROMPT",
+    "SHORT_STORY_ROLE_PROMPTS",
     "TEMPLATES",
     "WorkflowTemplate",
     "build_template_definition",
