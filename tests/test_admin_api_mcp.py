@@ -165,6 +165,64 @@ async def test_mcp_stdio_args_and_env_round_trip(monkeypatch) -> None:
         await client.aclose()
 
 
+async def test_mcp_write_responses_carry_real_tool_count() -> None:
+    """写操作响应要带真实 toolCount（此前更新/启停响应永远是 0）。"""
+    from app.repo.mcp_repo import mcp_tool_repo
+
+    client = await _client()
+    code = f"mcp-{uuid.uuid4().hex[:8]}"
+    try:
+        created = await client.post(
+            "/admin/api/mcp",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "name": "Counted MCP",
+                "transport": "http",
+                "url": "https://mcp.example.com/mcp",
+                "timeoutSec": 30,
+            },
+        )
+        assert created.status_code == 201, created.text
+        async with AdminSessionLocal() as db:
+            row = await mcp_server_repo.get_by_code(db, code)
+            assert row is not None
+            await mcp_tool_repo.replace_for_server(
+                db,
+                row.id,
+                [
+                    {
+                        "qualified_name": f"mcp__{code}__echo",
+                        "tool_name": "echo",
+                        "description": "echo",
+                    }
+                ],
+            )
+
+        # 只改名字/超时不会失效快照，响应里的 toolCount 必须是 1 而不是 0。
+        updated = await client.put(
+            f"/admin/api/mcp/{code}",
+            headers=_headers(client),
+            json={"name": "Counted MCP 2", "timeoutSec": 30},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["item"]["toolCount"] == 1, updated.json()["item"]
+
+        toggled = await client.post(
+            f"/admin/api/mcp/{code}/toggle",
+            headers=_headers(client),
+            json={"enabled": False},
+        )
+        assert toggled.status_code == 200, toggled.text
+        assert toggled.json()["item"]["toolCount"] == 1, toggled.json()["item"]
+
+        got = await client.get(f"/admin/api/mcp/{code}")
+        assert got.json()["item"]["toolCount"] == 1
+    finally:
+        await client.delete(f"/admin/api/mcp/{code}", headers=_headers(client))
+        await client.aclose()
+
+
 async def test_stdio_transport_rejects_url() -> None:
     """stdio 不许带 URL。"""
     client = await _client()

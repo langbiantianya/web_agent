@@ -13,7 +13,7 @@ from typing import Any
 
 from ludic.web import Request
 
-from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
+from app.repo.mcp_repo import mcp_server_repo
 from services.admin_web.api_support import (
     ApiError,
     api_route,
@@ -24,7 +24,7 @@ from services.admin_web.listing import parse_list_params, search_term
 from services.admin_web.mcp_api import (
     EDITOR_COMPONENT,
     PAGE_CODE,
-    server_payload,
+    detail_payload,
 )
 from services.admin_web.routes import api_mcp_write
 
@@ -58,11 +58,7 @@ def register(app: Any) -> None:
             total = await mcp_server_repo.count(
                 db, search=search or None
             )
-            items = []
-            for row in rows:
-                tools = await mcp_tool_repo.list_by_server(db, row.id)
-                used_by = await mcp_server_repo.agents_using(db, row)
-                items.append(server_payload(row, tool_count=len(tools), used_by=used_by))
+            items = [await detail_payload(db, row) for row in rows]
             return json_response(
                 {
                     "items": items,
@@ -92,10 +88,6 @@ def register(app: Any) -> None:
             row = await mcp_server_repo.get_by_code(db, code)
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
-            tools = await mcp_tool_repo.list_by_server(db, row.id)
-            used_by = await mcp_server_repo.agents_using(db, row)
-            return json_response(
-                {"item": server_payload(row, tool_count=len(tools), used_by=used_by)}
-            )
+            return json_response({"item": await detail_payload(db, row)})
         finally:
             await db.close()

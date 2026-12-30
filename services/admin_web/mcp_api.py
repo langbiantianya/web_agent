@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.crypto import encrypt
+from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
 from app.schemas.mcp import McpServerCreate, McpServerUpdate
 from services.admin_web.api_support import ApiError
 from services.admin_web.form_errors import _mcp_field_errors
@@ -189,6 +190,26 @@ def server_payload(
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+async def detail_payload(db: Any, row: Any) -> dict[str, Any]:
+    """把一行服务器整理成「带工具数与引用者」的完整形状。
+
+    列表、详情与**所有写操作**的响应都走这里：写侧此前直接回
+    ``server_payload(row)``，``toolCount`` 永远是 0、``usedBy`` 永远是空——
+    刷新完目录再改个名字，响应就把「4 个工具」说成 0 个，前端只能靠再拉一次
+    列表兜底。
+
+    Args:
+        db: 请求级会话。
+        row: ``McpServer`` 行。
+
+    Returns:
+        前端形状的字典。
+    """
+    tools = await mcp_tool_repo.list_by_server(db, row.id)
+    used_by = await mcp_server_repo.agents_using(db, row)
+    return server_payload(row, tool_count=len(tools), used_by=used_by)
 
 
 def invalid_error(exc: Exception, transport: str) -> ApiError:

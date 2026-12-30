@@ -34,9 +34,9 @@ from services.admin_web.mcp_api import (
     PAGE_CODE,
     REFRESH_COMPONENT,
     create_payload,
+    detail_payload,
     encrypt_map,
     invalid_error,
-    server_payload,
     update_fields,
 )
 from services.admin_web.mcp_operations import validate_mcp_connection
@@ -110,7 +110,9 @@ def register(app: Any) -> None:
                 target_id=row.code,
             )
             await db.commit()
-            return json_response({"item": server_payload(row)}, status_code=201)
+            return json_response(
+                {"item": await detail_payload(db, row)}, status_code=201
+            )
         finally:
             await db.close()
 
@@ -160,7 +162,7 @@ def register(app: Any) -> None:
                 target_id=code,
             )
             await db.commit()
-            return json_response({"item": server_payload(row)})
+            return json_response({"item": await detail_payload(db, row)})
         finally:
             await db.close()
 
@@ -206,7 +208,7 @@ def register(app: Any) -> None:
                 detail={"enabled": bool(row.enabled)},
             )
             await db.commit()
-            return json_response({"item": server_payload(row)})
+            return json_response({"item": await detail_payload(db, row)})
         finally:
             await db.close()
 
