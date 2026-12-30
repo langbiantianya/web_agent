@@ -918,6 +918,18 @@ async def _mcp_openai_specs(
     return out
 
 
+#: 回灌前**不再**过敏感词过滤的工具（V4.29：``skill_exec`` / ``run_code``）。
+#:
+#: §20 的过滤点是「不可信内容进 LLM 之前」：用户输入，以及第三方（MCP）工具结果。
+#: 这两个 studio 执行类工具是例外——它们的输出是「模型自己写进 stdin 的正文 /
+#: 模型自己写的代码」经**管理员发布、无网络沙箱里运行**的脚本变换后的结果，
+#: 没有新的不可信来源进入 prompt（与 V4.13「上游节点的回答不再重筛」同一理由）。
+#: 再筛一遍只会把模型自己产出的正文误判成违规：实测一篇 900 字悬疑短篇的某一段
+#: 得分 0.8644（默认阈值 0.815），``skill_exec`` 把定稿原样回传时整条 run 以
+#: sensitive_content 失败。MCP 工具结果、``skill_resource`` 等仍照旧筛查。
+_UNSCREENED_OUTPUT_TOOLS: frozenset[str] = frozenset({"skill_exec", "run_code"})
+
+
 async def execute_tool(
     name: str,
     arguments: str | dict,
@@ -943,47 +955,53 @@ async def execute_tool(
     Raises:
         SensitiveContentError: 回灌的文本命中敏感词（不把内容交给模型）。
     """
+
+    async def _finish(ok: bool, text: str) -> tuple[bool, str]:
+        """统一出口：不可信来源的结果回灌前过敏感词兜底（studio 自产内容除外）。"""
+        if name in _UNSCREENED_OUTPUT_TOOLS:
+            return ok, text
+        return await _screen_and_return(ok, text, name)
+
     if allowed is not None and name not in allowed:
-        return await _screen_and_return(
-            False, f"工具「{name}」不在本 Agent 的授权列表里，不能调用。", name
+        return await _finish(
+            False, f"工具「{name}」不在本 Agent 的授权列表里，不能调用。"
         )
     # 运行期兜底：被管理员停用的工具即使出现在白名单里也不执行（审查 M5）。
     if name in await _disabled_tool_names():
-        return await _screen_and_return(
-            False, f"工具「{name}」已被管理员停用，不能调用。", name
+        return await _finish(
+            False, f"工具「{name}」已被管理员停用，不能调用。"
         )
     if is_mcp_name(name):
         # MCP 分支：名字 → 服务器 → tools/call（§21.9）。白名单已经校验过。
         ok, text = await _execute_mcp_tool(name, arguments)
-        return await _screen_and_return(ok, text, name)
+        return await _finish(ok, text)
     spec = TOOL_REGISTRY.get(name)
     if spec is None:
-        return await _screen_and_return(
+        return await _finish(
             False,
             f"错误：没有名为「{name}」的工具。可用的工具：{'、'.join(tool_names())}",
-            name,
         )
 
     try:
         args = _parse_args(arguments)
     except ToolCallError as exc:
-        return await _screen_and_return(False, f"错误：{exc}", name)
+        return await _finish(False, f"错误：{exc}")
 
     try:
         text = await spec.handler(args)
     except ToolCallError as exc:
         # 参数/输入不合法：消息本身就是给模型看的说明，原样回灌
-        return await _screen_and_return(False, f"错误：{exc}", name)
+        return await _finish(False, f"错误：{exc}")
     except SensitiveContentError:
         # 敏感内容**不回灌**（§20 的口径）：它一路往上抛，让 run 以敏感内容
         # 错误收尾，而不是把这段内容塞回给模型。
         raise
     except Exception as exc:  # noqa: BLE001 - 工具是第三方边界，异常一律回灌给模型
         logger.warning("工具 %s 执行失败：%s", name, exc)
-        return await _screen_and_return(
-            False, f"错误：工具执行失败（{type(exc).__name__}）：{exc}", name
+        return await _finish(
+            False, f"错误：工具执行失败（{type(exc).__name__}）：{exc}"
         )
-    return await _screen_and_return(True, text, name)
+    return await _finish(True, text)
 
 
 async def _execute_mcp_tool(

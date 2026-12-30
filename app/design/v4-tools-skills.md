@@ -1279,7 +1279,7 @@ studio 容器应满足：
 | 技能 CLI 运行包（V4.26） | `app/core/skill_exec.py`（`scripts/`、`assets/` 资源收集）与 `app/core/studio.py`（`ExecRequest.files`） |
 | 激活结果与资源清单（V4.27） | `app/core/skill_reader.py`（`format_skill_content`）、`app/core/skill_context.py`（`<available_skills>` 目录） |
 | 启动期检查与注册联动 | `app/main.py`（lifespan）、`app/core/tools.py::set_optional_tools_enabled` |
-| 敏感词兜底 | `app/core/tools.py::_screen_tool_output`（MCP 与 skill_exec 共用） |
+| 敏感词兜底 | `app/core/tools.py::_screen_tool_output`（MCP / skill_read / skill_resource 等；V4.29 起 `skill_exec` / `run_code` 的输出是模型自产内容经沙箱脚本回传，不再重筛，见 `_UNSCREENED_OUTPUT_TOOLS`） |
 | **服务侧参考实现** | `services/studio/`（gRPC server + 进程隔离 + 超时 + 截断 + 限流 + 去重 + 优雅停机） |
 | **isolated Docker 后端** | `services/sandbox/`（runner + 控制帧 + 镜像）、`services/dispatcher/`（只调度的控制面）、`services/studio/dispatcher_runtime.py`（studio 侧 HTTP 客户端） |
 | 探针 / 启动巡检 | `services/studio/healthcheck.py`、`services/studio/reaper.py` |
@@ -1549,11 +1549,16 @@ HTTP 上够不着——技能包根本传不进来。所以 `/api/skills` 前缀
 - [x] `STUDIO_EXEC_REQUIRED=false` 且 studio 不可达 → 服务正常启动，但 `skill_exec` 不注册，
       且保存期拒绝把 `skill_exec` 加进 Agent 的工具白名单。
       → `tests/test_studio_startup.py`、`tests/test_skill_exec.py::test_skill_exec_cannot_be_configured_when_unavailable`
-- [x] 脚本 stdout 里包含一段敏感内容 → 回灌前**被 §20 的过滤器拦下**（与 MCP 工具结果同一
-      条规矩，§21.10 第 4 条）。
-      → `tests/test_tool_output_sensitive.py::test_sensitive_script_output_is_not_fed_back`、
-      `test_sensitive_script_stderr_is_not_fed_back`（**失败的**脚本其 stderr 同样要筛——
-      它照样会被回灌）
+- [x] ~~脚本 stdout 里包含一段敏感内容 → 回灌前被 §20 的过滤器拦下~~ —— **V4.29 修订**：
+      `skill_exec` / `run_code` 的输出**不再重筛**。它们的 stdout 是「模型自己写进 stdin 的正文 /
+      模型自己写的代码」经管理员发布、无网络沙箱里运行的脚本变换后的结果，没有新的不可信来源
+      进入 prompt（与 V4.13「上游节点的回答不再重筛」同一理由）；再筛只会把模型自己产出的正文
+      误判成违规（实测一篇 900 字悬疑短篇的某段得分 0.8644 > 阈值 0.815，排版脚本原样回传
+      定稿时整条 run 以 `sensitive_content` 失败）。**MCP 工具结果、`skill_resource` 等仍照旧
+      筛查**（§21.10 第 4 条不变）。
+      → `tests/test_tool_output_sensitive.py::test_script_output_is_not_rescreened`、
+      `test_script_stderr_is_not_rescreened`、`test_run_code_output_is_not_rescreened`；
+      仍被拦的：`test_mcp_result_uses_the_same_screen`、`test_skill_resource_output_is_screened`
 - [x] **gRPC 成功 ≠ 脚本成功**：脚本自己 `exit 3` 是 `completed` + `exit_code=3`，不是错误；
       stderr 原样回灌给模型，节点**不失败**。
       → `tests/test_studio_e2e.py::test_nonzero_exit_is_fed_back_to_model_not_a_service_error`
