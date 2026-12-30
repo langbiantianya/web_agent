@@ -47,6 +47,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from services.sandbox.protocol import BundleError, validate_exec_bundle
 from services.studio.config import StudioConfig
 from services.studio.oom import (
     describe_sigkill,
@@ -80,6 +81,7 @@ _INTERPRETERS: dict[str, tuple[str, str]] = {
 FAILURE_RUNTIME_MISSING = "runtime_missing"
 FAILURE_SPAWN_FAILED = "spawn_failed"
 FAILURE_UNKNOWN_LANGUAGE = "unknown_language"
+FAILURE_INVALID_REQUEST = "invalid_request"
 
 # 环境变量白名单（§6.3）。**其余一律不传**——studio 容器里本来也没有凭据，
 # 但调用方在请求里带的东西也不能直接进环境。
@@ -172,6 +174,9 @@ def _build_env(cwd: str) -> dict[str, str]:
     env.setdefault("TZ", "UTC")
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # 入口可能在 scripts/ 下；把临时工作目录（技能根）加进 PYTHONPATH，
+    # 让 ``import scripts.helper`` 与同目录导入都能工作。不含宿主路径。
+    env["PYTHONPATH"] = cwd
     return env
 
 
@@ -253,6 +258,8 @@ class ScriptRunner:
         *,
         language: str,
         content: str,
+        script: str = "",
+        files: tuple[tuple[str, bytes], ...] = (),
         argv: list[str] | None = None,
         stdin: str = "",
         timeout_ms: int | None = None,
@@ -261,7 +268,9 @@ class ScriptRunner:
 
         Args:
             language: ``python`` / ``bash`` / ``node``。
-            content: 脚本正文。
+            content: 入口脚本正文。
+            script: 入口相对路径；空时用 ``main.<ext>``。
+            files: 入口之外的附加文件（技能 CLI 的 helper / 数据）。
             argv: 参数数组——**直接传给进程，不经过 shell**（§9.1）。
             stdin: 标准输入（文本）。
             timeout_ms: 执行时限（毫秒）；不给就用服务端的上限。
@@ -282,21 +291,47 @@ class ScriptRunner:
                 stdout_digest="",
                 failure_reason=FAILURE_UNKNOWN_LANGUAGE,
             )
-        interpreter, filename = _INTERPRETERS[language]
+        interpreter, _filename = _INTERPRETERS[language]
         timeout_ms = int(
             min(timeout_ms or self.config.max_timeout_ms, self.config.max_timeout_ms)
         )
+        try:
+            entry, bundle = validate_exec_bundle(language, script, files)
+        except BundleError as exc:
+            return ExecOutcome(
+                status=STATUS_FAILED,
+                exit_code=-1,
+                stdout="",
+                stderr="",
+                truncated=False,
+                duration_ms=0,
+                error=str(exc),
+                stdout_digest="",
+                failure_reason=FAILURE_INVALID_REQUEST,
+                error_code="invalid_bundle",
+            )
 
         workdir = tempfile.mkdtemp(prefix="studio-")
         try:
-            script_path = Path(workdir) / filename
+            # 临时目录即技能根目录：先按相对路径还原附加文件，再写入口正文。
+            for rel_path, data in bundle:
+                target = Path(workdir) / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            script_path = Path(workdir) / entry
+            script_path.parent.mkdir(parents=True, exist_ok=True)
             script_path.write_text(content, encoding="utf-8")
             env = _build_env(workdir)
             # **起进程之前**先记一次 OOM 计数——脚本可能一起来就把内存打爆，
             # 记晚了就分不清「这次被 OOM 杀的」和「之前就杀过」（§13.2）。
             oom_kill_before = read_oom_kill_count()
             proc, job = await self._spawn(
-                interpreter, str(script_path), list(argv or []), env, timeout_ms
+                interpreter,
+                str(script_path),
+                list(argv or []),
+                env,
+                timeout_ms,
+                cwd=workdir,
             )
             stdin_task = asyncio.create_task(self._write_stdin(proc, stdin))
             try:
@@ -349,6 +384,8 @@ class ScriptRunner:
         argv: list[str],
         env: dict[str, str],
         timeout_ms: int,
+        *,
+        cwd: str | None = None,
     ):
         """起子进程，并让它成为**独立进程组**的组长（§6.1）。
 
@@ -358,6 +395,7 @@ class ScriptRunner:
             argv: 参数数组。
             env: 环境变量。
             timeout_ms: 执行时限（用于 ``RLIMIT_CPU``）。
+            cwd: 子进程工作目录；默认是脚本所在目录，技能 CLI 传技能根临时目录。
 
         Returns:
             ``(proc, job)``：``proc`` 是 ``asyncio.subprocess.Process``；
@@ -369,7 +407,7 @@ class ScriptRunner:
             "stdin": asyncio.subprocess.PIPE,
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,
-            "cwd": os.path.dirname(script_path),
+            "cwd": cwd or os.path.dirname(script_path),
             "env": env,
         }
         if os.name == "nt":

@@ -24,31 +24,33 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fwebagent/studio/v1/studio.proto\x12\x12webagent.studio.v1\"\x91\x02\n\x0b\x45xecRequest\x12\r\n\x05skill\x18\x01 \x01(\t\x12\x0e\n\x06script\x18\x02 \x01(\t\x12\x10\n\x08language\x18\x03 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x04 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x05 \x03(\t\x12\r\n\x05stdin\x18\x06 \x01(\t\x12\x12\n\ntimeout_ms\x18\x07 \x01(\x03\x12\x0e\n\x06run_id\x18\x08 \x01(\t\x12\x0f\n\x07node_id\x18\t \x01(\t\x12\x12\n\nrequest_id\x18\n \x01(\t\x12\x30\n\x07profile\x18\x0b \x01(\x0e\x32\x1f.webagent.studio.v1.ExecProfile\x12\r\n\x05image\x18\x0c \x01(\t\x12\x13\n\x0btraceparent\x18\r \x01(\tJ\x04\x08\x0e\x10\x0f\"\xe3\x02\n\x0c\x45xecResponse\x12.\n\x06status\x18\x01 \x01(\x0e\x32\x1e.webagent.studio.v1.ExecStatus\x12\x11\n\texit_code\x18\x02 \x01(\x05\x12\x0e\n\x06stdout\x18\x03 \x01(\t\x12\x0e\n\x06stderr\x18\x04 \x01(\t\x12\x11\n\ttruncated\x18\x05 \x01(\x08\x12\x13\n\x0b\x64uration_ms\x18\x06 \x01(\x03\x12\r\n\x05\x65rror\x18\x07 \x01(\t\x12\x15\n\rstdout_digest\x18\x08 \x01(\t\x12\x30\n\x07profile\x18\t \x01(\x0e\x32\x1f.webagent.studio.v1.ExecProfile\x12\x12\n\nstartup_ms\x18\n \x01(\x03\x12\x12\n\nerror_code\x18\x0b \x01(\t\x12\x18\n\x10image_startup_ms\x18\x0c \x01(\x03\x12\x13\n\x0b\x63pu_seconds\x18\r \x01(\x01\x12\x19\n\x11peak_memory_bytes\x18\x0e \x01(\x03\"\x0f\n\rHealthRequest\"\x99\x02\n\x0eHealthResponse\x12\r\n\x05ready\x18\x01 \x01(\x08\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x37\n\rlanguage_info\x18\x03 \x03(\x0b\x32 .webagent.studio.v1.LanguageInfo\x12\x17\n\x0fmax_concurrency\x18\x04 \x01(\x05\x12\x0f\n\x07profile\x18\x05 \x01(\t\x12\x31\n\x08profiles\x18\x06 \x03(\x0b\x32\x1f.webagent.studio.v1.ProfileInfo\x12-\n\x06images\x18\x07 \x03(\x0b\x32\x1d.webagent.studio.v1.ImageInfo\x12\"\n\x1aisolated_startup_budget_ms\x18\x08 \x01(\x03\"h\n\x0bProfileInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05ready\x18\x02 \x01(\x08\x12\x17\n\x0fmax_concurrency\x18\x03 \x01(\x05\x12\x13\n\x0bqueue_depth\x18\x04 \x01(\x05\x12\x0e\n\x06\x64\x65tail\x18\x05 \x01(\t\"<\n\tImageInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x11\n\tlanguages\x18\x02 \x03(\t\x12\x0e\n\x06\x64igest\x18\x03 \x01(\t\"A\n\x0cLanguageInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x12\n\nextensions\x18\x03 \x03(\t*]\n\x0b\x45xecProfile\x12\x1c\n\x18\x45XEC_PROFILE_UNSPECIFIED\x10\x00\x12\x15\n\x11\x45XEC_PROFILE_FAST\x10\x01\x12\x19\n\x15\x45XEC_PROFILE_ISOLATED\x10\x02*\xa9\x01\n\nExecStatus\x12\x1b\n\x17\x45XEC_STATUS_UNSPECIFIED\x10\x00\x12\x19\n\x15\x45XEC_STATUS_COMPLETED\x10\x01\x12\x16\n\x12\x45XEC_STATUS_FAILED\x10\x02\x12\x17\n\x13\x45XEC_STATUS_TIMEOUT\x10\x03\x12\x17\n\x13\x45XEC_STATUS_LIMITED\x10\x04\x12\x19\n\x15\x45XEC_STATUS_CANCELLED\x10\x05\x32\xa4\x01\n\x06Studio\x12I\n\x04\x45xec\x12\x1f.webagent.studio.v1.ExecRequest\x1a .webagent.studio.v1.ExecResponse\x12O\n\x06Health\x12!.webagent.studio.v1.HealthRequest\x1a\".webagent.studio.v1.HealthResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fwebagent/studio/v1/studio.proto\x12\x12webagent.studio.v1\"\xbe\x02\n\x0b\x45xecRequest\x12\r\n\x05skill\x18\x01 \x01(\t\x12\x0e\n\x06script\x18\x02 \x01(\t\x12\x10\n\x08language\x18\x03 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x04 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x05 \x03(\t\x12\r\n\x05stdin\x18\x06 \x01(\t\x12\x12\n\ntimeout_ms\x18\x07 \x01(\x03\x12\x0e\n\x06run_id\x18\x08 \x01(\t\x12\x0f\n\x07node_id\x18\t \x01(\t\x12\x12\n\nrequest_id\x18\n \x01(\t\x12\x30\n\x07profile\x18\x0b \x01(\x0e\x32\x1f.webagent.studio.v1.ExecProfile\x12\r\n\x05image\x18\x0c \x01(\t\x12\x13\n\x0btraceparent\x18\r \x01(\t\x12+\n\x05\x66iles\x18\x0f \x03(\x0b\x32\x1c.webagent.studio.v1.ExecFileJ\x04\x08\x0e\x10\x0f\")\n\x08\x45xecFile\x12\x0c\n\x04path\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\x0c\"\xe3\x02\n\x0c\x45xecResponse\x12.\n\x06status\x18\x01 \x01(\x0e\x32\x1e.webagent.studio.v1.ExecStatus\x12\x11\n\texit_code\x18\x02 \x01(\x05\x12\x0e\n\x06stdout\x18\x03 \x01(\t\x12\x0e\n\x06stderr\x18\x04 \x01(\t\x12\x11\n\ttruncated\x18\x05 \x01(\x08\x12\x13\n\x0b\x64uration_ms\x18\x06 \x01(\x03\x12\r\n\x05\x65rror\x18\x07 \x01(\t\x12\x15\n\rstdout_digest\x18\x08 \x01(\t\x12\x30\n\x07profile\x18\t \x01(\x0e\x32\x1f.webagent.studio.v1.ExecProfile\x12\x12\n\nstartup_ms\x18\n \x01(\x03\x12\x12\n\nerror_code\x18\x0b \x01(\t\x12\x18\n\x10image_startup_ms\x18\x0c \x01(\x03\x12\x13\n\x0b\x63pu_seconds\x18\r \x01(\x01\x12\x19\n\x11peak_memory_bytes\x18\x0e \x01(\x03\"\x0f\n\rHealthRequest\"\x99\x02\n\x0eHealthResponse\x12\r\n\x05ready\x18\x01 \x01(\x08\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x37\n\rlanguage_info\x18\x03 \x03(\x0b\x32 .webagent.studio.v1.LanguageInfo\x12\x17\n\x0fmax_concurrency\x18\x04 \x01(\x05\x12\x0f\n\x07profile\x18\x05 \x01(\t\x12\x31\n\x08profiles\x18\x06 \x03(\x0b\x32\x1f.webagent.studio.v1.ProfileInfo\x12-\n\x06images\x18\x07 \x03(\x0b\x32\x1d.webagent.studio.v1.ImageInfo\x12\"\n\x1aisolated_startup_budget_ms\x18\x08 \x01(\x03\"h\n\x0bProfileInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05ready\x18\x02 \x01(\x08\x12\x17\n\x0fmax_concurrency\x18\x03 \x01(\x05\x12\x13\n\x0bqueue_depth\x18\x04 \x01(\x05\x12\x0e\n\x06\x64\x65tail\x18\x05 \x01(\t\"<\n\tImageInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x11\n\tlanguages\x18\x02 \x03(\t\x12\x0e\n\x06\x64igest\x18\x03 \x01(\t\"A\n\x0cLanguageInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x12\n\nextensions\x18\x03 \x03(\t*]\n\x0b\x45xecProfile\x12\x1c\n\x18\x45XEC_PROFILE_UNSPECIFIED\x10\x00\x12\x15\n\x11\x45XEC_PROFILE_FAST\x10\x01\x12\x19\n\x15\x45XEC_PROFILE_ISOLATED\x10\x02*\xa9\x01\n\nExecStatus\x12\x1b\n\x17\x45XEC_STATUS_UNSPECIFIED\x10\x00\x12\x19\n\x15\x45XEC_STATUS_COMPLETED\x10\x01\x12\x16\n\x12\x45XEC_STATUS_FAILED\x10\x02\x12\x17\n\x13\x45XEC_STATUS_TIMEOUT\x10\x03\x12\x17\n\x13\x45XEC_STATUS_LIMITED\x10\x04\x12\x19\n\x15\x45XEC_STATUS_CANCELLED\x10\x05\x32\xa4\x01\n\x06Studio\x12I\n\x04\x45xec\x12\x1f.webagent.studio.v1.ExecRequest\x1a .webagent.studio.v1.ExecResponse\x12O\n\x06Health\x12!.webagent.studio.v1.HealthRequest\x1a\".webagent.studio.v1.HealthResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'webagent.studio.v1.studio_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_EXECPROFILE']._serialized_start=1225
-  _globals['_EXECPROFILE']._serialized_end=1318
-  _globals['_EXECSTATUS']._serialized_start=1321
-  _globals['_EXECSTATUS']._serialized_end=1490
+  _globals['_EXECPROFILE']._serialized_start=1313
+  _globals['_EXECPROFILE']._serialized_end=1406
+  _globals['_EXECSTATUS']._serialized_start=1409
+  _globals['_EXECSTATUS']._serialized_end=1578
   _globals['_EXECREQUEST']._serialized_start=56
-  _globals['_EXECREQUEST']._serialized_end=329
-  _globals['_EXECRESPONSE']._serialized_start=332
-  _globals['_EXECRESPONSE']._serialized_end=687
-  _globals['_HEALTHREQUEST']._serialized_start=689
-  _globals['_HEALTHREQUEST']._serialized_end=704
-  _globals['_HEALTHRESPONSE']._serialized_start=707
-  _globals['_HEALTHRESPONSE']._serialized_end=988
-  _globals['_PROFILEINFO']._serialized_start=990
-  _globals['_PROFILEINFO']._serialized_end=1094
-  _globals['_IMAGEINFO']._serialized_start=1096
-  _globals['_IMAGEINFO']._serialized_end=1156
-  _globals['_LANGUAGEINFO']._serialized_start=1158
-  _globals['_LANGUAGEINFO']._serialized_end=1223
-  _globals['_STUDIO']._serialized_start=1493
-  _globals['_STUDIO']._serialized_end=1657
+  _globals['_EXECREQUEST']._serialized_end=374
+  _globals['_EXECFILE']._serialized_start=376
+  _globals['_EXECFILE']._serialized_end=417
+  _globals['_EXECRESPONSE']._serialized_start=420
+  _globals['_EXECRESPONSE']._serialized_end=775
+  _globals['_HEALTHREQUEST']._serialized_start=777
+  _globals['_HEALTHREQUEST']._serialized_end=792
+  _globals['_HEALTHRESPONSE']._serialized_start=795
+  _globals['_HEALTHRESPONSE']._serialized_end=1076
+  _globals['_PROFILEINFO']._serialized_start=1078
+  _globals['_PROFILEINFO']._serialized_end=1182
+  _globals['_IMAGEINFO']._serialized_start=1184
+  _globals['_IMAGEINFO']._serialized_end=1244
+  _globals['_LANGUAGEINFO']._serialized_start=1246
+  _globals['_LANGUAGEINFO']._serialized_end=1311
+  _globals['_STUDIO']._serialized_start=1581
+  _globals['_STUDIO']._serialized_end=1745
 # @@protoc_insertion_point(module_scope)

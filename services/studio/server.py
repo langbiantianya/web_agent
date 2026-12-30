@@ -29,6 +29,12 @@ import grpc
 
 from webagent.studio.v1 import studio_pb2, studio_pb2_grpc
 
+from services.sandbox.protocol import (
+    BundleError,
+    validate_bundle_files,
+    validate_bundle_path,
+    validate_exec_bundle,
+)
 from services.studio.config import StudioConfig
 from services.studio.exec_log import emit_exec_log
 from services.studio.executor import (
@@ -502,6 +508,9 @@ class StudioService(studio_pb2_grpc.StudioServicer):
                         script=request.script,
                         language=request.language,
                         content=request.content,
+                        files=tuple(
+                            (item.path, bytes(item.content)) for item in request.files
+                        ),
                         argv=tuple(request.argv),
                         stdin=request.stdin,
                         timeout_ms=remaining_ms,
@@ -858,6 +867,16 @@ class StudioService(studio_pb2_grpc.StudioServicer):
             return "content 不能为空"
         if len(request.content) > self.config.max_content_chars:
             return f"content 超过 {self.config.max_content_chars} 字符上限"
+        raw_files = [(item.path, bytes(item.content)) for item in request.files]
+        try:
+            if request.script:
+                validate_bundle_path(request.script)
+            if request.language in self.config.languages:
+                validate_exec_bundle(request.language, request.script, raw_files)
+            else:
+                validate_bundle_files(raw_files)
+        except BundleError as exc:
+            return str(exc)
         if len(request.argv) > self.config.max_argv_items:
             return f"argv 超过 {self.config.max_argv_items} 项上限"
         for item in request.argv:

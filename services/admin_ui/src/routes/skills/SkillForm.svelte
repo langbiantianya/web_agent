@@ -155,6 +155,18 @@
 				error={errors.runtimeTimeoutMs}
 			/>
 		</div>
+		<div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+			<div class="md:col-span-3">
+				<Field
+					label={t(locale, 'skills.field.cliEntry')}
+					name="cliEntry"
+					value={v?.cliEntry ?? ''}
+					help={t(locale, 'skills.help.cliEntry')}
+					example={t(locale, 'skills.example.cliEntry')}
+					error={errors.cliEntry}
+				/>
+			</div>
+		</div>
 	</fieldset>
 
 	<!-- ⑤ 状态 -->

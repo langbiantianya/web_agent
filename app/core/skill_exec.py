@@ -29,11 +29,13 @@ studio **没有技能的概念**——它收到的是「一段脚本正文 + 一
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
+from app.core.skill_cli import SkillCliError, parse_cli_entry
 from app.core.skill_paths import SkillPathError, validate_resource_path
 from app.core.skill_runtime import (
     REQUIRED_ISOLATED_STUDIO_VERSION,
@@ -69,28 +71,76 @@ MAX_ARGV_ITEM_CHARS = 4096
 # stdin 的上限（skill-service §9.1）：256 KB 文本。
 MAX_STDIN_CHARS = 256 * 1024
 
+# 技能 CLI 运行包：入口正文在 content 里，scripts/、assets/ 下的其余资源作为
+# 附加文件随请求送到 studio。与 services/sandbox/protocol.py 的上限保持一致。
+MAX_BUNDLE_FILES = 64
+MAX_BUNDLE_BYTES = 1024 * 1024
+BUNDLE_PREFIXES = ("scripts/", "assets/")
+
+# shebang 解释器名 → studio 的运行时白名单。只认固定几种，绝不按 shebang
+# 里的任意路径去执行程序。
+_SHEBANG_LANGUAGES = {
+    "sh": "bash",
+    "bash": "bash",
+    "node": "node",
+    "nodejs": "node",
+}
+_PYTHON_NAME = re.compile(r"^python[0-9.]*$")
+
 
 class SkillExecError(Exception):
     """脚本执行前的校验失败——**请求根本没发出去**。"""
 
 
-def guess_language(script: str) -> str:
-    """按扩展名推断脚本语言。
+def _shebang_language(content: str | None) -> str | None:
+    """从脚本首行的 ``#!`` 推断白名单内的运行时。"""
+    if not content:
+        return None
+    lines = content.splitlines()
+    if not lines:
+        return None
+    first = lines[0].strip()
+    if not first.startswith("#!"):
+        return None
+    tokens = first[2:].strip().split()
+    if not tokens:
+        return None
+    interpreter = tokens[0].rsplit("/", 1)[-1].lower()
+    candidates = tokens[1:] if interpreter == "env" else [interpreter]
+    for token in candidates:
+        if token.startswith("-") or "=" in token:
+            continue
+        name = token.rsplit("/", 1)[-1].lower()
+        if _PYTHON_NAME.fullmatch(name):
+            return "python"
+        return _SHEBANG_LANGUAGES.get(name)
+    return None
+
+
+def guess_language(script: str, content: str | None = None) -> str:
+    """按扩展名推断脚本语言；无扩展名时可从 shebang 推断。
 
     Args:
         script: 脚本相对路径。
+        content: 脚本正文（可选）；用于读取 ``#!``。
 
     Returns:
         ``python`` / ``bash`` / ``node``。
 
     Raises:
-        SkillExecError: 扩展名不认识。
+        SkillExecError: 扩展名与 shebang 都认不出来。
     """
-    _, _, suffix = script.rpartition(".")
-    language = LANGUAGE_BY_SUFFIX.get(f".{suffix}".lower())
+    name = script.rsplit("/", 1)[-1]
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    language = LANGUAGE_BY_SUFFIX.get(f".{suffix}" if suffix else "")
+    if language is None:
+        language = _shebang_language(content)
     if language is None:
         known = "、".join(sorted(LANGUAGE_BY_SUFFIX))
-        raise SkillExecError(f"无法判断脚本「{script}」的语言（支持的扩展名：{known}）")
+        raise SkillExecError(
+            f"无法判断脚本「{script}」的语言"
+            f"（支持的扩展名：{known}；无扩展名脚本请加 python/bash/node shebang）"
+        )
     return language
 
 
@@ -200,6 +250,67 @@ async def _load_script(
     return content, skill
 
 
+async def _load_bundle(
+    db: AsyncSession,
+    skill: Any,
+    path: str,
+    max_chars: int,
+    bundle_bytes: int = MAX_BUNDLE_BYTES,
+) -> tuple[str, list[tuple[str, bytes]]]:
+    """读取入口脚本正文以及随 CLI 一起送 studio 的附加文件。
+
+    附加文件只收集 ``scripts/`` 与 ``assets/`` 下的资源；``references/`` 是
+    给人/模型看的说明文档，不必每次执行都传。入口本身已经在 ``content`` 里，
+    不重复放进 ``files``。
+
+    Args:
+        db: 数据库会话。
+        skill: 已确认启用且已授权的技能行。
+        path: 入口相对路径（已规整）。
+        max_chars: 入口正文字符上限。
+        bundle_bytes: 附加文件总字节上限。
+
+    Returns:
+        ``(入口正文, [(相对路径, 原始字节), ...])``。
+
+    Raises:
+        SkillExecError: 入口不存在、不是文本、超长，或附加文件超过限制。
+    """
+    from app.repo.skill_repo import skill_repo
+
+    rows = await skill_repo.list_resources(db, skill.id)
+    entry = next((row for row in rows if row.path == path), None)
+    if entry is None:
+        raise SkillExecError(f"技能「{skill.code}」里没有资源「{path}」。")
+    if not entry.is_text:
+        raise SkillExecError(
+            f"资源「{path}」是二进制文件（{entry.mime_type}），不能当脚本执行。"
+        )
+    content = entry.content.decode("utf-8", errors="replace")
+    if len(content) > max_chars:
+        raise SkillExecError(
+            f"脚本正文超过 {max_chars} 字符上限（当前 {len(content)} 字符）。"
+        )
+    files: list[tuple[str, bytes]] = []
+    total = 0
+    for row in rows:
+        if row.path == path or not row.path.startswith(BUNDLE_PREFIXES):
+            continue
+        try:
+            validate_resource_path(row.path)
+        except SkillPathError as exc:
+            raise SkillExecError(f"技能 CLI 附加文件路径不合法：{exc}") from exc
+        if len(files) >= MAX_BUNDLE_FILES:
+            raise SkillExecError(f"技能 CLI 附加文件超过 {MAX_BUNDLE_FILES} 个上限")
+        total += len(row.content)
+        if total > bundle_bytes:
+            raise SkillExecError(
+                f"技能 CLI 附加文件总大小超过 {bundle_bytes} 字节上限"
+            )
+        files.append((row.path, bytes(row.content)))
+    return content, files
+
+
 async def read_script(
     db: AsyncSession, code: str, path: str, max_chars: int
 ) -> str:
@@ -257,7 +368,7 @@ async def exec_skill_script(
     db: AsyncSession,
     *,
     skill: str,
-    script: str,
+    script: str | None = None,
     argv: list[str] | None = None,
     stdin: str = "",
     timeout_ms: int | None = None,
@@ -268,7 +379,7 @@ async def exec_skill_script(
     Args:
         db: 数据库会话。
         skill: 技能 code。
-        script: 脚本相对路径。
+        script: 脚本相对路径；省略时执行技能 metadata 声明的默认 CLI 入口。
         argv: 传给脚本的参数。
         stdin: 标准输入（文本）。
         timeout_ms: 执行时限（毫秒）；超过上限会被服务端压到上限。
@@ -286,16 +397,32 @@ async def exec_skill_script(
         return False, f"错误：技能「{skill}」不在本 Agent 的授权列表里，不能执行。"
 
     try:
-        cleaned_path = validate_script_path(script)
-        language = guess_language(cleaned_path)
+        from app.repo.skill_repo import skill_repo
+
+        skill_row = await skill_repo.get_by_code(db, skill)
+        if skill_row is None or not bool(skill_row.enabled):
+            raise SkillExecError(f"技能「{skill}」不存在或已停用。")
+        chosen = script
+        if chosen is None or (isinstance(chosen, str) and not chosen.strip()):
+            chosen = parse_cli_entry(skill_row.metadata_)
+            if not chosen:
+                raise SkillExecError(
+                    f"技能「{skill}」没有声明默认 CLI 入口（metadata.cli-entry），"
+                    "请指定 script（例如 scripts/main.py）。"
+                )
+        cleaned_path = validate_script_path(chosen)
         clean_argv = validate_argv(argv)
         if len(stdin) > MAX_STDIN_CHARS:
             raise SkillExecError(f"stdin 超过 {MAX_STDIN_CHARS} 字符上限")
-        content, skill_row = await _load_script(
-            db, skill, cleaned_path, settings.studio_exec_max_script_chars
+        content, files = await _load_bundle(
+            db,
+            skill_row,
+            cleaned_path,
+            settings.studio_exec_max_script_chars,
         )
+        language = guess_language(cleaned_path, content)
         runtime = runtime_from_skill(skill_row)
-    except (SkillExecError, SkillRuntimeError) as exc:
+    except (SkillExecError, SkillRuntimeError, SkillCliError) as exc:
         return False, f"错误：{exc}"
 
     health = client.health_info
@@ -345,6 +472,7 @@ async def exec_skill_script(
             script=cleaned_path,
             language=language,
             content=content,
+            files=files,
             argv=clean_argv,
             stdin=stdin,
             timeout_ms=timeout,

@@ -1031,6 +1031,14 @@ message ExecRequest {
   string image = 12;          // 镜像目录名（不是完整 ref）；空 = default
   string traceparent = 13;    // W3C Trace Context；贯穿 studio / dispatcher / sandbox
   reserved 14;  // 已删除的旧字段，禁止复用
+  repeated ExecFile files = 15; // 技能 CLI 附加文件（入口正文在 content；按相对路径落盘）
+}
+
+// 技能 CLI 的附加文件。content 是入口脚本；其余 scripts/、assets/ 资源随请求带上，
+// studio 在临时工作目录里按 path 还原后，再从技能根目录执行入口。
+message ExecFile {
+  string path = 1;     // 相对技能根的路径，如 scripts/helper.py、assets/data.json
+  bytes content = 2;   // 文件原始字节
 }
 
 message ExecResponse {
@@ -1096,32 +1104,42 @@ message LanguageInfo {
 - **脚本正文随请求走**（`content`），不共享卷：studio 保持无状态，web_agent 与 studio 之间
   没有卷依赖，两个容器可以独立扩缩、独立升级。代价是请求体变大——脚本通常几 KB 到几十 KB，
   可接受。
-- **`script` 与 `content` 分开**：`script` 是**审计用的标识**（哪个技能、哪个文件），`content`
-  才是真正被执行的东西。studio **不**校验 `script` 路径，也**不**解析技能——它没有技能的概念，
-  技能在 web_agent 的数据库里（§22.4）。路径校验因此必须留在 web_agent 侧（复用 §22.7 的
-  格式校验）。
+- **`script` 与 `content` 分开**：`script` 是入口文件的相对路径（审计与落盘位置），
+  `content` 才是真正被执行的入口正文。studio **不**解析技能——它没有技能的概念，技能在
+  web_agent 的数据库里（§22.4）；路径与包上限的主校验仍在 web_agent 侧（复用 §22.7 的
+  格式校验），studio 只对直连 gRPC 的请求再做一道防御性路径校验。
 - **`error` 与 `stderr` 分开**：脚本自己写到 stderr 的是「脚本的输出」，原样回灌给模型；
   `error` 是「studio 这次没跑起来」（超时、容器被杀、镜像缺运行时）。两者语义不同，模型
   看到它们的反应也不同。
 - **`ExecStatus` 独立于 gRPC status**：脚本自己 `exit 1` 是 `COMPLETED` + `exit_code=1`，
   **不是** gRPC 错误。理由见 §17.5 的口径——业务失败要回灌给模型，服务不可用才是 gRPC
   错误。gRPC status 只用来表达 studio 自己的问题。
+- **技能 CLI 运行包（V4.26）**：`files` 携带入口之外的 `scripts/`、`assets/` 资源（≤64 个 /
+  总计 1 MiB），studio 在临时工作目录按相对路径还原，再以**技能根目录**为 cwd 执行入口。
+  这样 helper import、相对路径读取 assets、以及无扩展名的 shebang CLI 都能工作；web_agent
+  仍不在本进程执行任何脚本。
 
 #### 22.8.4 新增的内置工具：`skill_exec`
 
 ```python
 # app/core/tools.py（新增一条内置工具）
 async def _skill_exec(args: dict) -> str:
-    """在 studio 容器里执行技能脚本。"""
+    """在 studio 容器里执行技能 CLI / 脚本。"""
     code = args.get("skill")
-    script = args.get("script")
+    script = args.get("script")  # 可省略：用 metadata.cli-entry 默认入口
     argv = args.get("args") or []
     # 1. 校验 code 在该 Agent 绑定的技能里（白名单）
-    # 2. 校验 script 的路径格式（复用 §22.7 的格式校验）
-    # 3. 从 skill_resource 读脚本正文（限长）
-    # 4. 调 studio 的 Exec
-    # 5. 拼成「退出码 + stdout (+ stderr)」返回给模型
+    # 2. 省略 script 时读 metadata.cli-entry（兼容 metadata.cli）
+    # 3. 校验入口路径、argv、stdin 与附加文件上限
+    # 4. 从 skill_resource 读入口正文与 scripts/、assets/ 附加文件
+    # 5. 调 studio 的 Exec（同一个 content + files 契约，fast / isolated 都可用）
+    # 6. 拼成「退出码 + stdout (+ stderr)」返回给模型
 ```
+
+默认 CLI 入口写在 `SKILL.md` 的 `metadata.cli-entry`（例如 `scripts/main.py`），
+`skill_exec` 的 `script` 参数因此变为可选；显式传入仍会覆盖默认入口。无扩展名的入口
+允许通过首行 `#!` 推断 `python` / `bash` / `node`（只认白名单解释器）。运行包细节、上限
+与两种档位的还原方式见 [V4.26](v4.26-skill-cli.md)。
 
 返回给模型的文本形状——模型要能据此判断成功与否：
 
@@ -1247,6 +1265,8 @@ studio 容器应满足：
 | 每次调用的执行上下文 | `app/core/studio_context.py`（`request_id` 靠 run + 节点 + tool_call_id 算） |
 | `skill_exec` 工具 | `app/core/skill_exec.py`（校验 + 规整）、`app/core/tools.py`（handler + 注册开关） |
 | 技能运行档声明 | `app/core/skill_runtime.py`（`runtime-profile` 解析/校验/启动期审计） |
+| 技能 CLI 默认入口（V4.26） | `app/core/skill_cli.py`（`metadata.cli-entry` / `cli` 解析与校验） |
+| 技能 CLI 运行包（V4.26） | `app/core/skill_exec.py`（`scripts/`、`assets/` 资源收集）与 `app/core/studio.py`（`ExecRequest.files`） |
 | 启动期检查与注册联动 | `app/main.py`（lifespan）、`app/core/tools.py::set_optional_tools_enabled` |
 | 敏感词兜底 | `app/core/tools.py::_screen_tool_output`（MCP 与 skill_exec 共用） |
 | **服务侧参考实现** | `services/studio/`（gRPC server + 进程隔离 + 超时 + 截断 + 限流 + 去重 + 优雅停机） |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 
 import httpx
 import pytest
@@ -170,6 +171,43 @@ async def test_exec_forwards_spec_and_returns_result():
         assert spec.argv == ("--x",)
         assert spec.timeout_ms == 5000  # 被 max_timeout_ms 压住
         assert spec.image == "default"
+    finally:
+        await client.aclose()
+        await server.close()
+
+
+async def test_exec_forwards_bundle_files():
+    """CLI 附加文件经 HTTP JSON 传到 dispatcher，并还原成 bytes。"""
+    backend = _FakeBackend()
+    server, client = await _start(backend)
+    try:
+        encoded = base64.b64encode(b"VALUE = 7\n").decode("ascii")
+        resp = await client.post(
+            "/v1/exec",
+            json=_payload(files=[{"path": "scripts/helper.py", "content": encoded}]),
+        )
+        assert resp.status_code == 200, resp.text
+        spec = backend.specs[0]
+        assert spec.files == (("scripts/helper.py", b"VALUE = 7\n"),)
+    finally:
+        await client.aclose()
+        await server.close()
+
+
+async def test_exec_rejects_bad_bundle_path():
+    """不规范的文件路径在 dispatcher 侧 400，且不碰后端。"""
+    backend = _FakeBackend()
+    server, client = await _start(backend)
+    try:
+        resp = await client.post(
+            "/v1/exec",
+            json=_payload(
+                files=[{"path": "../escape.py", "content": base64.b64encode(b"x").decode()}]
+            ),
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error_code"] == "invalid_request"
+        assert backend.specs == []
     finally:
         await client.aclose()
         await server.close()

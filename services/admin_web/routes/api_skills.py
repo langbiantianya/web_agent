@@ -37,11 +37,11 @@ from services.admin_web.skill_api import (
     PAGE_CODE,
     detail_payload,
     field_errors,
-    runtime_metadata,
     skill_payload,
     snapshot,
     tools_text,
 )
+from services.admin_web.skill_metadata import runtime_metadata
 
 
 async def _code_taken(db: Any, code: str) -> bool:

@@ -118,6 +118,25 @@ async def test_runtime_maps_result_and_forwards_spec():
         await server.close()
 
 
+async def test_runtime_forwards_bundle_files():
+    """ExecSpec.files 要经 HTTP JSON 传到 dispatcher 后端。"""
+    backend = _FakeBackend()
+    server, addr = await _start(backend)
+    try:
+        outcome = await DispatcherRuntime(addr).run(
+            _spec(
+                script="scripts/main.py",
+                files=(("scripts/helper.py", b"VALUE = 7\n"),),
+            )
+        )
+        assert outcome.status == "completed"
+        spec = backend.specs[0]
+        assert spec.script == "scripts/main.py"
+        assert spec.files == (("scripts/helper.py", b"VALUE = 7\n"),)
+    finally:
+        await server.close()
+
+
 async def test_runtime_maps_http_error_to_failed_outcome():
     """dispatcher 的 400 要变成 failed 结果，而不是抛异常。"""
     backend = _FakeBackend(error=SandboxError("镜像没了", code="image_unknown"))

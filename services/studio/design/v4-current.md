@@ -262,6 +262,14 @@ message ExecRequest {
   string image = 12;          // 镜像目录名（不是完整 ref）；空 = default
   string traceparent = 13;    // W3C Trace Context；贯穿 studio / dispatcher / sandbox
   reserved 14;  // 已删除的旧字段，禁止复用
+  repeated ExecFile files = 15; // 技能 CLI 附加文件（入口正文在 content；按相对路径落盘）
+}
+
+// 技能 CLI 的附加文件。content 是入口脚本；其余 scripts/、assets/ 资源随请求带上，
+// studio 在临时工作目录里按 path 还原后，再从技能根目录执行入口。
+message ExecFile {
+  string path = 1;     // 相对技能根的路径，如 scripts/helper.py、assets/data.json
+  bytes content = 2;   // 文件原始字节
 }
 
 message ExecResponse {
@@ -323,7 +331,7 @@ gRPC status 只用来表达**「studio 自己的问题」**，不用来表达脚
 
 | 情形 | gRPC status | 说明 |
 | --- | --- | --- |
-| 参数非法（`content` 空、`language` 不认识、`argv` 超长） | `INVALID_ARGUMENT` | 调用方的 bug |
+| 参数非法（`content` 空、`language` 不认识、`argv` 超长、`files` 路径/大小非法） | `INVALID_ARGUMENT` | 调用方的 bug |
 | 请求的 `language` 本实例不支持 | `FAILED_PRECONDITION` | 查 `Health.language_info` |
 | 队列满 / 并发超限 | `RESOURCE_EXHAUSTED` | 调用方应退避重试 |
 | 实例正在下线 | `UNAVAILABLE` | 调用方重试到别的实例 |
@@ -372,14 +380,16 @@ code 分支，**不匹配整句人话**。
 ### 6.2 工作目录
 
 每次执行用 `tempfile.mkdtemp()` 建一个**独立**的工作目录，跑完 `shutil.rmtree`。
-工作目录与技能资产无关——studio 看不到任何技能内容（§11.2），所以技能要写文件就写 cwd（临时目录），
-写完即弃。
+工作目录就是本次技能 CLI 的**技能根目录**：`ExecRequest.files` 里的 `scripts/`、`assets/`
+文件按相对路径还原到这里，入口正文写到 `script` 对应位置（入口可位于 `scripts/` 下），
+子进程 `cwd` 指向该根目录。studio 仍然看不到持久化的技能目录（§11.2），执行结束即删。
 
 ### 6.3 环境变量白名单
 
 只保留固定的几个：`PATH`、`HOME`（指向临时目录）、`LANG`、`TZ`、`PYTHONUNBUFFERED=1`、
-`PYTHONDONTWRITEBYTECODE=1`。**其余一律不传**——studio 容器里本来也没有凭据（§7），但
-调用方在请求里带的东西也不能直接进环境。
+`PYTHONDONTWRITEBYTECODE=1`、`PYTHONPATH=<临时技能根>`。**其余一律不传**——studio 容器里
+本来也没有凭据（§7），但调用方在请求里带的东西也不能直接进环境。`PYTHONPATH` 只指向本次
+临时目录，让 `scripts/` 下的入口可以 `import scripts.helper`；它不包含任何宿主路径。
 
 ### 6.4 资源限额（进程内）
 
@@ -478,7 +488,8 @@ Phase 1 之后，dispatcher 的 `DISPATCHER_MAX_INFLIGHT` 是第二层并发上�
 
 | 通道 | 类型 | 上限 | 说明 |
 | --- | --- | --- | --- |
-| `content` | 脚本正文（文本） | 200 KB | 调用方侧校验 |
+| `content` | 入口脚本正文（文本） | 200 KB | 调用方侧校验 |
+| `files` | 附加文件（相对路径 + bytes） | 64 个 / 总计 1 MiB | 路径禁止穿越；入口与 `files` 不能冲突 |
 | `argv` | 参数数组 | 64 项 / 单项 4 KB | 不接受 shell 拼接，**不经过 shell 解析** |
 | `stdin` | 文本 | 256 KB | 二进制不做 base64（不支持） |
 
@@ -486,8 +497,11 @@ Phase 1 之后，dispatcher 的 `DISPATCHER_MAX_INFLIGHT` 是第二层并发上�
 字符。否则调用方或模型传一个 `foo; rm -rf /` 就是一次命令注入——虽然在容器里，但仍然是
 不必要的风险面。
 
-**输入文件怎么办**：脚本要读数据，走 `stdin`（文本）或由调用方从库里读出内容后内联。studio
-**不接受文件路径作为输入**——它没有文件系统视图（§11.2）。
+**技能 CLI 的依赖文件怎么办**：调用方把技能包里 `scripts/`、`assets/` 的文本/二进制资源
+放进 `files`（每项是相对路径 + 原始字节），studio 在临时技能根目录还原后执行入口；这仍然
+是「正文随请求走」，不共享卷、不暴露宿主路径（§11.2）。`references/` 说明文档不随请求
+重复发送。dispatcher 侧的 `/v1/exec` JSON 用 base64 传递这些文件，并在入口再次校验路径、
+冲突与大小；默认 `max_body_bytes` 提升到 4 MiB 以容纳运行包。
 
 ### 9.2 输出
 

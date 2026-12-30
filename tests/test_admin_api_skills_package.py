@@ -463,6 +463,81 @@ async def test_runtime_fields_round_trip_and_validate() -> None:
         await client.aclose()
 
 
+async def test_cli_entry_round_trip_and_validate() -> None:
+    """CLI 入口映射 metadata.cli-entry；保存校验、清空与运行档互不覆盖。"""
+    client = await _client()
+    code = f"cli-{uuid.uuid4().hex[:8]}"
+    try:
+        created = await client.post(
+            "/admin/api/skills",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "description": "带 CLI 的技能",
+                "body": "正文",
+                "cliEntry": "scripts/main.py",
+            },
+        )
+        assert created.status_code == 201, created.text
+        item = created.json()["item"]
+        assert item["cliEntry"] == "scripts/main.py"
+        assert item["metadata"] == {"cli-entry": "scripts/main.py"}
+
+        # 只改运行档时保留已声明的 CLI 入口。
+        runtime_only = await client.put(
+            f"/admin/api/skills/{code}",
+            headers=_headers(client),
+            json={
+                "description": "带 CLI 的技能",
+                "body": "正文",
+                "status": "published",
+                "enabled": True,
+                "runtimeProfile": "isolated",
+                "runtimeImage": "ml-py311",
+                "runtimeTimeoutMs": "60000",
+            },
+        )
+        assert runtime_only.status_code == 200, runtime_only.text
+        assert runtime_only.json()["item"]["cliEntry"] == "scripts/main.py"
+
+        bad = await client.put(
+            f"/admin/api/skills/{code}",
+            headers=_headers(client),
+            json={
+                "description": "带 CLI 的技能",
+                "body": "正文",
+                "status": "published",
+                "enabled": True,
+                "runtimeProfile": "fast",
+                "runtimeImage": "",
+                "runtimeTimeoutMs": "",
+                "cliEntry": "references/guide.md",
+            },
+        )
+        assert bad.status_code == 400
+        assert "cliEntry" in bad.json()["fieldErrors"]
+
+        cleared = await client.put(
+            f"/admin/api/skills/{code}",
+            headers=_headers(client),
+            json={
+                "description": "带 CLI 的技能",
+                "body": "正文",
+                "status": "published",
+                "enabled": True,
+                "runtimeProfile": "fast",
+                "runtimeImage": "",
+                "runtimeTimeoutMs": "",
+                "cliEntry": "",
+            },
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["item"]["cliEntry"] == ""
+        assert "cli-entry" not in cleared.json()["item"]["metadata"]
+    finally:
+        await client.aclose()
+
+
 async def test_create_rejects_archived_code_with_409() -> None:
     """归档技能仍占着 code：再创建要 409，不能撞唯一约束变 500。"""
     client = await _client()

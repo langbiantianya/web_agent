@@ -38,6 +38,31 @@ def test_payload_roundtrip():
     assert data["timeout_ms"] == 5000
 
 
+def test_payload_roundtrips_bundle_files():
+    """附加文件经 JSON payload 往返后字节不变。"""
+    spec = SandboxSpec(
+        skill="cli-demo",
+        script="scripts/main.py",
+        language="python",
+        content="print(1)",
+        files=(("scripts/helper.py", b"VALUE=7\n"), ("assets/data.bin", b"\x00\x01")),
+    )
+    data = parse_payload(build_payload(spec, "nonce-files"))
+    assert data["files"][0]["path"] == "scripts/helper.py"
+    assert base64.b64decode(data["files"][0]["content"]) == b"VALUE=7\n"
+    assert base64.b64decode(data["files"][1]["content"]) == b"\x00\x01"
+
+
+def test_payload_rejects_bundle_path_traversal():
+    """附加文件路径穿越要在 dispatcher 侧拒掉。"""
+    spec = SandboxSpec(
+        content="print(1)",
+        files=(("../escape.py", b"x"),),
+    )
+    with pytest.raises(ValueError):
+        build_payload(spec, "n")
+
+
 def test_payload_rejects_bad_json():
     """坏 JSON 要在 dispatcher 侧就拒，不能进沙箱。"""
     with pytest.raises(FrameError):

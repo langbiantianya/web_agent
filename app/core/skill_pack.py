@@ -189,11 +189,13 @@ def parse_skill_md(text: str) -> ParsedSkill:
     )
     # 运行档声明在这里就校验：导入是唯一一条内容不可信的入口，非法声明不该
     # 等到模型调用时才炸。没声明 runtime-* 的技能不受影响。
+    from app.core.skill_cli import SkillCliError, parse_cli_entry
     from app.core.skill_runtime import SkillRuntimeError, parse_skill_runtime
 
     try:
         parse_skill_runtime(frontmatter.metadata)
-    except SkillRuntimeError as exc:
+        parse_cli_entry(frontmatter.metadata)
+    except (SkillRuntimeError, SkillCliError) as exc:
         raise SkillPackError(str(exc)) from exc
     return ParsedSkill(frontmatter=frontmatter, body=body.lstrip("\n"))
 

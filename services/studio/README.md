@@ -1,6 +1,6 @@
 # studio 脚本执行服务
 
-studio 是无状态的 gRPC 服务，只接收“脚本正文 + 参数”，在受限环境中执行并返回退出码、stdout 和 stderr。它不认识 Skill 业务模型，Skill 白名单、脚本路径和 argv 校验全部在 `web_agent` 调用侧完成。
+studio 是无状态的 gRPC 服务，接收“入口脚本正文 + 可选附加文件 + 参数”，在受限环境中执行并返回退出码、stdout 和 stderr。它不认识 Skill 业务模型，Skill 白名单、入口路径、argv 与运行包上限的主校验在 `web_agent` 调用侧完成；studio 对直连请求再做路径与大小防御校验。附加文件会按相对路径还原到临时技能根目录（`cwd`），支持 `scripts/` helper 与 `assets/` 数据。
 
 ## 本地启动
 

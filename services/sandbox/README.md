@@ -7,7 +7,7 @@ sandbox 是 isolated 档使用的一次性容器。它只执行一个脚本，�
 dispatcher 按固定模板创建容器，并通过只读挂载传入请求载荷。容器入口是 `python -m services.sandbox.runner`，它会：
 
 1. 读取并校验控制帧。
-2. 在临时目录创建脚本。
+2. 在临时目录按相对路径还原附加文件（`scripts/`、`assets/`），再写入入口脚本。
 3. 根据语言选择 `python`、`bash` 或 `node`。
 4. 为子进程设置资源限制和环境变量白名单。
 5. 执行脚本并向 stdout 写入带长度与摘要的响应帧。

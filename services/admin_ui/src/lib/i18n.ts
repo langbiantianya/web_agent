@@ -239,6 +239,7 @@ export type MessageKey =
 	| 'skills.field.runtimeProfile'
 	| 'skills.field.runtimeImage'
 	| 'skills.field.runtimeTimeoutMs'
+	| 'skills.field.cliEntry'
 	| 'skills.runtime.fast'
 	| 'skills.runtime.isolated'
 	| 'skills.section.basic'
@@ -269,6 +270,8 @@ export type MessageKey =
 	| 'skills.example.runtimeImage'
 	| 'skills.help.runtimeTimeoutMs'
 	| 'skills.example.runtimeTimeoutMs'
+	| 'skills.help.cliEntry'
+	| 'skills.example.cliEntry'
 	| 'skills.help.status'
 	| 'skills.help.enabled'
 	| 'skills.example.enabled'
@@ -723,6 +726,7 @@ const EN: Record<MessageKey, string> = {
 	'skills.field.runtimeProfile': 'Runtime profile',
 	'skills.field.runtimeImage': 'Sandbox image',
 	'skills.field.runtimeTimeoutMs': 'Script timeout (ms)',
+	'skills.field.cliEntry': 'Default CLI entry',
 	'skills.runtime.fast': 'fast (shared studio)',
 	'skills.runtime.isolated': 'isolated (sandbox)',
 	'skills.section.basic': 'Basic info',
@@ -753,6 +757,8 @@ const EN: Record<MessageKey, string> = {
 	'skills.example.runtimeImage': 'e.g. ml-py311',
 	'skills.help.runtimeTimeoutMs': 'How long a script may run, in milliseconds (1000 to 600000). Leave empty for the studio default.',
 	'skills.example.runtimeTimeoutMs': 'e.g. 60000',
+	'skills.help.cliEntry': 'metadata.cli-entry in SKILL.md. skill_exec runs this entry when script is omitted. Point to a file under scripts/ (.py/.sh/.js, or an extensionless script with a python/bash/node shebang).',
+	'skills.example.cliEntry': 'e.g. scripts/main.py',
 	'skills.help.status': 'Published skills can be bound to agents and injected into prompts; drafts stay out of prompts.',
 	'skills.help.enabled': 'Disabled skills are skipped even when an agent binds them.',
 	'skills.example.enabled': 'e.g. turn it off while the body is still being drafted',
@@ -1317,6 +1323,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.field.runtimeProfile': '运行档',
 	'skills.field.runtimeImage': '沙箱镜像',
 	'skills.field.runtimeTimeoutMs': '脚本超时（毫秒）',
+	'skills.field.cliEntry': '默认 CLI 入口',
 	'skills.runtime.fast': 'fast（共享 studio）',
 	'skills.runtime.isolated': 'isolated（强隔离沙箱）',
 	'skills.section.basic': '基本信息',
@@ -1347,6 +1354,8 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.example.runtimeImage': '例：ml-py311',
 	'skills.help.runtimeTimeoutMs': '脚本最长能跑多久，单位毫秒（1000–600000）；留空用 studio 默认值。',
 	'skills.example.runtimeTimeoutMs': '例：60000',
+	'skills.help.cliEntry': 'SKILL.md 的 metadata.cli-entry。skill_exec 省略 script 时执行它；填 scripts/ 下的入口文件（支持 .py/.sh/.js 或带 python/bash/node shebang 的无扩展名脚本）。',
+	'skills.example.cliEntry': '例：scripts/main.py',
 	'skills.help.status': '已发布的技能才能绑定到智能体并注入提示词；草稿不参与注入。',
 	'skills.help.enabled': '停用的技能即使被绑定也不会生效。',
 	'skills.example.enabled': '例：正文还没写完时先停用',

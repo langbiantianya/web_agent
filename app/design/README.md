@@ -48,6 +48,8 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.17 | [JSON Schema 校验与上游结构化输出](v4.17-json-schema-and-upstream-fields.md) | 输出不合 Schema 触发节点重试；`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 模板寻址 |
 | V4.23 | [studio 代码执行工具与工具配置页 studio 分组](v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 与可用性 |
 | V4.24 | 单租户收敛——无独立设计页，见 [设计总目录发布说明](../../docs/design/README.md#发布说明单租户收敛v424) | 删除多租户（表列/索引、Casbin 域、`?tenantId=`、`X-Tenant-ID`），`0031_drop_tenant` 不可逆 + `scripts/tenant_preflight.py` 预检；相关页面（V4.7/V4.11/V4.14 等）已按新口径改写 |
+| V4.25 | [标准技能包（zip）导入与技能配置流程](v4.25-skill-package-import.md) | Agent Skills 目录包归一、zip 预览 / 导入 / 覆盖导入、技能资源上传删除、表单补齐 license / compatibility / 运行档 |
+| V4.26 | [Skill CLI 执行（复用 studio）](v4.26-skill-cli.md) | `metadata.cli-entry` 默认入口、`skill_exec` 省略 `script`、`ExecRequest.files` 多文件运行包、shebang 入口与 fast / isolated 双档还原 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -76,5 +78,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 修改 JSON Schema 校验策略、上游 JSON 字段寻址或失败重试语义：读 V4.17。
 - 修改 studio 代码执行工具（`run_code` / `skill_exec`）或工具配置页的 studio 分组：读 V4.23。
 - 上传 / 导入标准 Skill 包（zip）、改技能配置流程或技能资源：读 V4.25。
+- 执行技能里的 CLI（多文件 helper / assets / 默认入口）：读 V4.26。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

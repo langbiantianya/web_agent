@@ -518,6 +518,74 @@ async def test_skill_exec_runs_script_in_studio_and_feeds_model(
     assert run is not None and run.status == "done", "run 未正常结束"
 
 
+async def test_skill_cli_bundle_runs_through_studio_end_to_end(
+    client: httpx.AsyncClient, llm_factory, studio: _StudioHandle
+):
+    """技能 CLI 省略 script：默认入口 + scripts/ helper + assets 数据全链路跑通。"""
+    skill_code = f"{PREFIX}-cli"
+    created = await client.post(
+        "/api/skills",
+        json={
+            "code": skill_code,
+            "description": "端到端 CLI 技能",
+            "body": "运行 scripts/main.py。",
+            "metadata": {"cli-entry": "scripts/main.py"},
+        },
+        headers=ADMIN_HEADERS,
+    )
+    assert created.status_code == 201, created.text
+    for path, body in (
+        (
+            "scripts/main.py",
+            "from helper import VALUE\n"
+            "from pathlib import Path\n"
+            "print(VALUE, Path('assets/data.txt').read_text().strip())\n",
+        ),
+        ("scripts/helper.py", "VALUE = 7\n"),
+        ("assets/data.txt", "bundle-data"),
+    ):
+        uploaded = await client.post(
+            f"/api/skills/{skill_code}/resources",
+            params={"path": path},
+            content=body.encode("utf-8"),
+            headers={**ADMIN_HEADERS, "Content-Type": "application/octet-stream"},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+    llm = await llm_factory(
+        texts=["占位", "CLI 输出是 7 bundle-data"],
+        tool_calls_plan=[
+            [
+                {
+                    "id": "call_cli_1",
+                    "name": "skill_exec",
+                    "arguments": json.dumps(
+                        {"skill": skill_code, "args": ["--flag"]},
+                        ensure_ascii=False,
+                    ),
+                }
+            ]
+        ],
+    )
+    base = len(llm.calls)
+    await _make_agent(
+        client,
+        f"{PREFIX}_agent_cli",
+        llm,
+        tools=["skill_exec"],
+        skills=[skill_code],
+    )
+    _, run_id, events = await _run_once(client, llm, f"{PREFIX}_agent_cli")
+
+    assert studio.service.exec_calls == 1
+    results = _tool_results(events)
+    assert results and results[0]["ok"] is True, results
+    assert "7 bundle-data" in results[0]["summary"], results[0]
+    tool_msgs = _tool_messages(llm, base)
+    assert tool_msgs and "7 bundle-data" in tool_msgs[0]["content"]
+    run = await _wait_run_status(run_id, {"done", "error"})
+    assert run is not None and run.status == "done"
+
+
 async def test_nonzero_exit_is_fed_back_to_model_not_a_service_error(
     client: httpx.AsyncClient, llm_factory, studio: _StudioHandle
 ):

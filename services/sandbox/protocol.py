@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,12 +47,169 @@ MAX_STDIN_CHARS = 256 * 1024
 MAX_ARGV_ITEMS = 64
 MAX_ARGV_ITEM_CHARS = 4096
 
+# 技能 CLI 附加文件的上限。与 app/core/skill_exec.py 保持一致：入口正文在
+# content 里单独受 MAX_CONTENT_CHARS 约束，这里是 scripts/、assets/ 等附加文件。
+MAX_BUNDLE_FILES = 64
+MAX_BUNDLE_BYTES = 1024 * 1024
+MAX_PATH_LEN = 255
+MAX_PATH_DEPTH = 8
+_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+_DEFAULT_ENTRY = {"python": "main.py", "bash": "main.sh", "node": "main.js"}
+
 # 控制帧的总大小上限（防 runner 自己失控）。
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 
 class FrameError(ValueError):
     """控制帧不完整 / 摘要不匹配 / 编码坏了。"""
+
+
+class BundleError(ValueError):
+    """附加文件路径非法、重复、相互冲突或超过总大小上限。"""
+
+
+def validate_bundle_path(path: str) -> str:
+    """校验随执行发送的相对文件路径。
+
+    这里不接受绝对路径、反斜杠、``.`` / ``..`` 段、空段或非法字符；
+    runner 会把这个路径直接拼到临时目录下，校验必须在落盘前完成。
+
+    Args:
+        path: 相对技能根的路径。
+
+    Returns:
+        去掉首尾空白后的路径。
+
+    Raises:
+        BundleError: 路径非法。
+    """
+    if not isinstance(path, str):
+        raise BundleError("附加文件路径必须是字符串")
+    cleaned = path.strip()
+    if not cleaned:
+        raise BundleError("附加文件路径不能为空")
+    if len(cleaned) > MAX_PATH_LEN:
+        raise BundleError(f"附加文件路径超过 {MAX_PATH_LEN} 字符")
+    if cleaned.startswith("/"):
+        raise BundleError("附加文件路径必须是相对路径")
+    if "\\" in cleaned:
+        raise BundleError("附加文件路径不能包含反斜杠")
+    if not _PATH_RE.fullmatch(cleaned):
+        raise BundleError("附加文件路径只能包含字母、数字、下划线、连字符、点与斜杠")
+    segments = cleaned.split("/")
+    if len(segments) > MAX_PATH_DEPTH:
+        raise BundleError(f"附加文件路径层数超过 {MAX_PATH_DEPTH}")
+    if any(seg in ("", ".", "..") for seg in segments):
+        raise BundleError("附加文件路径不能包含空段、. 或 ..")
+    return cleaned
+
+
+def resolve_script_path(language: str, script: str = "") -> str:
+    """返回入口脚本在临时工作目录里的相对路径。
+
+    Args:
+        language: ``python`` / ``bash`` / ``node``。
+        script: 调用方给的入口路径；为空时按语言用 ``main.<ext>``。
+
+    Returns:
+        校验并规整后的相对路径。
+
+    Raises:
+        BundleError: 语言不支持或路径非法。
+    """
+    if script:
+        return validate_bundle_path(script)
+    name = _DEFAULT_ENTRY.get(language)
+    if name is None:
+        raise BundleError(f"不支持的运行时：{language}")
+    return name
+
+
+def validate_bundle_files(files: Any) -> tuple[tuple[str, bytes], ...]:
+    """校验 ``[(path, bytes), ...]`` 形式的附加文件。
+
+    Args:
+        files: 文件列表；``None`` 视为空。
+
+    Returns:
+        规整后的元组。
+
+    Raises:
+        BundleError: 条数/总大小超限、路径非法、重复或路径冲突。
+    """
+    if files is None:
+        return ()
+    try:
+        items = list(files)
+    except TypeError as exc:
+        raise BundleError("files 必须是 (path, bytes) 列表") from exc
+    if len(items) > MAX_BUNDLE_FILES:
+        raise BundleError(f"附加文件超过 {MAX_BUNDLE_FILES} 个上限")
+    out: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    total = 0
+    for item in items:
+        if not isinstance(item, (tuple, list)) or len(item) != 2:
+            raise BundleError("files 里的每一项必须是 (path, bytes)")
+        path = validate_bundle_path(item[0])
+        content = item[1]
+        if not isinstance(content, (bytes, bytearray)):
+            raise BundleError(f"附加文件「{path}」的内容必须是字节")
+        if path in seen:
+            raise BundleError(f"附加文件路径重复：{path}")
+        seen.add(path)
+        total += len(content)
+        if total > MAX_BUNDLE_BYTES:
+            raise BundleError(f"附加文件总大小超过 {MAX_BUNDLE_BYTES} 字节上限")
+        out.append((path, bytes(content)))
+    paths = [path for path, _ in out]
+    for path in paths:
+        for other in paths:
+            if path != other and other.startswith(path + "/"):
+                raise BundleError(f"附加文件路径冲突：{path} 是目录，{other} 在其下")
+    return tuple(out)
+
+
+def validate_exec_bundle(
+    language: str, script: str, files: Any
+) -> tuple[str, tuple[tuple[str, bytes], ...]]:
+    """校验入口脚本与附加文件整体（含两者之间的冲突）。"""
+    entry = resolve_script_path(language, script)
+    normalized = validate_bundle_files(files)
+    for path, _ in normalized:
+        if path == entry or entry.startswith(path + "/") or path.startswith(entry + "/"):
+            raise BundleError(f"附加文件与入口脚本路径冲突：{path} / {entry}")
+    return entry, normalized
+
+
+def encode_bundle_files(files: Any) -> list[dict[str, str]]:
+    """把附加文件编成 JSON payload 里的形状（content 用 base64）。"""
+    return [
+        {"path": path, "content": base64.b64encode(content).decode("ascii")}
+        for path, content in validate_bundle_files(files)
+    ]
+
+
+def decode_bundle_files(raw: Any) -> tuple[tuple[str, bytes], ...]:
+    """解码 payload 里的附加文件（base64 → bytes 后再统一校验）。"""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise BundleError("files 必须是数组")
+    decoded: list[tuple[str, bytes]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise BundleError("files 里的每一项必须是对象")
+        path = item.get("path")
+        text = item.get("content")
+        if not isinstance(path, str) or not isinstance(text, str):
+            raise BundleError("files 项缺少 path 或 content")
+        try:
+            content = base64.b64decode(text, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise BundleError(f"附加文件「{path}」的 base64 非法") from exc
+        decoded.append((path, content))
+    return validate_bundle_files(decoded)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +220,7 @@ class SandboxSpec:
     script: str = ""
     language: str = "python"
     content: str = ""
+    files: tuple[tuple[str, bytes], ...] = ()
     argv: tuple[str, ...] = ()
     stdin: str = ""
     timeout_ms: int = 0
@@ -84,6 +243,7 @@ class SandboxSpec:
             "script": self.script,
             "language": self.language,
             "content": self.content,
+            "files": encode_bundle_files(self.files),
             "argv": list(self.argv),
             "stdin": self.stdin,
             "timeout_ms": self.timeout_ms,
@@ -174,6 +334,14 @@ def parse_payload(raw: bytes) -> dict[str, Any]:
     for item in argv:
         if not isinstance(item, str) or len(item) > MAX_ARGV_ITEM_CHARS:
             raise FrameError("payload 的 argv 单项非法或超长")
+    try:
+        validate_exec_bundle(
+            str(data.get("language") or "python"),
+            str(data.get("script") or ""),
+            decode_bundle_files(data.get("files")),
+        )
+    except BundleError as exc:
+        raise FrameError(str(exc)) from exc
     return data
 
 

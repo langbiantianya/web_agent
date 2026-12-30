@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from io import BytesIO
 
@@ -28,6 +29,7 @@ def test_env_is_whitelisted(monkeypatch):
     assert env["HOME"] == "/tmp/sandbox-x"
     assert env["TMPDIR"] == "/tmp/sandbox-x"
     assert env["PYTHONUNBUFFERED"] == "1"
+    assert env["PYTHONPATH"] == "/tmp/sandbox-x"
 
 
 def test_unknown_language_fails_without_spawning():
@@ -101,6 +103,38 @@ def test_python_script_runs_and_frames_parse():
     assert parsed["stdout"] == b"hello\n"
     assert parsed["stderr"] == b"warn"
     assert parsed["exit_code"] == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows 沙箱里起不了子进程")
+def test_bundle_files_run_from_skill_root():
+    """附加 helper 与 assets 在临时技能根目录还原，入口能 import / 读取。"""
+    result = runner.run_script(
+        {
+            "language": "python",
+            "script": "scripts/main.py",
+            "content": (
+                "from helper import VALUE\n"
+                "from pathlib import Path\n"
+                "print(VALUE, Path('assets/data.txt').read_text())\n"
+            ),
+            "files": [
+                {
+                    "path": "scripts/helper.py",
+                    "content": base64.b64encode(b"VALUE = 7\n").decode("ascii"),
+                },
+                {
+                    "path": "assets/data.txt",
+                    "content": base64.b64encode(b"payload").decode("ascii"),
+                },
+            ],
+            "argv": [],
+            "stdin": "",
+            "timeout_ms": 5000,
+            "limits": {"stdout_bytes": 1024, "stderr_bytes": 1024},
+        }
+    )
+    assert result["status"] == "completed", result
+    assert b"7 payload" in result["stdout"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows 沙箱里起不了子进程")

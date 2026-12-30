@@ -132,6 +132,49 @@ async def test_stdin_is_passed(stub):
     assert "来自 stdin 的内容" in resp.stdout
 
 
+async def test_skill_cli_bundle_materializes_files_and_uses_skill_root(stub):
+    """入口在 scripts/ 下、cwd 是技能根：helper import 与 assets 相对路径都能用。"""
+    resp = await _exec(
+        stub,
+        script="scripts/main.py",
+        content=(
+            "from helper import VALUE\n"
+            "from pathlib import Path\n"
+            "print(VALUE, Path('assets/data.txt').read_text())\n"
+        ),
+        files=[
+            studio_pb2.ExecFile(
+                path="scripts/helper.py", content=b"VALUE = 7\n"
+            ),
+            studio_pb2.ExecFile(path="assets/data.txt", content=b"payload"),
+        ],
+    )
+    assert resp.status == studio_pb2.EXEC_STATUS_COMPLETED
+    assert resp.exit_code == 0
+    assert "7 payload" in resp.stdout
+
+
+async def test_bundle_path_traversal_is_rejected_before_spawn(stub):
+    """附加文件路径不能穿越出临时目录。"""
+    with pytest.raises(grpc.aio.AioRpcError) as ei:
+        await _exec(
+            stub,
+            files=[studio_pb2.ExecFile(path="../escape.py", content=b"x")],
+        )
+    assert ei.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+async def test_bundle_file_cannot_shadow_entry_script(stub):
+    """files 里的路径不能与入口脚本相同。"""
+    with pytest.raises(grpc.aio.AioRpcError) as ei:
+        await _exec(
+            stub,
+            script="scripts/run.py",
+            files=[studio_pb2.ExecFile(path="scripts/run.py", content=b"x")],
+        )
+    assert ei.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
 async def test_argv_is_passed_without_shell(stub):
     """参数**直接**传给进程，不经过 shell。
 

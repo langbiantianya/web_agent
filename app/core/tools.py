@@ -241,8 +241,9 @@ async def _skill_exec(args: dict) -> str:
     里（§22.8.1）。
 
     Args:
-        args: 需含 ``skill``（技能 code）与 ``script``（``scripts/`` 下的相对路径）；
-            可选 ``args``（参数数组）、``stdin``、``timeout_ms``。
+        args: 需含 ``skill``（技能 code）；可选 ``script``（``scripts/`` 下的
+            相对路径，省略时用技能声明的默认 CLI 入口）、``args``（参数数组）、
+            ``stdin``、``timeout_ms``。
 
     Returns:
         给模型看的文本：退出码 + stdout + stderr。
@@ -260,8 +261,9 @@ async def _skill_exec(args: dict) -> str:
     script = args.get("script")
     if not isinstance(code, str) or not code.strip():
         raise ToolCallError("缺少 skill 参数（技能 code）")
-    if not isinstance(script, str) or not script.strip():
-        raise ToolCallError("缺少 script 参数（脚本相对路径，如 scripts/extract.py）")
+    if script is not None and not isinstance(script, str):
+        raise ToolCallError("script 必须是字符串")
+    script_arg = script.strip() if isinstance(script, str) else ""
 
     raw_argv = args.get("args")
     if raw_argv is not None and not isinstance(raw_argv, list):
@@ -270,14 +272,16 @@ async def _skill_exec(args: dict) -> str:
     if not isinstance(stdin, str):
         raise ToolCallError("stdin 必须是字符串")
     raw_timeout = args.get("timeout_ms")
-    if raw_timeout is not None and not isinstance(raw_timeout, int):
+    if raw_timeout is not None and (
+        not isinstance(raw_timeout, int) or isinstance(raw_timeout, bool)
+    ):
         raise ToolCallError("timeout_ms 必须是整数")
 
     async with SessionLocal() as db:
         ok, text = await exec_skill_script(
             db,
             skill=code.strip(),
-            script=script.strip(),
+            script=script_arg or None,
             argv=raw_argv,
             stdin=stdin,
             timeout_ms=raw_timeout,
@@ -492,7 +496,10 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
     "skill_exec": ToolSpec(
         name="skill_exec",
         description=(
-            "在 studio 容器里执行技能包里的脚本（scripts/ 下的文件）。"
+            "在 studio 容器里执行技能包里的 CLI/脚本（scripts/ 下的文件）。"
+            "省略 script 时运行技能声明的默认 CLI 入口（metadata.cli-entry），"
+            "并把 scripts/、assets/ 下的依赖文件一起还原到技能根目录，"
+            "入口可以 import 同目录 helper 或读取相对路径数据。"
             "脚本跑在独立的受限容器里：没有凭据、不能出网、有时间与资源上限，"
             "跑挂了也不会影响主服务。参数以数组给出，不会被 shell 解析。"
             "声明 isolated 的技能会启动一次性容器，可能额外耗时数秒；"
@@ -507,7 +514,7 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
                 },
                 "script": {
                     "type": "string",
-                    "description": "脚本相对路径，例如 scripts/extract.py",
+                    "description": "脚本相对路径，例如 scripts/extract.py；省略时执行技能声明的默认 CLI 入口（metadata.cli-entry）",
                 },
                 "args": {
                     "type": "array",
@@ -523,7 +530,7 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
                     "description": "执行时限（毫秒）。服务端还有一道更严的上限，模型改不了",
                 },
             },
-            "required": ["skill", "script"],
+            "required": ["skill"],
             "additionalProperties": False,
         },
         handler=_skill_exec,

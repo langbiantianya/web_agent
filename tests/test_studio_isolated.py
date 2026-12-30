@@ -220,6 +220,31 @@ async def test_skill_in_isolated_list_goes_isolated():
         await server.stop(grace=1)
 
 
+async def test_bundle_files_reach_isolated_runtime():
+    """技能 CLI 的附加文件必须随 ExecSpec 交给 isolated 运行时。"""
+    runtime = _FakeIsolatedRuntime()
+    service = StudioService(
+        _config(isolated_skill_codes=("iso-skill",)),
+        isolated_runtime=runtime,
+    )
+    stub, server = await _start(service)
+    try:
+        resp = await _exec(
+            stub,
+            skill="iso-skill",
+            script="scripts/main.py",
+            files=[
+                studio_pb2.ExecFile(path="scripts/helper.py", content=b"VALUE=7\n")
+            ],
+            request_id="r-bundle",
+        )
+        assert resp.status == studio_pb2.EXEC_STATUS_COMPLETED
+        assert runtime.calls[0].files == (("scripts/helper.py", b"VALUE=7\n"),)
+        assert runtime.calls[0].script == "scripts/main.py"
+    finally:
+        await server.stop(grace=1)
+
+
 async def test_other_skills_stay_on_fast():
     """没进名单的技能照常走 fast 档。"""
     service = StudioService(

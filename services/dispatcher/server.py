@@ -28,8 +28,11 @@ from services.sandbox.protocol import (
     MAX_ARGV_ITEM_CHARS,
     MAX_CONTENT_CHARS,
     MAX_STDIN_CHARS,
+    BundleError,
     SandboxResult,
     SandboxSpec,
+    decode_bundle_files,
+    validate_exec_bundle,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,6 +88,14 @@ def _validate_spec(data: dict[str, Any], config: DispatcherConfig) -> SandboxSpe
     language = str(data.get("language") or "python")
     if language not in ("python", "bash", "node"):
         raise _HttpError(400, "unknown_language", f"不支持的运行时：{language}")
+    try:
+        entry, files = validate_exec_bundle(
+            language,
+            str(data.get("script") or ""),
+            decode_bundle_files(data.get("files")),
+        )
+    except BundleError as exc:
+        raise _HttpError(400, "invalid_request", str(exc)) from exc
     stdin = data.get("stdin") or ""
     if not isinstance(stdin, str) or len(stdin) > MAX_STDIN_CHARS:
         raise _HttpError(400, "invalid_request", "stdin 非法或超长")
@@ -105,9 +116,10 @@ def _validate_spec(data: dict[str, Any], config: DispatcherConfig) -> SandboxSpe
         raise _HttpError(400, "image_unknown", f"镜像目录里没有「{image}」")
     return SandboxSpec(
         skill=str(data.get("skill") or ""),
-        script=str(data.get("script") or ""),
+        script=entry,
         language=language,
         content=content,
+        files=files,
         argv=tuple(argv),
         stdin=stdin,
         timeout_ms=timeout_ms,

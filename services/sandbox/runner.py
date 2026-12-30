@@ -23,8 +23,11 @@ from pathlib import Path
 from services.sandbox.protocol import (
     MAX_STDERR_BYTES,
     MAX_STDOUT_BYTES,
+    BundleError,
+    decode_bundle_files,
     encode_frames,
     parse_payload,
+    validate_exec_bundle,
 )
 
 # runner 读 payload 的路径；测试可以覆盖它。
@@ -192,6 +195,9 @@ def _env(tmp: str) -> dict[str, str]:
     env["TMPDIR"] = tmp
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # 技能 CLI 入口可能在 scripts/ 下；临时目录即技能根，纳入 PYTHONPATH 后
+    # ``import scripts.helper`` 也能解析（只指向本次临时目录）。
+    env["PYTHONPATH"] = tmp
     return env
 
 
@@ -341,7 +347,7 @@ def run_script(payload: dict) -> dict:
     cpu_before, _memory_before = _read_resource_usage()
     try:
         try:
-            suffix = _LANGUAGE_SUFFIX[language]
+            _LANGUAGE_SUFFIX[language]
         except KeyError:
             return {
                 "exit_code": -1,
@@ -356,7 +362,32 @@ def run_script(payload: dict) -> dict:
                 ),
                 "peak_memory_bytes": _read_resource_usage()[1],
             }
-        script_path = Path(tmp) / f"main{suffix}"
+        try:
+            entry, files = validate_exec_bundle(
+                language,
+                str(payload.get("script") or ""),
+                decode_bundle_files(payload.get("files")),
+            )
+        except BundleError as exc:
+            return {
+                "exit_code": -1,
+                "truncated": False,
+                "stdout": b"",
+                "stderr": str(exc).encode("utf-8"),
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "status": "failed",
+                "error_code": "invalid_bundle",
+                "cpu_seconds": max(0.0, _read_resource_usage()[0] - cpu_before),
+                "peak_memory_bytes": _read_resource_usage()[1],
+            }
+        # 先按相对路径还原技能 CLI 的附加文件（scripts/lib、assets/ 数据等），
+        # 再写入入口正文。临时目录就是技能根目录，子进程 cwd 也指向它。
+        for rel_path, data in files:
+            target = Path(tmp) / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        script_path = Path(tmp) / entry
+        script_path.parent.mkdir(parents=True, exist_ok=True)
         script_path.write_text(content, encoding="utf-8")
 
         cmd = [*_interpreter(language), str(script_path), *argv]

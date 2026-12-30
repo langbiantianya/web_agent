@@ -140,7 +140,7 @@ class DispatcherConfig:
     global_budget: float | None = None
     skill_budgets: tuple[tuple[str, float], ...] = ()
     version: str = "1.0.0"
-    max_body_bytes: int = 2 * 1024 * 1024
+    max_body_bytes: int = 4 * 1024 * 1024
     # 生产默认要求镜像钉到 sha256 digest；本地刚 build 的 tag 可显式关闭。
     require_digest: bool = True
 
@@ -222,6 +222,6 @@ class DispatcherConfig:
             global_budget=_env_optional_positive_float("DISPATCHER_GLOBAL_BUDGET"),
             skill_budgets=_env_float_limits("DISPATCHER_SKILL_BUDGETS"),
             version=os.environ.get("DISPATCHER_VERSION", "1.0.0").strip() or "1.0.0",
-            max_body_bytes=_env_int("DISPATCHER_MAX_BODY_BYTES", 2 * 1024 * 1024),
+            max_body_bytes=_env_int("DISPATCHER_MAX_BODY_BYTES", 4 * 1024 * 1024),
             require_digest=_env_bool("DISPATCHER_REQUIRE_DIGEST", True),
         )

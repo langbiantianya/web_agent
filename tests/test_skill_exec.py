@@ -16,6 +16,7 @@ import itertools
 import pytest
 
 from app.core.skill_exec import (
+    MAX_BUNDLE_BYTES,
     SkillExecError,
     exec_skill_script,
     format_exec_result,
@@ -126,10 +127,31 @@ def test_guess_language(path: str, expected: str):
 
 
 def test_guess_language_rejects_unknown_suffix():
-    """扩展名不认识 → 明确报错，不猜。"""
+    """扩展名不认识且没有 shebang → 明确报错，不猜。"""
     with pytest.raises(SkillExecError) as ei:
         guess_language("scripts/a.rb")
     assert "语言" in str(ei.value)
+
+
+@pytest.mark.parametrize(
+    "shebang,expected",
+    [
+        ("#!/usr/bin/env python3", "python"),
+        ("#!/usr/bin/python3.12", "python"),
+        ("#!/bin/bash", "bash"),
+        ("#!/bin/sh", "bash"),
+        ("#!/usr/bin/env node", "node"),
+    ],
+)
+def test_guess_language_uses_shebang_for_extensionless_cli(shebang, expected):
+    """无扩展名的 CLI 入口可以从 shebang 推断运行时。"""
+    assert guess_language("scripts/tool", f"{shebang}\nprint('x')\n") == expected
+
+
+def test_guess_language_rejects_unknown_shebang():
+    """shebang 指向白名单外的解释器 → 不执行。"""
+    with pytest.raises(SkillExecError):
+        guess_language("scripts/tool", "#!/usr/bin/ruby\nputs 1\n")
 
 
 # --------------------------------------------------------------- 路径校验
@@ -490,6 +512,110 @@ async def test_exec_rejects_downgraded_result(db, fake_studio):
     assert "已拒绝" in text
 
 
+async def test_exec_runs_declared_cli_and_bundles_script_assets(db, fake_studio):
+    """省略 script 时执行 metadata.cli-entry，并把 scripts/、assets/ 一起打包。"""
+    sk = await _make_skill(db, **{"cli-entry": "scripts/run.py"})
+    await skill_repo.put_resource(
+        db, sk.id, "scripts/helper.py", b"VALUE = 7\n", "text/x-python", 1
+    )
+    await skill_repo.put_resource(
+        db, sk.id, "assets/data.txt", b"payload", "text/plain", 1
+    )
+    await skill_repo.put_resource(
+        db, sk.id, "references/guide.md", b"guide", "text/markdown", 1
+    )
+    studio = fake_studio(_FakeStudio())
+    ok, _text = await exec_skill_script(
+        db, skill=sk.code, argv=["--flag"], allowed_codes={sk.code}
+    )
+    assert ok is True
+    call = studio.calls[0]
+    assert call["script"] == "scripts/run.py"
+    files = dict(call["files"])
+    assert files == {
+        "scripts/helper.py": b"VALUE = 7\n",
+        "assets/data.txt": b"payload",
+    }
+
+
+async def test_exec_without_script_needs_declared_cli_entry(db, fake_studio):
+    """既没传 script 也没声明 CLI 入口 → 明确拒绝，不发 studio。"""
+    sk = await _make_skill(db)
+    studio = fake_studio(_FakeStudio())
+    ok, text = await exec_skill_script(
+        db, skill=sk.code, allowed_codes={sk.code}
+    )
+    assert ok is False
+    assert "CLI" in text
+    assert studio.calls == []
+
+
+async def test_exec_rejects_bad_declared_cli_entry_without_calling_studio(
+    db, fake_studio
+):
+    """metadata.cli-entry 非法（不在 scripts/）→ 请求不发出去。"""
+    sk = await _make_skill(db, **{"cli-entry": "references/guide.md"})
+    studio = fake_studio(_FakeStudio())
+    ok, text = await exec_skill_script(
+        db, skill=sk.code, allowed_codes={sk.code}
+    )
+    assert ok is False
+    assert "scripts/" in text
+    assert studio.calls == []
+
+
+async def test_exec_rejects_oversized_cli_bundle_without_calling_studio(
+    db, fake_studio
+):
+    """附加文件总大小超限 → web_agent 侧拒绝，请求不发 studio。"""
+    sk = await _make_skill(db, **{"cli-entry": "scripts/run.py"})
+    await skill_repo.put_resource(
+        db,
+        sk.id,
+        "scripts/big.bin",
+        b"x" * (MAX_BUNDLE_BYTES + 1),
+        "application/octet-stream",
+        0,
+    )
+    studio = fake_studio(_FakeStudio())
+    ok, text = await exec_skill_script(
+        db, skill=sk.code, allowed_codes={sk.code}
+    )
+    assert ok is False
+    assert "总大小" in text
+    assert studio.calls == []
+
+
+async def test_exec_uses_extensionless_shebang_cli(db, fake_studio):
+    """无扩展名 CLI 入口按 shebang 选择运行时；入口正文仍随请求发送。"""
+    code = f"exec_{next(_counter)}"
+    sk = await skill_repo.create(
+        db,
+        code=code,
+        name=code,
+        description="d",
+        body="b",
+        content_hash="h",
+        metadata_={"cli-entry": "scripts/tool"},
+    )
+    await skill_repo.put_resource(
+        db,
+        sk.id,
+        "scripts/tool",
+        b"#!/usr/bin/env python3\nprint('cli')\n",
+        "text/x-python",
+        1,
+    )
+    studio = fake_studio(_FakeStudio())
+    ok, _text = await exec_skill_script(
+        db, skill=code, allowed_codes={code}
+    )
+    assert ok is True
+    call = studio.calls[0]
+    assert call["script"] == "scripts/tool"
+    assert call["language"] == "python"
+
+
 # --------------------------------------------------------------- 工具注册
 
 
@@ -514,7 +640,7 @@ def test_optional_tool_registration_toggles():
         spec = get_tool("skill_exec")
         assert spec is not None
         assert "skill_exec" in tool_names()
-        assert spec.parameters["required"] == ["skill", "script"]
+        assert spec.parameters["required"] == ["skill"]
         assert spec.parameters["additionalProperties"] is False
     finally:
         set_optional_tools_enabled(False)

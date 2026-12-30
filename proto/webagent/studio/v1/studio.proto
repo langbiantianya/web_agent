@@ -45,6 +45,14 @@ message ExecRequest {
   string image = 12;          // 镜像目录名（不是完整 ref）；空 = default
   string traceparent = 13;    // W3C Trace Context；贯穿 studio / dispatcher / sandbox
   reserved 14;  // 已删除的旧字段，禁止复用
+  repeated ExecFile files = 15; // 技能 CLI 附加文件（入口正文在 content；按相对路径落盘）
+}
+
+// 技能 CLI 的附加文件。content 是入口脚本；其余 scripts/、assets/ 资源随请求带上，
+// studio 在临时工作目录里按 path 还原后，再从技能根目录执行入口。
+message ExecFile {
+  string path = 1;     // 相对技能根的路径，如 scripts/helper.py、assets/data.json
+  bytes content = 2;   // 文件原始字节
 }
 
 message ExecResponse {

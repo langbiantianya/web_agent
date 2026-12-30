@@ -20,6 +20,7 @@ from services.studio.executor import (
     STATUS_FAILED,
     ExecOutcome,
 )
+from services.sandbox.protocol import BundleError, encode_bundle_files
 from services.studio.launcher import ExecSpec
 
 logger = logging.getLogger(__name__)
@@ -87,11 +88,16 @@ class DispatcherRuntime:
                 f"沙箱调度器地址不合法：{self.addr!r}",
                 "sandbox_unavailable",
             )
+        try:
+            bundle = encode_bundle_files(spec.files)
+        except BundleError as exc:
+            return _failed(f"技能 CLI 附加文件不合法：{exc}", "invalid_bundle")
         payload = {
             "skill": spec.skill,
             "script": spec.script,
             "language": spec.language,
             "content": spec.content,
+            "files": bundle,
             "argv": list(spec.argv),
             "stdin": spec.stdin,
             "timeout_ms": spec.timeout_ms,

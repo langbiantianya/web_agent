@@ -255,6 +255,8 @@ export interface AdminSkill {
 	version: number;
 	contentHash: string;
 	runtime: SkillRuntime;
+	/** metadata.cli-entry：skill_exec 省略 script 时执行的默认 CLI 入口。 */
+	cliEntry: string;
 	usedBy: string[];
 	/** 只有详情接口才带资源清单（列表页不带，避免 N+1）。 */
 	resources?: SkillResource[];
@@ -285,6 +287,8 @@ export interface SkillInput {
 	runtimeProfile?: string;
 	runtimeImage?: string;
 	runtimeTimeoutMs?: string;
+	/** 默认 CLI 入口（scripts/ 下的相对路径），后端映射到 metadata.cli-entry。 */
+	cliEntry?: string;
 }
 
 /** 技能包预览里的包内容（POST /admin/api/skills/import/preview）。 */
@@ -303,6 +307,7 @@ export interface SkillImportPackage {
 	/** SKILL.md 所在目录名（平铺包为空串）。 */
 	sourceDir: string;
 	runtime: SkillRuntime;
+	cliEntry: string;
 }
 
 /** 预览里「同码技能已存在」的提示。 */

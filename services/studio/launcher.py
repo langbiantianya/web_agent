@@ -53,7 +53,8 @@ class ExecSpec:
         skill: 技能 code（审计用）。
         script: 脚本相对路径（审计用）。
         language: 运行时（``python`` / ``bash`` / ``node``）。
-        content: 脚本正文。
+        content: 脚本正文（入口文件）。
+        files: 入口之外的附加文件（相对路径 → 原始字节），如 scripts/lib.py。
         argv: 参数数组。
         stdin: 标准输入。
         timeout_ms: 执行时限（毫秒）。
@@ -68,6 +69,7 @@ class ExecSpec:
     script: str = ""
     language: str = "python"
     content: str = ""
+    files: tuple[tuple[str, bytes], ...] = field(default_factory=tuple)
     argv: tuple[str, ...] = field(default_factory=tuple)
     stdin: str = ""
     timeout_ms: int = 0
@@ -176,7 +178,9 @@ class InProcessLauncher:
         """
         return await self._runner.run(
             language=spec.language,
+            script=spec.script,
             content=spec.content,
+            files=spec.files,
             argv=list(spec.argv),
             stdin=spec.stdin,
             timeout_ms=spec.timeout_ms,

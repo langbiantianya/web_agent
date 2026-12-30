@@ -15,26 +15,17 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.config.settings import settings
+from app.core.skill_cli import safe_cli_entry
 from app.core.skill_import import SkillImportError, SkillPackage
 from app.core.skill_pack import compute_content_hash, guess_mime_type, is_text_path
 from app.core.skill_risk import scan_skill_risks
-from app.core.skill_runtime import (
-    KEY_IMAGE,
-    KEY_PROFILE,
-    KEY_TIMEOUT,
-    SkillRuntimeError,
-    parse_skill_runtime,
-)
+from app.core.skill_runtime import SkillRuntimeError, parse_skill_runtime
 from app.repo.agent_repo import agent_repo
 from app.repo.skill_repo import skill_repo
 from services.admin_web.api_support import ApiError
 
 PAGE_CODE = "skills"
 COMPONENT_CODE = "skill_editor"
-
-#: 表单里运行档三项对应的 metadata 键（SKILL.md 里是扁平键，见 skill_runtime）。
-_RUNTIME_KEYS = (KEY_PROFILE, KEY_IMAGE, KEY_TIMEOUT)
-
 
 def split_tools(value: str | None) -> list[str]:
     """把库里存的逗号分隔文本拆成工具名数组。"""
@@ -102,6 +93,7 @@ def skill_payload(
         "version": row.version,
         "contentHash": row.content_hash or "",
         "runtime": runtime_dict(row.metadata_),
+        "cliEntry": safe_cli_entry(row.metadata_),
         "usedBy": list(used_by or []),
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
@@ -139,51 +131,6 @@ def field_errors(exc: Exception) -> dict[str, str]:
             errors.setdefault(name, kind if known else (item.get("msg") or "invalid_value"))
         return errors
     return {"body": str(exc)}
-
-
-def runtime_metadata(body: dict[str, Any], existing: dict | None) -> dict | None:
-    """读表单里的运行档三项，校验后并回 metadata；一项都没传时返回 None（= 不动）。
-
-    值本身没有逻辑可写：档位只有 fast / isolated，image 只对 isolated 有意义，
-    timeout 是毫秒整数且在 skill_runtime 给的范围里——最后一步仍交给
-    parse_skill_runtime 兜底，免得两处规则漂移。
-    """
-    if not any(key in body for key in ("runtimeProfile", "runtimeImage", "runtimeTimeoutMs")):
-        return None
-    profile = str(body.get("runtimeProfile") or "fast").strip().lower()
-    image = str(body.get("runtimeImage") or "").strip()
-    raw_timeout = str(body.get("runtimeTimeoutMs") or "").strip()
-    errors: dict[str, str] = {}
-    if profile not in ("fast", "isolated"):
-        errors["runtimeProfile"] = "invalid_value"
-    if image and profile != "isolated":
-        errors["runtimeImage"] = "invalid_value"
-    timeout_ms: int | None = None
-    if raw_timeout:
-        try:
-            timeout_ms = int(raw_timeout)
-        except ValueError:
-            errors["runtimeTimeoutMs"] = "int_parsing"
-    if errors:
-        raise ApiError(
-            "invalid_input", "运行档声明不合法", status_code=400, field_errors=errors
-        )
-    merged = {k: v for k, v in (existing or {}).items() if k not in _RUNTIME_KEYS}
-    merged[KEY_PROFILE] = profile
-    if image:
-        merged[KEY_IMAGE] = image
-    if timeout_ms is not None:
-        merged[KEY_TIMEOUT] = str(timeout_ms)
-    try:
-        parse_skill_runtime(merged)
-    except SkillRuntimeError as exc:
-        raise ApiError(
-            "invalid_input",
-            f"运行档声明不合法：{exc}",
-            status_code=400,
-            field_errors={"runtimeTimeoutMs": "invalid_value"},
-        ) from exc
-    return merged
 
 
 async def snapshot(db: Any, skill: Any, author: str, note: str) -> None:
@@ -307,6 +254,7 @@ def preview_payload(package: SkillPackage) -> dict[str, Any]:
             "totalResourceBytes": sum(len(content) for _, content in package.resources),
             "sourceDir": package.source_dir,
             "runtime": runtime_dict(frontmatter.metadata),
+            "cliEntry": safe_cli_entry(frontmatter.metadata),
         },
         "warnings": scan_skill_risks(package.body, package.resources),
     }

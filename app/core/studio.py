@@ -420,6 +420,7 @@ class StudioClient:
         script: str,
         language: str,
         content: str,
+        files: list[tuple[str, bytes]] | None = None,
         argv: list[str] | None = None,
         stdin: str = "",
         timeout_ms: int | None = None,
@@ -435,7 +436,8 @@ class StudioClient:
             skill: 技能 code（审计用）。
             script: 相对技能根的脚本路径（审计用）。
             language: ``python`` / ``bash`` / ``node``。
-            content: 脚本正文。
+            content: 入口脚本正文。
+            files: 入口之外的附加文件（技能 CLI 的 helper / 数据）。
             argv: 传给脚本的参数。**绝不拼成 shell 字符串**（skill-service §9.1）。
             stdin: 标准输入（文本）。
             timeout_ms: 执行时限（毫秒）；超过配置上限会被压到上限。
@@ -458,11 +460,16 @@ class StudioClient:
         deadline = timeout / 1000.0 + DEADLINE_GRACE_SEC
         stub = await self._get_stub()
         ctx = current_exec_context()
+        pb_files = [
+            studio_pb2.ExecFile(path=path, content=bytes(data))
+            for path, data in (files or [])
+        ]
         request = studio_pb2.ExecRequest(
             skill=skill,
             script=script,
             language=language,
             content=content,
+            files=pb_files,
             argv=list(argv or []),
             stdin=stdin,
             timeout_ms=timeout,
