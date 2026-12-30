@@ -172,13 +172,36 @@ async def test_execute_tool_missing_arguments_are_reported(db):
 
 
 async def test_skill_read_returns_bound_body(db):
-    """按需读取已绑定技能的正文。"""
+    """按需读取已绑定技能：正文包在 <skill_content> 里（规范的结构化包裹）。"""
     from app.core.skill_reader import read_skill_body
 
     sk = await _make_skill(db)
     ok, text = await read_skill_body(db, sk.code, {sk.code}, 4000)
     assert ok is True
-    assert text == "b"
+    assert f'<skill_content name="{sk.code}">' in text
+    assert "\nb\n" in text
+    assert text.rstrip().endswith("</skill_content>")
+
+
+async def test_skill_read_lists_resources_without_loading_them(db):
+    """激活结果列出随包资源（规范：列出但不预先读取），模型据此找到要跑的脚本。"""
+    from app.core.skill_reader import read_skill_body
+
+    sk = await _make_skill(db)
+    await skill_repo.put_resource(
+        db, sk.id, "scripts/extract.py", b"print('SCRIPT-BODY-MARKER')\n", "text/x-python", 1
+    )
+    await skill_repo.put_resource(
+        db, sk.id, "references/guide.md", b"# GUIDE-BODY-MARKER", "text/markdown", 1
+    )
+    ok, text = await read_skill_body(db, sk.code, {sk.code}, 4000)
+    assert ok is True
+    assert "<skill_resources>" in text
+    assert "<file>scripts/extract.py</file>" in text
+    assert "<file>references/guide.md</file>" in text
+    # 只列名字，不把资源正文塞进上下文
+    assert "SCRIPT-BODY-MARKER" not in text
+    assert "GUIDE-BODY-MARKER" not in text
 
 
 async def test_skill_read_rejects_unbound_before_lookup(db):

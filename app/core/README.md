@@ -58,8 +58,11 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
   本地任务并把取消传回远端（MCP 请求 / studio 调用），但远端是否真的停下不保证，所以
   回灌文案是「已放弃等待，远端可能仍在执行」。
 - `skill_resource` 从数据库读取技能资源；`skill_exec` 通过 gRPC 调用独立 studio，主进程不执行技能脚本。
-  V4.26 起可省略 `script` 执行 `metadata.cli-entry` 默认 CLI 入口，并把 `scripts/`、`assets/`
-  资源作为 `ExecRequest.files` 交给 studio 在临时技能根目录还原（多文件 helper import 可用）。
+  `script` 是 SKILL.md 正文里写的相对技能根路径（如 `scripts/extract.py`，见 `skill_exec.py`），
+  `scripts/`、`assets/` 资源作为 `ExecRequest.files` 交给 studio 在临时技能根目录还原（多文件 helper import 可用，V4.26）。
+- `skill_pack.py` 按 Agent Skills 规范解析 SKILL.md（`normalize_skill_name` / `split_allowed_tools`，V4.27）；
+  `skill_reader.format_skill_content` 把正文与资源清单包成 `<skill_content>`（V4.27）；`skill_context.py`
+  的 progressive 模式注入 `<available_skills>` 目录。
 - `run_code`（V4.23）让模型现场写代码（python / bash / node）交给同一个 studio 跑；与 `skill_exec` 同属可选工具，studio 不可用就不注册。
 - MCP 支持 stdio 与 Streamable HTTP，工具名格式为 `mcp__<server>__<tool>`；同时支持
   resources、resource templates、prompts 和工具目录变更通知。

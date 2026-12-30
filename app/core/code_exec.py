@@ -50,9 +50,10 @@ SCRIPT_NAME_BY_LANGUAGE: dict[str, str] = {
     "node": "code.js",
 }
 
-#: 请求里的 ``skill`` 标签（审计用）。带括号是**刻意**的：技能的 code 正则是
-#: ``^[a-z0-9]+(-[a-z0-9]+)*$``，这个标签永远不可能撞上真实技能——撞上就会被
-#: studio 的 ``isolated_skill_codes`` 覆盖表误升级成 isolated 档。
+#: 请求里的 ``skill`` 标签（审计用）。带括号是**刻意**的：技能的 name / code
+#: 只允许字母、数字与连字符（含 Unicode，见 skill_pack.normalize_skill_name），
+#: 这个带括号的标签永远不可能撞上真实技能——撞上就会被 studio 的
+#: ``isolated_skill_codes`` 覆盖表误升级成 isolated 档。
 INLINE_SKILL_LABEL = "(run_code)"
 
 #: 固定请求的档位：见模块开头「为什么只有 fast 档」。

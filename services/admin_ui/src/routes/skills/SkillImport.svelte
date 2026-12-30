@@ -134,12 +134,6 @@
 					<dt class="text-xs text-ink-muted">{t(locale, 'skills.field.description')}</dt>
 					<dd>{preview.package.description}</dd>
 				</div>
-				{#if preview.package.cliEntry}
-					<div class="md:col-span-2">
-						<dt class="text-xs text-ink-muted">{t(locale, 'skills.field.cliEntry')}</dt>
-						<dd class="font-mono text-xs">{preview.package.cliEntry}</dd>
-					</div>
-				{/if}
 				{#if preview.package.license}
 					<div>
 						<dt class="text-xs text-ink-muted">{t(locale, 'skills.field.license')}</dt>

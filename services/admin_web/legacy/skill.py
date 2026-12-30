@@ -400,7 +400,9 @@ async def export_skill(
     if format == "md":
         return Response(content=skill_md, media_type="text/markdown; charset=utf-8")
     rows = await skill_repo.list_resources(db, skill.id)
-    data = build_skill_md_zip(skill_md, [(r.path, r.content) for r in rows])
+    data = build_skill_md_zip(
+        skill_md, [(r.path, r.content) for r in rows], name=skill.code
+    )
     return Response(
         content=data,
         media_type="application/zip",
@@ -771,7 +773,7 @@ async def import_skill_entries(
     skill_md: bytes | None = None
     resources: list[tuple[str, bytes]] = []
     for path, content in entries:
-        if path == SKILL_MD_NAME:
+        if path.lower() == SKILL_MD_NAME.lower():
             skill_md = content
         else:
             resources.append((path, content))

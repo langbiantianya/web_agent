@@ -521,15 +521,14 @@ async def test_skill_exec_runs_script_in_studio_and_feeds_model(
 async def test_skill_cli_bundle_runs_through_studio_end_to_end(
     client: httpx.AsyncClient, llm_factory, studio: _StudioHandle
 ):
-    """技能 CLI 省略 script：默认入口 + scripts/ helper + assets 数据全链路跑通。"""
+    """按规范执行 scripts/ 下的跨文件脚本：helper import + assets 数据全链路跑通。"""
     skill_code = f"{PREFIX}-cli"
     created = await client.post(
         "/api/skills",
         json={
             "code": skill_code,
             "description": "端到端 CLI 技能",
-            "body": "运行 scripts/main.py。",
-            "metadata": {"cli-entry": "scripts/main.py"},
+            "body": "运行 `python3 scripts/main.py`。",
         },
         headers=ADMIN_HEADERS,
     )
@@ -559,7 +558,11 @@ async def test_skill_cli_bundle_runs_through_studio_end_to_end(
                     "id": "call_cli_1",
                     "name": "skill_exec",
                     "arguments": json.dumps(
-                        {"skill": skill_code, "args": ["--flag"]},
+                        {
+                            "skill": skill_code,
+                            "script": "scripts/main.py",
+                            "args": ["--flag"],
+                        },
                         ensure_ascii=False,
                     ),
                 }

@@ -21,6 +21,7 @@ Agent Skills 规范把技能定义成一个**目录**：``<skill-name>/SKILL.md`
 from __future__ import annotations
 
 import io
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -191,7 +192,13 @@ def _normalize_layout(
         SkillImportError: 没有 SKILL.md、有多个 SKILL.md，或技能目录之外还
             混着别的文件。
     """
-    hits = [name for name, _ in entries if name.rsplit("/", 1)[-1] == SKILL_MD_NAME]
+    # 参考实现 skills-ref 的 find_skill_md 同时认 SKILL.md 与 skill.md
+    # （macOS / Windows 上大小写不敏感的文件系统里很常见），这里同样两种都收。
+    hits = [
+        name
+        for name, _ in entries
+        if name.rsplit("/", 1)[-1].lower() == SKILL_MD_NAME.lower()
+    ]
     if not hits:
         raise SkillImportError(
             f"包里没有 {SKILL_MD_NAME}（标准技能包是 <目录名>/{SKILL_MD_NAME}，"
@@ -242,7 +249,7 @@ def parse_skill_package(entries: list[tuple[str, bytes]]) -> SkillPackage:
     skill_md: bytes | None = None
     resources: list[tuple[str, bytes]] = []
     for name, content in normalized:
-        if name == SKILL_MD_NAME:
+        if name.lower() == SKILL_MD_NAME.lower():
             skill_md = content
         else:
             resources.append((name, content))
@@ -254,7 +261,7 @@ def parse_skill_package(entries: list[tuple[str, bytes]]) -> SkillPackage:
         raise SkillImportError(f"{SKILL_MD_NAME} 不是合法的 UTF-8 文本") from exc
     except SkillPackError as exc:
         raise SkillImportError(f"{SKILL_MD_NAME} 解析失败：{exc}") from exc
-    if root_name and root_name != parsed.frontmatter.name:
+    if root_name and unicodedata.normalize("NFKC", root_name) != parsed.frontmatter.name:
         raise SkillImportError(
             f"技能目录名「{root_name}」与 {SKILL_MD_NAME} 的 name"
             f"「{parsed.frontmatter.name}」不一致（Agent Skills 规范要求 name 等于目录名）"
@@ -276,19 +283,28 @@ def parse_skill_package(entries: list[tuple[str, bytes]]) -> SkillPackage:
     )
 
 
-def build_skill_md_zip(skill_md: str, resources: list[tuple[str, bytes]]) -> bytes:
+def build_skill_md_zip(
+    skill_md: str, resources: list[tuple[str, bytes]], name: str = ""
+) -> bytes:
     """把 SKILL.md 与资源打成 zip（导出的逆运算）。
+
+    规范里一个技能是一个**目录**（``<name>/SKILL.md`` + 可选资源），所以导出
+    默认按这个标准目录布局打：解压出来就是一个能直接交给别的客户端、也能过
+    ``skills-ref validate`` 的技能目录。``name`` 为空时退回平铺布局（历史行为，
+    只有测试与旧调用方会用到）。
 
     Args:
         skill_md: SKILL.md 原文。
         resources: ``[(path, content), ...]``。
+        name: 技能名（= 目录名），规范要求它等于 frontmatter 的 name。
 
     Returns:
         zip 字节。
     """
+    prefix = f"{name}/" if name else ""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(SKILL_MD_NAME, skill_md)
+        zf.writestr(prefix + SKILL_MD_NAME, skill_md)
         for path, content in resources:
-            zf.writestr(path, content)
+            zf.writestr(prefix + path, content)
     return buf.getvalue()

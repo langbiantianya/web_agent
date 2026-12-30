@@ -89,10 +89,17 @@ def test_too_many_entries_rejected():
         extract_zip_safely(buf.getvalue())
 
 
-def test_invalid_path_charset_rejected():
-    """带空格的路径一律拒——资源路径的字符集白名单不松口。"""
-    with pytest.raises(SkillImportError):
-        extract_zip_safely(_zip({"references/a b.md": b"x"}))
+def test_unicode_and_space_paths_accepted():
+    """规范不限制文件名：中文、空格、括号都能进（V4.27 放开 ASCII 白名单）。"""
+    entries = extract_zip_safely(_zip({"references/常见问题 说明 (v2).md": b"x"}))
+    assert entries == [("references/常见问题 说明 (v2).md", b"x")]
+
+
+def test_windows_reserved_chars_rejected():
+    """Windows 保留字符、控制字符仍然拒——那是路径安全问题。"""
+    for bad in ("references/a:b.md", "references/a?.md", "references/a\x01.md"):
+        with pytest.raises(SkillImportError):
+            extract_zip_safely(_zip({bad: b"x"}))
 
 
 # ------------------------------------------------------------- 包组装
@@ -137,6 +144,20 @@ def test_build_zip_roundtrip():
     assert dict(entries)[SKILL_MD_NAME].startswith(b"---")
     package = parse_skill_package(entries)
     assert package.frontmatter.name == "demo"
+    assert package.resources == resources
+
+
+def test_build_zip_uses_standard_directory_layout():
+    """带 name 导出 = 规范的标准技能目录包：<name>/SKILL.md + <name>/资源。"""
+    resources = [("references/a.md", "引用".encode())]
+    data = build_skill_md_zip(
+        "---\nname: demo\ndescription: d\n---\n正文\n", resources, name="demo"
+    )
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = sorted(zf.namelist())
+    assert names == ["demo/SKILL.md", "demo/references/a.md"]
+    package = parse_skill_package(extract_zip_safely(data))
+    assert package.source_dir == "demo"
     assert package.resources == resources
 
 
@@ -243,6 +264,17 @@ def test_body_over_limit_rejected():
     entries = [("SKILL.md", _skill_md("demo", body="x" * 20_001))]
     with pytest.raises(SkillImportError, match="正文"):
         parse_skill_package(entries)
+
+
+def test_lowercase_skill_md_accepted():
+    """参考实现 find_skill_md 同时认 SKILL.md 与 skill.md（大小写不敏感文件系统）。"""
+    entries = extract_zip_safely(
+        _zip({"demo/skill.md": _skill_md("demo"), "demo/references/a.md": b"x"})
+    )
+    package = parse_skill_package(entries)
+    assert package.frontmatter.name == "demo"
+    assert package.source_dir == "demo"
+    assert package.resources == [("references/a.md", b"x")]
 
 
 def test_flat_package_still_supported():

@@ -503,8 +503,9 @@ async def test_export_import_roundtrip(client):
     )
     exported2 = await client.get("/api/skills/rt/export")
     entries = _read_zip(exported2.content)
-    assert "SKILL.md" in entries
-    assert entries["references/a.md"] == "引用内容".encode()
+    # 导出是规范的标准技能目录包：<name>/SKILL.md + <name>/资源（V4.27）
+    assert "rt/SKILL.md" in entries
+    assert entries["rt/references/a.md"] == "引用内容".encode()
 
 
 def _read_zip(data: bytes) -> dict[str, bytes]:

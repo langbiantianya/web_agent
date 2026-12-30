@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import html
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 
@@ -96,27 +97,38 @@ def _build_eager(
 def _build_progressive(
     skills: list[SkillPrompt], budget: int, max_count: int
 ) -> SkillPromptPlan:
-    """现代 Agent Skills 做法：只注入目录，正文按需读取。"""
+    """Agent Skills 规范的渐进披露：只注入目录（name + description），正文按需读。
+
+    目录用规范参考实现 ``skills-ref to-prompt`` 的 ``<available_skills>`` XML
+    形状（``<name>`` / ``<description>``），前面只加一段中文引导。
+    """
     lines = [
         "【可用技能】",
         (
-            "以下技能已绑定，但正文尚未加载。需要时先调用 skill_read 工具读取"
-            "完整说明，再按说明执行；技能正文提到 references/ 资源时用 "
-            "skill_resource 按需读取。"
+            "以下技能已绑定，但正文尚未加载。需要时先调用 skill_read 工具读取完整说明"
+            "（会一并列出 scripts/、references/、assets/ 资源清单），再按说明执行："
+            "scripts/ 下的脚本用 skill_exec，其他资源用 skill_resource 按需读取。"
         ),
+        "<available_skills>",
     ]
     skipped: list[tuple[str, str]] = []
     codes: list[str] = []
     used = 0
-    # 目录头本身也计入预算，避免「目录头 + 一条超大描述」突破上限。
-    header_cost = sum(len(line) for line in lines)
+    # 目录头尾本身也计入预算，避免「目录 + 一条超大描述」突破上限。
+    header_cost = sum(len(line) for line in lines) + len("</available_skills>")
     for index, skill in enumerate(skills):
         if index >= max_count:
             skipped.append((skill.code, f"超过注入技能数上限（{max_count}）"))
             continue
-        description = (skill.description or "").strip().replace("\n", " ")
-        suffix = f"：{description}" if description else ""
-        entry = f"- {skill.code}（{skill.name}）{suffix}"
+        description = " ".join((skill.description or "").split())
+        entry = "\n".join(
+            [
+                "<skill>",
+                f"<name>{html.escape(skill.code)}</name>",
+                f"<description>{html.escape(description)}</description>",
+                "</skill>",
+            ]
+        )
         entry_cost = len(entry)
         if used + header_cost + entry_cost > budget:
             skipped.append((skill.code, f"超过提示词预算（{budget} 字符）"))
@@ -124,7 +136,10 @@ def _build_progressive(
         used += entry_cost
         lines.append(entry)
         codes.append(skill.code)
-    messages = [{"role": "system", "content": "\n".join(lines)}] if codes else []
+    messages: list[dict] = []
+    if codes:
+        lines.append("</available_skills>")
+        messages = [{"role": "system", "content": "\n".join(lines)}]
     return SkillPromptPlan(messages=messages, skipped=skipped, codes=codes)
 
 

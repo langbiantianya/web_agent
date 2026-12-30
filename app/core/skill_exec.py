@@ -35,7 +35,6 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
-from app.core.skill_cli import SkillCliError, parse_cli_entry
 from app.core.skill_paths import SkillPathError, validate_resource_path
 from app.core.skill_runtime import (
     REQUIRED_ISOLATED_STUDIO_VERSION,
@@ -379,7 +378,7 @@ async def exec_skill_script(
     Args:
         db: 数据库会话。
         skill: 技能 code。
-        script: 脚本相对路径；省略时执行技能 metadata 声明的默认 CLI 入口。
+        script: 脚本相对路径，与 SKILL.md 正文里写的路径一致（如 ``scripts/extract.py``）。
         argv: 传给脚本的参数。
         stdin: 标准输入（文本）。
         timeout_ms: 执行时限（毫秒）；超过上限会被服务端压到上限。
@@ -402,15 +401,15 @@ async def exec_skill_script(
         skill_row = await skill_repo.get_by_code(db, skill)
         if skill_row is None or not bool(skill_row.enabled):
             raise SkillExecError(f"技能「{skill}」不存在或已停用。")
-        chosen = script
-        if chosen is None or (isinstance(chosen, str) and not chosen.strip()):
-            chosen = parse_cli_entry(skill_row.metadata_)
-            if not chosen:
-                raise SkillExecError(
-                    f"技能「{skill}」没有声明默认 CLI 入口（metadata.cli-entry），"
-                    "请指定 script（例如 scripts/main.py）。"
-                )
-        cleaned_path = validate_script_path(chosen)
+        # 规范里「跑哪个脚本」由 SKILL.md 正文写明（相对技能根的路径，例如
+        # scripts/extract.py），模型读完正文后把同一个相对路径传给 skill_exec。
+        # 这里不再有别的「默认入口」约定。
+        if not isinstance(script, str) or not script.strip():
+            raise SkillExecError(
+                "缺少 script 参数：请按 SKILL.md 里写的相对路径指定要执行的脚本"
+                "（例如 scripts/extract.py）。"
+            )
+        cleaned_path = validate_script_path(script)
         clean_argv = validate_argv(argv)
         if len(stdin) > MAX_STDIN_CHARS:
             raise SkillExecError(f"stdin 超过 {MAX_STDIN_CHARS} 字符上限")
@@ -422,7 +421,7 @@ async def exec_skill_script(
         )
         language = guess_language(cleaned_path, content)
         runtime = runtime_from_skill(skill_row)
-    except (SkillExecError, SkillRuntimeError, SkillCliError) as exc:
+    except (SkillExecError, SkillRuntimeError) as exc:
         return False, f"错误：{exc}"
 
     health = client.health_info

@@ -239,7 +239,6 @@ export type MessageKey =
 	| 'skills.field.runtimeProfile'
 	| 'skills.field.runtimeImage'
 	| 'skills.field.runtimeTimeoutMs'
-	| 'skills.field.cliEntry'
 	| 'skills.runtime.fast'
 	| 'skills.runtime.isolated'
 	| 'skills.section.basic'
@@ -270,8 +269,6 @@ export type MessageKey =
 	| 'skills.example.runtimeImage'
 	| 'skills.help.runtimeTimeoutMs'
 	| 'skills.example.runtimeTimeoutMs'
-	| 'skills.help.cliEntry'
-	| 'skills.example.cliEntry'
 	| 'skills.help.status'
 	| 'skills.help.enabled'
 	| 'skills.example.enabled'
@@ -726,7 +723,6 @@ const EN: Record<MessageKey, string> = {
 	'skills.field.runtimeProfile': 'Runtime profile',
 	'skills.field.runtimeImage': 'Sandbox image',
 	'skills.field.runtimeTimeoutMs': 'Script timeout (ms)',
-	'skills.field.cliEntry': 'Default CLI entry',
 	'skills.runtime.fast': 'fast (shared studio)',
 	'skills.runtime.isolated': 'isolated (sandbox)',
 	'skills.section.basic': 'Basic info',
@@ -747,9 +743,9 @@ const EN: Record<MessageKey, string> = {
 	'skills.example.license': 'e.g. Apache-2.0',
 	'skills.help.compatibility': 'Optional compatibility note, e.g. which environment the skill expects.',
 	'skills.example.compatibility': 'e.g. Requires Python 3.12 and pandas',
-	'skills.help.body': 'The instructions the model follows. Mention resource paths (references/...) so the model knows what to read.',
+	'skills.help.body': 'The instructions the model follows. Write the relative paths (references/..., scripts/...) explicitly: skill_read lists the bundled files, and skill_exec runs a scripts/ file by the same relative path written here.',
 	'skills.example.body': 'e.g. 1. Read references/checklist.md first. 2. Run scripts/extract.py on the uploaded file.',
-	'skills.help.allowedTools': 'The experimental allowed-tools field from the spec (space or comma separated). It is a declaration only: the tools the model may call still come from the agent tool list.',
+	'skills.help.allowedTools': 'The experimental allowed-tools field from the Agent Skills spec: space-separated tool patterns such as Bash(git:*) Read. It is a declaration only: the tools the model may call still come from the agent tool list.',
 	'skills.example.allowedTools': 'e.g. Bash(git:*) Read',
 	'skills.help.runtimeProfile': 'fast uses the shared studio runtime; isolated runs scripts in a sandbox (studio has to support it).',
 	'skills.example.runtimeProfile': 'e.g. isolated when scripts install third-party packages',
@@ -757,8 +753,6 @@ const EN: Record<MessageKey, string> = {
 	'skills.example.runtimeImage': 'e.g. ml-py311',
 	'skills.help.runtimeTimeoutMs': 'How long a script may run, in milliseconds (1000 to 600000). Leave empty for the studio default.',
 	'skills.example.runtimeTimeoutMs': 'e.g. 60000',
-	'skills.help.cliEntry': 'metadata.cli-entry in SKILL.md. skill_exec runs this entry when script is omitted. Point to a file under scripts/ (.py/.sh/.js, or an extensionless script with a python/bash/node shebang).',
-	'skills.example.cliEntry': 'e.g. scripts/main.py',
 	'skills.help.status': 'Published skills can be bound to agents and injected into prompts; drafts stay out of prompts.',
 	'skills.help.enabled': 'Disabled skills are skipped even when an agent binds them.',
 	'skills.example.enabled': 'e.g. turn it off while the body is still being drafted',
@@ -1323,7 +1317,6 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.field.runtimeProfile': '运行档',
 	'skills.field.runtimeImage': '沙箱镜像',
 	'skills.field.runtimeTimeoutMs': '脚本超时（毫秒）',
-	'skills.field.cliEntry': '默认 CLI 入口',
 	'skills.runtime.fast': 'fast（共享 studio）',
 	'skills.runtime.isolated': 'isolated（强隔离沙箱）',
 	'skills.section.basic': '基本信息',
@@ -1344,9 +1337,9 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.example.license': '例：Apache-2.0',
 	'skills.help.compatibility': '可选的兼容性说明，例如这个技能需要什么运行环境。',
 	'skills.example.compatibility': '例：需要 Python 3.12 与 pandas',
-	'skills.help.body': '模型照着做的说明。正文里直接写上资源路径（references/…），模型才知道去哪儿读。',
+	'skills.help.body': '模型照着做的说明。把相对路径写清楚（references/…、scripts/…）：skill_read 会列出随包资源清单，skill_exec 按正文里写的同一个相对路径执行 scripts/ 下的脚本。',
 	'skills.example.body': '例：1. 先读 references/checklist.md；2. 对上传的文件运行 scripts/extract.py。',
-	'skills.help.allowedTools': '规范里实验性的 allowed-tools 字段（空格或逗号分隔）。它只是声明，模型能调用的工具仍由智能体绑定的工具决定。',
+	'skills.help.allowedTools': 'Agent Skills 规范里实验性的 allowed-tools 字段：空格分隔的工具模式，如 Bash(git:*) Read。它只是声明，模型能调用的工具仍由智能体绑定的工具决定。',
 	'skills.example.allowedTools': '例：Bash(git:*) Read',
 	'skills.help.runtimeProfile': 'fast 用共享 studio 运行时；isolated 会为脚本起沙箱（需要 studio 支持）。',
 	'skills.example.runtimeProfile': '例：脚本要装第三方依赖时选 isolated',
@@ -1354,8 +1347,6 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.example.runtimeImage': '例：ml-py311',
 	'skills.help.runtimeTimeoutMs': '脚本最长能跑多久，单位毫秒（1000–600000）；留空用 studio 默认值。',
 	'skills.example.runtimeTimeoutMs': '例：60000',
-	'skills.help.cliEntry': 'SKILL.md 的 metadata.cli-entry。skill_exec 省略 script 时执行它；填 scripts/ 下的入口文件（支持 .py/.sh/.js 或带 python/bash/node shebang 的无扩展名脚本）。',
-	'skills.example.cliEntry': '例：scripts/main.py',
 	'skills.help.status': '已发布的技能才能绑定到智能体并注入提示词；草稿不参与注入。',
 	'skills.help.enabled': '停用的技能即使被绑定也不会生效。',
 	'skills.example.enabled': '例：正文还没写完时先停用',

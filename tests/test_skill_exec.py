@@ -512,9 +512,13 @@ async def test_exec_rejects_downgraded_result(db, fake_studio):
     assert "已拒绝" in text
 
 
-async def test_exec_runs_declared_cli_and_bundles_script_assets(db, fake_studio):
-    """省略 script 时执行 metadata.cli-entry，并把 scripts/、assets/ 一起打包。"""
-    sk = await _make_skill(db, **{"cli-entry": "scripts/run.py"})
+async def test_exec_bundles_scripts_and_assets_with_entry(db, fake_studio):
+    """按规范执行 scripts/ 下的脚本，并把 scripts/、assets/ 一起打包。
+
+    入口正文在 content 里单独发送，不重复放进 files；references/ 文档不随
+    每次执行传送（模型需要时用 skill_resource 读）。
+    """
+    sk = await _make_skill(db)
     await skill_repo.put_resource(
         db, sk.id, "scripts/helper.py", b"VALUE = 7\n", "text/x-python", 1
     )
@@ -526,7 +530,11 @@ async def test_exec_runs_declared_cli_and_bundles_script_assets(db, fake_studio)
     )
     studio = fake_studio(_FakeStudio())
     ok, _text = await exec_skill_script(
-        db, skill=sk.code, argv=["--flag"], allowed_codes={sk.code}
+        db,
+        skill=sk.code,
+        script="scripts/run.py",
+        argv=["--flag"],
+        allowed_codes={sk.code},
     )
     assert ok is True
     call = studio.calls[0]
@@ -538,37 +546,25 @@ async def test_exec_runs_declared_cli_and_bundles_script_assets(db, fake_studio)
     }
 
 
-async def test_exec_without_script_needs_declared_cli_entry(db, fake_studio):
-    """既没传 script 也没声明 CLI 入口 → 明确拒绝，不发 studio。"""
+async def test_exec_without_script_is_rejected_without_calling_studio(db, fake_studio):
+    """没传 script → 明确拒绝，不发 studio。
+
+    规范里「跑哪个脚本」由 SKILL.md 正文写明（相对技能根的路径），没有别的
+    默认入口约定。
+    """
     sk = await _make_skill(db)
     studio = fake_studio(_FakeStudio())
     ok, text = await exec_skill_script(
         db, skill=sk.code, allowed_codes={sk.code}
     )
     assert ok is False
-    assert "CLI" in text
+    assert "script" in text
     assert studio.calls == []
 
 
-async def test_exec_rejects_bad_declared_cli_entry_without_calling_studio(
-    db, fake_studio
-):
-    """metadata.cli-entry 非法（不在 scripts/）→ 请求不发出去。"""
-    sk = await _make_skill(db, **{"cli-entry": "references/guide.md"})
-    studio = fake_studio(_FakeStudio())
-    ok, text = await exec_skill_script(
-        db, skill=sk.code, allowed_codes={sk.code}
-    )
-    assert ok is False
-    assert "scripts/" in text
-    assert studio.calls == []
-
-
-async def test_exec_rejects_oversized_cli_bundle_without_calling_studio(
-    db, fake_studio
-):
+async def test_exec_rejects_oversized_bundle_without_calling_studio(db, fake_studio):
     """附加文件总大小超限 → web_agent 侧拒绝，请求不发 studio。"""
-    sk = await _make_skill(db, **{"cli-entry": "scripts/run.py"})
+    sk = await _make_skill(db)
     await skill_repo.put_resource(
         db,
         sk.id,
@@ -579,7 +575,7 @@ async def test_exec_rejects_oversized_cli_bundle_without_calling_studio(
     )
     studio = fake_studio(_FakeStudio())
     ok, text = await exec_skill_script(
-        db, skill=sk.code, allowed_codes={sk.code}
+        db, skill=sk.code, script="scripts/run.py", allowed_codes={sk.code}
     )
     assert ok is False
     assert "总大小" in text
@@ -587,7 +583,7 @@ async def test_exec_rejects_oversized_cli_bundle_without_calling_studio(
 
 
 async def test_exec_uses_extensionless_shebang_cli(db, fake_studio):
-    """无扩展名 CLI 入口按 shebang 选择运行时；入口正文仍随请求发送。"""
+    """无扩展名脚本按 shebang 选择运行时；入口正文仍随请求发送。"""
     code = f"exec_{next(_counter)}"
     sk = await skill_repo.create(
         db,
@@ -596,7 +592,6 @@ async def test_exec_uses_extensionless_shebang_cli(db, fake_studio):
         description="d",
         body="b",
         content_hash="h",
-        metadata_={"cli-entry": "scripts/tool"},
     )
     await skill_repo.put_resource(
         db,
@@ -608,7 +603,7 @@ async def test_exec_uses_extensionless_shebang_cli(db, fake_studio):
     )
     studio = fake_studio(_FakeStudio())
     ok, _text = await exec_skill_script(
-        db, skill=code, allowed_codes={code}
+        db, skill=code, script="scripts/tool", allowed_codes={code}
     )
     assert ok is True
     call = studio.calls[0]
@@ -640,7 +635,7 @@ def test_optional_tool_registration_toggles():
         spec = get_tool("skill_exec")
         assert spec is not None
         assert "skill_exec" in tool_names()
-        assert spec.parameters["required"] == ["skill"]
+        assert spec.parameters["required"] == ["skill", "script"]
         assert spec.parameters["additionalProperties"] is False
     finally:
         set_optional_tools_enabled(False)

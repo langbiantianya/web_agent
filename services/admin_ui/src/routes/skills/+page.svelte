@@ -94,8 +94,7 @@
 			enabled: fieldOn(fd, 'enabled'),
 			runtimeProfile: fieldText(fd, 'runtimeProfile'),
 			runtimeImage: fieldText(fd, 'runtimeImage'),
-			runtimeTimeoutMs: fieldText(fd, 'runtimeTimeoutMs'),
-			cliEntry: fieldText(fd, 'cliEntry')
+			runtimeTimeoutMs: fieldText(fd, 'runtimeTimeoutMs')
 		};
 	}
 

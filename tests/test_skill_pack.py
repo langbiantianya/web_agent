@@ -25,10 +25,14 @@ from app.core.skill_paths import SkillPathError, validate_resource_path
         "METRICS.md",
         "references/deep/nested/file.md",
         "a-b_c.1.txt",
+        # Agent Skills 规范对文件名没有字符集限制：中文、空格、括号都收
+        "references/常见问题 说明.md",
+        "references/guide (v2).md",
+        "мой-навык/скрипт.py",
     ],
 )
 def test_valid_paths_accepted(path):
-    """正常路径原样通过。"""
+    """正常路径原样通过（规范不限制文件名，只挡路径安全问题）。"""
     assert validate_resource_path(path) == path
 
 
@@ -41,13 +45,18 @@ def test_valid_paths_accepted(path):
         "a/../b",  # 中间上跳
         "a//b",  # 空段
         "a\\b",  # Windows 分隔符
-        "a b.md",  # 空格
+        "a:b.md",  # Windows 保留字符
+        "a<b.md",
+        "a?.md",
         "a/b.md/",  # 结尾斜杠 → 空段
+        "a/b.",  # 段以点结尾（Windows 会悄悄吃掉）
+        "a /b",  # 段以空格结尾（整条路径首尾的空白会被 strip 掉，这里测中间段）
+        "a\x01b.md",  # 控制字符
         "x" * 256,  # 超长
     ],
 )
 def test_invalid_paths_rejected(path):
-    """非法路径一律拒——路径是查表的键，宁可拒得严。"""
+    """路径安全问题一律拒——落盘前必须挡住。"""
     with pytest.raises(SkillPathError):
         validate_resource_path(path)
 
@@ -129,11 +138,26 @@ def test_parse_skill_md_rejects_bad_name_shape():
 
 
 def test_parse_skill_md_accepts_allowed_tools():
-    """allowed-tools 读进字段（只是建议，不用于授权）。"""
+    """allowed-tools 规整成规范的空格分隔形式（只是建议，不用于授权）。"""
     parsed = parse_skill_md(
         "---\nname: x\ndescription: d\nallowed-tools: calc, now\n---\n正文\n"
     )
-    assert parsed.frontmatter.allowed_tools == "calc, now"
+    assert parsed.frontmatter.allowed_tools == "calc now"
+
+
+def test_allowed_tools_keeps_spaces_inside_parentheses():
+    """``Bash(npm run build) Read`` 是一个模式 + Read，不能按空白一刀切。"""
+    from app.core.skill_pack import split_allowed_tools
+
+    assert split_allowed_tools("Bash(git:*)  Bash(jq:*) Read") == [
+        "Bash(git:*)",
+        "Bash(jq:*)",
+        "Read",
+    ]
+    assert split_allowed_tools("Bash(npm run build), Read") == [
+        "Bash(npm run build)",
+        "Read",
+    ]
 
 
 def test_parse_skill_md_accepts_runtime_metadata():
@@ -236,3 +260,98 @@ def test_is_text_path():
     assert is_text_path("data.json") is True
     assert is_text_path("assets/t.xlsx") is False
     assert is_text_path("assets/t.png") is False
+
+
+# ------------------------------------------------- 规范一致性（对齐 skills-ref）
+
+
+def test_name_allows_unicode_lowercase_letters():
+    """规范允许 Unicode 小写字母数字：中文名、俄文名都是合法 name。"""
+    assert parse_skill_md("---\nname: 技能\ndescription: d\n---\n正文\n").frontmatter.name == "技能"
+    assert parse_skill_md("---\nname: мой-навык\ndescription: d\n---\n正文\n").frontmatter.name == "мой-навык"
+
+
+def test_name_rejects_uppercase_russian():
+    """Unicode 大写同样不合法。"""
+    with pytest.raises(SkillPackError):
+        parse_skill_md("---\nname: НАВЫК\ndescription: d\n---\n正文\n")
+
+
+def test_name_is_nfkc_normalized():
+    """NFKC：分解形式的 café 与预组合形式是同一个名字。"""
+    decomposed = "cafe\u0301"
+    parsed = parse_skill_md(f"---\nname: {decomposed}\ndescription: d\n---\n正文\n")
+    assert parsed.frontmatter.name == "caf\u00e9"
+
+
+def test_name_rejects_invalid_characters():
+    """下划线、点号不在规范允许的字符集里。"""
+    for bad in ("my_skill", "my.skill", "my skill"):
+        with pytest.raises(SkillPackError):
+            parse_skill_md(f"---\nname: {bad}\ndescription: d\n---\n正文\n")
+
+
+def test_unknown_frontmatter_field_rejected():
+    """规范只允许六个字段；多出来的（或拼错的）字段直接拒，不静默丢弃。"""
+    with pytest.raises(SkillPackError) as excinfo:
+        parse_skill_md(
+            "---\nname: x\ndescription: d\nunknown_field: nope\n---\n正文\n"
+        )
+    assert "unknown_field" in str(excinfo.value)
+
+
+def test_description_too_long_rejected():
+    """description 上限 1024（规范原文）。"""
+    long_desc = "x" * 1025
+    with pytest.raises(SkillPackError):
+        parse_skill_md(f"---\nname: x\ndescription: {long_desc}\n---\n正文\n")
+
+
+def test_compatibility_too_long_rejected():
+    """compatibility 上限 500（规范原文）。"""
+    long_compat = "x" * 501
+    with pytest.raises(SkillPackError):
+        parse_skill_md(
+            f"---\nname: x\ndescription: d\ncompatibility: {long_compat}\n---\n正文\n"
+        )
+
+
+def test_metadata_values_are_stringified():
+    """metadata 是 string → string 映射：布尔按 YAML 写法、数字转字符串。"""
+    parsed = parse_skill_md(
+        "---\nname: x\ndescription: d\nmetadata:\n  version: 1.0\n"
+        "  public: true\n  empty:\n---\n正文\n"
+    )
+    assert parsed.frontmatter.metadata == {"version": "1.0", "public": "true", "empty": ""}
+
+
+def test_allowed_tools_list_is_accepted_as_space_separated():
+    """YAML 列表是常见变体：收下来，按规范的空格分隔形式存。"""
+    parsed = parse_skill_md(
+        "---\nname: x\ndescription: d\nallowed-tools:\n  - Bash(git:*)\n  - Read\n---\n正文\n"
+    )
+    assert parsed.frontmatter.allowed_tools == "Bash(git:*) Read"
+
+
+def test_render_skill_md_keeps_spec_field_order():
+    """导出的 frontmatter 按规范字段顺序、不写空字段。"""
+    from app.core.skill_pack import SkillFrontmatter
+
+    rendered = render_skill_md(
+        SkillFrontmatter(
+            name="x",
+            description="d",
+            license="MIT",
+            compatibility="",
+            metadata={"author": "me"},
+            allowed_tools="Read",
+        ),
+        "正文",
+    )
+    order = [
+        line.split(":", 1)[0]
+        for line in rendered.splitlines()[1:]
+        if line and not line.startswith(" ") and ":" in line
+    ]
+    assert order == ["name", "description", "license", "metadata", "allowed-tools"]
+    assert "compatibility" not in rendered

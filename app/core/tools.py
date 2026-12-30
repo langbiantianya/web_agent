@@ -241,8 +241,8 @@ async def _skill_exec(args: dict) -> str:
     里（§22.8.1）。
 
     Args:
-        args: 需含 ``skill``（技能 code）；可选 ``script``（``scripts/`` 下的
-            相对路径，省略时用技能声明的默认 CLI 入口）、``args``（参数数组）、
+        args: 需含 ``skill``（技能 code）与 ``script``（``scripts/`` 下的相对
+            路径，与 SKILL.md 正文里写的一致）；可选 ``args``（参数数组）、
             ``stdin``、``timeout_ms``。
 
     Returns:
@@ -261,9 +261,12 @@ async def _skill_exec(args: dict) -> str:
     script = args.get("script")
     if not isinstance(code, str) or not code.strip():
         raise ToolCallError("缺少 skill 参数（技能 code）")
-    if script is not None and not isinstance(script, str):
-        raise ToolCallError("script 必须是字符串")
-    script_arg = script.strip() if isinstance(script, str) else ""
+    if not isinstance(script, str) or not script.strip():
+        raise ToolCallError(
+            "缺少 script 参数：按 SKILL.md 正文里写的相对路径指定要执行的脚本"
+            "（相对技能根目录，例如 scripts/extract.py）"
+        )
+    script_arg = script.strip()
 
     raw_argv = args.get("args")
     if raw_argv is not None and not isinstance(raw_argv, list):
@@ -281,7 +284,7 @@ async def _skill_exec(args: dict) -> str:
         ok, text = await exec_skill_script(
             db,
             skill=code.strip(),
-            script=script_arg or None,
+            script=script_arg,
             argv=raw_argv,
             stdin=stdin,
             timeout_ms=raw_timeout,
@@ -438,7 +441,8 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
     "skill_read": ToolSpec(
         name="skill_read",
         description=(
-            "读取已绑定技能的完整说明（SKILL.md 正文）。"
+            "读取已绑定技能的完整说明（SKILL.md 正文），并列出随包资源清单"
+            "（scripts/、references/、assets/ 下的文件）。"
             "当【可用技能】目录里有与当前任务相关的技能时，先调用它读取正文再执行。"
             "只能读取本 Agent 已绑定的技能。"
         ),
@@ -496,14 +500,14 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
     "skill_exec": ToolSpec(
         name="skill_exec",
         description=(
-            "在 studio 容器里执行技能包里的 CLI/脚本（scripts/ 下的文件）。"
-            "省略 script 时运行技能声明的默认 CLI 入口（metadata.cli-entry），"
-            "并把 scripts/、assets/ 下的依赖文件一起还原到技能根目录，"
-            "入口可以 import 同目录 helper 或读取相对路径数据。"
-            "脚本跑在独立的受限容器里：没有凭据、不能出网、有时间与资源上限，"
-            "跑挂了也不会影响主服务。参数以数组给出，不会被 shell 解析。"
-            "声明 isolated 的技能会启动一次性容器，可能额外耗时数秒；"
-            "毫秒级纯计算应优先使用内置工具。返回退出码与 stdout/stderr。"
+            "在 studio 容器里执行技能包 scripts/ 下的脚本（Agent Skills 规范："
+            "脚本路径是相对技能根的路径，与 SKILL.md 正文里写的一致，"
+            "例如 scripts/extract.py）。执行时会把这个技能的 scripts/、assets/ "
+            "资源一起还原到临时技能根目录，所以脚本可以 import 同目录 helper、"
+            "按相对路径读取数据文件。脚本跑在独立的受限容器里：没有凭据、"
+            "不能出网、有时间与资源上限，跑挂了也不会影响主服务。参数以数组给出，"
+            "不会被 shell 解析。声明 isolated 的技能会启动一次性容器，可能额外"
+            "耗时数秒；毫秒级纯计算应优先使用内置工具。返回退出码与 stdout/stderr。"
         ),
         parameters={
             "type": "object",
@@ -514,7 +518,7 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
                 },
                 "script": {
                     "type": "string",
-                    "description": "脚本相对路径，例如 scripts/extract.py；省略时执行技能声明的默认 CLI 入口（metadata.cli-entry）",
+                    "description": "脚本相对路径（相对技能根目录，与 SKILL.md 正文里写的一致），例如 scripts/extract.py",
                 },
                 "args": {
                     "type": "array",
@@ -530,7 +534,7 @@ OPTIONAL_TOOLS: dict[str, ToolSpec] = {
                     "description": "执行时限（毫秒）。服务端还有一道更严的上限，模型改不了",
                 },
             },
-            "required": ["skill"],
+            "required": ["skill", "script"],
             "additionalProperties": False,
         },
         handler=_skill_exec,

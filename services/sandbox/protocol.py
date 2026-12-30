@@ -53,7 +53,9 @@ MAX_BUNDLE_FILES = 64
 MAX_BUNDLE_BYTES = 1024 * 1024
 MAX_PATH_LEN = 255
 MAX_PATH_DEPTH = 8
-_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+# 与 app/core/skill_paths.py 同一套字符集：规范不限制文件名，但落盘前要挡住
+# 目录穿越、控制字符与 Windows 保留字符。
+_FORBIDDEN_CHARS = frozenset('<>:"|?*\\')
 _DEFAULT_ENTRY = {"python": "main.py", "bash": "main.sh", "node": "main.js"}
 
 # 控制帧的总大小上限（防 runner 自己失控）。
@@ -71,7 +73,9 @@ class BundleError(ValueError):
 def validate_bundle_path(path: str) -> str:
     """校验随执行发送的相对文件路径。
 
-    这里不接受绝对路径、反斜杠、``.`` / ``..`` 段、空段或非法字符；
+    字符集与 ``app/core/skill_paths.py`` 一致：规范不限制技能目录里的文件名，
+    所以中文与空格都收；这里只挡路径安全问题——绝对路径、反斜杠、``.`` /
+    ``..`` 段、空段、控制字符、Windows 保留字符，以及以空格或点结尾的段。
     runner 会把这个路径直接拼到临时目录下，校验必须在落盘前完成。
 
     Args:
@@ -94,13 +98,18 @@ def validate_bundle_path(path: str) -> str:
         raise BundleError("附加文件路径必须是相对路径")
     if "\\" in cleaned:
         raise BundleError("附加文件路径不能包含反斜杠")
-    if not _PATH_RE.fullmatch(cleaned):
-        raise BundleError("附加文件路径只能包含字母、数字、下划线、连字符、点与斜杠")
+    for ch in cleaned:
+        if ord(ch) < 0x20 or ord(ch) == 0x7F:
+            raise BundleError("附加文件路径不能包含控制字符")
+        if ch in _FORBIDDEN_CHARS:
+            raise BundleError(f"附加文件路径不能包含字符 {ch!r}")
     segments = cleaned.split("/")
     if len(segments) > MAX_PATH_DEPTH:
         raise BundleError(f"附加文件路径层数超过 {MAX_PATH_DEPTH}")
     if any(seg in ("", ".", "..") for seg in segments):
         raise BundleError("附加文件路径不能包含空段、. 或 ..")
+    if any(seg.endswith(" ") or seg.endswith(".") for seg in segments):
+        raise BundleError("附加文件路径的段不能以空格或点结尾")
     return cleaned
 
 

@@ -15,9 +15,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.config.settings import settings
-from app.core.skill_cli import safe_cli_entry
 from app.core.skill_import import SkillImportError, SkillPackage
-from app.core.skill_pack import compute_content_hash, guess_mime_type, is_text_path
+from app.core.skill_pack import (
+    compute_content_hash,
+    guess_mime_type,
+    is_text_path,
+    split_allowed_tools,
+)
 from app.core.skill_risk import scan_skill_risks
 from app.core.skill_runtime import SkillRuntimeError, parse_skill_runtime
 from app.repo.agent_repo import agent_repo
@@ -28,19 +32,24 @@ PAGE_CODE = "skills"
 COMPONENT_CODE = "skill_editor"
 
 def split_tools(value: str | None) -> list[str]:
-    """把库里存的逗号分隔文本拆成工具名数组。"""
-    return [item.strip() for item in (value or "").split(",") if item.strip()]
+    """把库里存的 allowed-tools 文本拆成工具模式数组。
+
+    规范原文是空格分隔（``Bash(git:*) Bash(jq:*) Read``）；括号里可以有空格，
+    所以切分按「括号外」做（:func:`app.core.skill_pack.split_allowed_tools`，
+    同一个函数也接受旧版逗号分隔的写法）。
+    """
+    return split_allowed_tools(value or "")
 
 
 def tools_text(value: Any) -> str:
-    """把工具列表规整成库里存的逗号分隔文本。"""
+    """把表单 / API 传来的工具列表规整成规范的空格分隔文本。"""
     if isinstance(value, str):
-        items = [item.strip() for item in value.split(",")]
+        items = split_allowed_tools(value)
     elif isinstance(value, list):
-        items = [str(item).strip() for item in value]
+        items = split_allowed_tools(" ".join(str(item) for item in value))
     else:
         items = []
-    return ", ".join(item for item in items if item)
+    return " ".join(item for item in items if item)
 
 
 def runtime_dict(metadata: dict | None) -> dict[str, Any]:
@@ -93,7 +102,6 @@ def skill_payload(
         "version": row.version,
         "contentHash": row.content_hash or "",
         "runtime": runtime_dict(row.metadata_),
-        "cliEntry": safe_cli_entry(row.metadata_),
         "usedBy": list(used_by or []),
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
@@ -254,7 +262,6 @@ def preview_payload(package: SkillPackage) -> dict[str, Any]:
             "totalResourceBytes": sum(len(content) for _, content in package.resources),
             "sourceDir": package.source_dir,
             "runtime": runtime_dict(frontmatter.metadata),
-            "cliEntry": safe_cli_entry(frontmatter.metadata),
         },
         "warnings": scan_skill_risks(package.body, package.resources),
     }

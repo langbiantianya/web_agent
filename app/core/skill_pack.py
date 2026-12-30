@@ -14,16 +14,25 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import unicodedata
 from dataclasses import dataclass, field
 
 import yaml
 
 # frontmatter 里必须有的字段。
 _REQUIRED_FIELDS = ("name", "description")
-# name 的约束（规范原文）：小写字母/数字/连字符，不以连字符开头结尾，不连续连字符。
+# 规范原文（https://agentskills.io/specification）允许的 frontmatter 字段全集。
+# 规范之外的顶层字段一律拒：它们会被静默丢掉、导出时导不回去，不如导入时就报错。
+ALLOWED_FIELDS = frozenset(
+    {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+)
+# name 的约束（规范原文）：1–64 字符，小写字母/数字/连字符（Unicode 字母数字，
+# 先做 NFKC 规整），不以连字符开头结尾，不连续连字符。
 _NAME_MAX = 64
 _DESCRIPTION_MAX = 1024
 _COMPATIBILITY_MAX = 500
+# license 规范没有长度上限；库里是 VARCHAR(128)，超了会在写库时炸，这里提前拒。
+_LICENSE_MAX = 128
 
 # 领域层的硬上限（V4，§22.10）。
 #
@@ -137,8 +146,96 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
     return data, body
 
 
+def normalize_skill_name(raw: object) -> str:
+    """按 Agent Skills 规范校验并规整 ``name``。
+
+    规范原文（https://agentskills.io/specification#name-field）：1–64 字符；
+    只能含（Unicode）小写字母、数字与连字符；不能以连字符开头或结尾；不能有
+    连续连字符。先做 NFKC 规整再判——同一个名字的「预组合」与「分解」形式在
+    规范眼里是同一个（参考实现 skills-ref 也这么做）。
+
+    Args:
+        raw: frontmatter（或 API）里的 name 原值。
+
+    Returns:
+        NFKC 规整后的 name。
+
+    Raises:
+        SkillPackError: 不是非空字符串，或不满足规范约束。
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        raise SkillPackError("name 必须是非空字符串")
+    name = unicodedata.normalize("NFKC", raw.strip())
+    if len(name) > _NAME_MAX:
+        raise SkillPackError(f"name 超过 {_NAME_MAX} 字符（当前 {len(name)}）")
+    if name != name.lower():
+        raise SkillPackError(f"name 不能含大写字母：{name!r}")
+    if name.startswith("-") or name.endswith("-"):
+        raise SkillPackError("name 不能以连字符开头或结尾")
+    if "--" in name:
+        raise SkillPackError("name 不能有连续连字符")
+    if not all(ch.isalnum() or ch == "-" for ch in name):
+        raise SkillPackError(f"name 只能包含小写字母、数字与连字符：{name!r}")
+    return name
+
+
+def split_allowed_tools(text: str) -> list[str]:
+    """把 ``allowed-tools`` 文本切成工具模式列表。
+
+    规范原文是**空格分隔**的字符串，例如 ``Bash(git:*) Bash(jq:*) Read``。
+    工具模式的括号里可以有空格（如 ``Bash(npm run build)``），所以不能直接
+    ``str.split()``——按「括号外」的空白与逗号切。逗号也认（本项目旧写法与
+    手写习惯），切出来统一按规范的空格分隔形式存与导出。
+
+    Args:
+        text: allowed-tools 文本。
+
+    Returns:
+        工具模式列表（保序，去掉空白项）。
+    """
+    tokens: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text or "":
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and (ch.isspace() or ch == ","):
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def _metadata_text(value: object) -> str:
+    """把 metadata 的值按规范统一成字符串（规范：string → string 的映射）。
+
+    Args:
+        value: YAML 解析出来的值。
+
+    Returns:
+        字符串形式；``None`` 是空串，布尔按 YAML 的 ``true`` / ``false`` 写。
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def parse_skill_md(text: str) -> ParsedSkill:
-    """解析 SKILL.md 原文。
+    """按 Agent Skills 规范解析 SKILL.md 原文。
+
+    校验口径对齐规范原文与参考实现 ``skills-ref validate``：frontmatter 只允许
+    规范里的六个字段；name / description / compatibility 的约束逐条一致。
+    规范：https://agentskills.io/specification
 
     Args:
         text: SKILL.md 原文。
@@ -147,55 +244,81 @@ def parse_skill_md(text: str) -> ParsedSkill:
         :class:`ParsedSkill`。
 
     Raises:
-        SkillPackError: 缺 frontmatter、缺必填字段、字段值不合法。
+        SkillPackError: 缺 frontmatter、含规范之外的字段、缺必填字段，或字段值
+            不满足规范约束。
     """
     data, body = _split_frontmatter(text)
+    unknown = sorted(str(key) for key in set(data) - ALLOWED_FIELDS)
+    if unknown:
+        raise SkillPackError(
+            "frontmatter 含规范之外的字段："
+            + "、".join(unknown)
+            + "（规范只允许 name、description、license、compatibility、"
+            "metadata、allowed-tools；自定义属性请放进 metadata）"
+        )
     for key in _REQUIRED_FIELDS:
-        value = data.get(key)
-        if not isinstance(value, str) or not value.strip():
+        if data.get(key) is None:
             raise SkillPackError(f"frontmatter 缺少必填字段 {key}")
-    name = data["name"].strip()
-    if len(name) > _NAME_MAX:
-        raise SkillPackError(f"name 超过 {_NAME_MAX} 字符")
-    if name.startswith("-") or name.endswith("-") or "--" in name:
-        raise SkillPackError("name 不能以连字符开头结尾，也不能有连续连字符")
-    if not all(c.islower() or c.isdigit() or c == "-" for c in name):
-        raise SkillPackError("name 只能包含小写字母、数字与连字符")
-    description = data["description"].strip()
+    name = normalize_skill_name(data["name"])
+    raw_description = data["description"]
+    if not isinstance(raw_description, str) or not raw_description.strip():
+        raise SkillPackError("description 必须是非空字符串")
+    description = raw_description.strip()
     if len(description) > _DESCRIPTION_MAX:
         raise SkillPackError(f"description 超过 {_DESCRIPTION_MAX} 字符")
-    metadata = data.get("metadata") or {}
-    if not isinstance(metadata, dict):
-        raise SkillPackError("metadata 必须是键值映射")
-    compatibility = str(data.get("compatibility") or "")
+    raw_license = data.get("license")
+    if raw_license is None:
+        raw_license = ""
+    elif not isinstance(raw_license, str):
+        raise SkillPackError("license 必须是字符串")
+    license_text = raw_license.strip()
+    if len(license_text) > _LICENSE_MAX:
+        raise SkillPackError(f"license 超过 {_LICENSE_MAX} 字符")
+    raw_compat = data.get("compatibility")
+    if raw_compat is None:
+        raw_compat = ""
+    elif not isinstance(raw_compat, str):
+        raise SkillPackError("compatibility 必须是字符串")
+    compatibility = raw_compat.strip()
     if len(compatibility) > _COMPATIBILITY_MAX:
         raise SkillPackError(f"compatibility 超过 {_COMPATIBILITY_MAX} 字符")
-    allowed_tools = data.get("allowed-tools") or ""
-    if isinstance(allowed_tools, list):
-        # 规范原文是空格分隔的字符串；YAML 列表是常见变体（有的工具这么写），
-        # 收下来统一成 ", " 文本——库里的列是文本，读的时候两种都认。
-        if not all(isinstance(item, str) for item in allowed_tools):
+    raw_metadata = data.get("metadata")
+    if raw_metadata is None:
+        raw_metadata = {}
+    if not isinstance(raw_metadata, dict):
+        raise SkillPackError("metadata 必须是「字符串 → 字符串」的映射")
+    metadata = {str(k): _metadata_text(v) for k, v in raw_metadata.items()}
+    raw_tools = data.get("allowed-tools")
+    if raw_tools is None:
+        allowed_tools = ""
+    elif isinstance(raw_tools, list):
+        # 规范是空格分隔的字符串；YAML 列表是常见变体（有的工具这么写），
+        # 收下来按规范形（空格分隔）拼回去。
+        if not all(isinstance(item, str) for item in raw_tools):
             raise SkillPackError("allowed-tools 列表里只能放字符串")
-        allowed_tools = ", ".join(item.strip() for item in allowed_tools if item.strip())
-    if not isinstance(allowed_tools, str):
-        raise SkillPackError("allowed-tools 必须是字符串")
+        allowed_tools = " ".join(split_allowed_tools(" ".join(raw_tools)))
+    elif isinstance(raw_tools, str):
+        allowed_tools = " ".join(split_allowed_tools(raw_tools))
+    else:
+        raise SkillPackError(
+            "allowed-tools 必须是空格分隔的字符串（例如 Bash(git:*) Read）"
+        )
     frontmatter = SkillFrontmatter(
         name=name,
         description=description,
-        license=str(data.get("license") or ""),
+        license=license_text,
         compatibility=compatibility,
-        metadata={str(k): str(v) for k, v in metadata.items()},
-        allowed_tools=allowed_tools.strip(),
+        metadata=metadata,
+        allowed_tools=allowed_tools,
     )
-    # 运行档声明在这里就校验：导入是唯一一条内容不可信的入口，非法声明不该
-    # 等到模型调用时才炸。没声明 runtime-* 的技能不受影响。
-    from app.core.skill_cli import SkillCliError, parse_cli_entry
+    # 运行档声明（web_agent 放在 metadata 里的扩展键）也在这里校验：导入是
+    # 唯一一条内容不可信的入口，非法声明不该等到模型调用时才炸。没声明
+    # runtime-* 的技能不受影响。
     from app.core.skill_runtime import SkillRuntimeError, parse_skill_runtime
 
     try:
         parse_skill_runtime(frontmatter.metadata)
-        parse_cli_entry(frontmatter.metadata)
-    except (SkillRuntimeError, SkillCliError) as exc:
+    except SkillRuntimeError as exc:
         raise SkillPackError(str(exc)) from exc
     return ParsedSkill(frontmatter=frontmatter, body=body.lstrip("\n"))
 

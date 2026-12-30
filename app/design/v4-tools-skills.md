@@ -638,12 +638,17 @@ frontmatter 字段（规范原样，本项目**不做扩展**——扩展字段�
 
 | 字段 | 必填 | 约束 | 本项目的用法 |
 | --- | --- | --- | --- |
-| `name` | 是 | 1–64 字符，小写字母/数字/连字符，不以连字符开头结尾，不连续连字符 | 同时是 DB 里的 `skill.code`（两者必须一致） |
+| `name` | 是 | 1–64 字符，Unicode 小写字母/数字/连字符（先做 NFKC），不以连字符开头结尾，不连续连字符，等于目录名 | 同时是 DB 里的 `skill.code`（两者必须一致） |
 | `description` | 是 | 1–1024 字符 | 后台列表展示 + 「这技能干什么用」的说明 |
 | `license` | 否 | 许可证名或文件名 | 原样存 |
 | `compatibility` | 否 | ≤ 500 字符 | 原样存（如「需要内网访问」） |
 | `metadata` | 否 | 字符串键值对 | 原样存（作者、版本等） |
-| `allowed-tools` | 否 | 空格分隔，**实验性** | **仅作建议**（§22.9），不用于授权 |
+| `allowed-tools` | 否 | 空格分隔，**实验性** | **仅作建议**（§22.9），不用于授权；库里与导出统一成空格分隔形式 |
+
+规范之外的顶层字段**一律拒绝**（V4.27，和参考实现 `skills-ref validate` 一致）——静默丢弃
+会在导出时丢字段；自定义属性放 `metadata` 里。`description` / `compatibility` 的长度上限、
+`name` 的字符规则、`metadata` 的「字符串 → 字符串」也都按规范原文校验（见
+[V4.27](v4.27-agent-skills-spec.md)）。
 
 正文部分**没有格式约束**，写什么都行。本项目额外加两条自己的约束（§22.6）：正文长度有上限，
 引用文件路径只能相对技能根目录。
@@ -682,6 +687,11 @@ Agent Skills 的标准做法是**三级渐进披露**：
 既贵又稀释注意力。规范的建议也是「SKILL.md 控制在 500 行以内，详细资料拆到 `references/`」。
 
 省掉 ① ② 的代价是明确的：**技能绑多了，提示词会变长**。这由 §22.6 的预算处理。
+
+**V4.15 起** Agent 可以选 `skill_mode=progressive`，这时就按规范的三级走：目录注入
+`<available_skills>`（每项只有 name + description），正文由 `skill_read` 按需读——返回
+`<skill_content>` 包裹的正文加 `<skill_resources>` 随包资源清单（V4.27，只列名字不读内容）——
+再用 `skill_resource` / `skill_exec` 按需取用。默认的 `eager` 模式仍是上表的历史形态。
 
 ### 22.4 存放：全部在数据库里
 
@@ -1126,20 +1136,20 @@ message LanguageInfo {
 async def _skill_exec(args: dict) -> str:
     """在 studio 容器里执行技能 CLI / 脚本。"""
     code = args.get("skill")
-    script = args.get("script")  # 可省略：用 metadata.cli-entry 默认入口
+    script = args.get("script")  # 必填：SKILL.md 正文里写的相对路径，如 scripts/extract.py
     argv = args.get("args") or []
     # 1. 校验 code 在该 Agent 绑定的技能里（白名单）
-    # 2. 省略 script 时读 metadata.cli-entry（兼容 metadata.cli）
-    # 3. 校验入口路径、argv、stdin 与附加文件上限
-    # 4. 从 skill_resource 读入口正文与 scripts/、assets/ 附加文件
-    # 5. 调 studio 的 Exec（同一个 content + files 契约，fast / isolated 都可用）
-    # 6. 拼成「退出码 + stdout (+ stderr)」返回给模型
+    # 2. 校验 script 在 scripts/ 下（路径格式复用 §22.7）、argv 形态、stdin 与附加文件上限
+    # 3. 从 skill_resource 读入口正文与 scripts/、assets/ 附加文件
+    # 4. 调 studio 的 Exec（同一个 content + files 契约，fast / isolated 都可用）
+    # 5. 拼成「退出码 + stdout (+ stderr)」返回给模型
 ```
 
-默认 CLI 入口写在 `SKILL.md` 的 `metadata.cli-entry`（例如 `scripts/main.py`），
-`skill_exec` 的 `script` 参数因此变为可选；显式传入仍会覆盖默认入口。无扩展名的入口
-允许通过首行 `#!` 推断 `python` / `bash` / `node`（只认白名单解释器）。运行包细节、上限
-与两种档位的还原方式见 [V4.26](v4.26-skill-cli.md)。
+**跑哪个脚本是 SKILL.md 正文说了算**（规范做法）：正文里写 `python3 scripts/extract.py …`，
+`skill_read` 的返回带 `<skill_resources>` 清单（`scripts/`、`references/`、`assets/`），模型
+把同一个相对路径传给 `script`。V4.26 一度自创过 `metadata.cli-entry` 默认入口，V4.27 已删除
+（规范里没有这个字段）。无扩展名的脚本允许通过首行 `#!` 推断 `python` / `bash` / `node`
+（只认白名单解释器）。运行包细节、上限与两种档位的还原方式见 [V4.26](v4.26-skill-cli.md)。
 
 返回给模型的文本形状——模型要能据此判断成功与否：
 
@@ -1265,8 +1275,9 @@ studio 容器应满足：
 | 每次调用的执行上下文 | `app/core/studio_context.py`（`request_id` 靠 run + 节点 + tool_call_id 算） |
 | `skill_exec` 工具 | `app/core/skill_exec.py`（校验 + 规整）、`app/core/tools.py`（handler + 注册开关） |
 | 技能运行档声明 | `app/core/skill_runtime.py`（`runtime-profile` 解析/校验/启动期审计） |
-| 技能 CLI 默认入口（V4.26） | `app/core/skill_cli.py`（`metadata.cli-entry` / `cli` 解析与校验） |
+| SKILL.md 规范解析 / 校验（V4.27） | `app/core/skill_pack.py`（`normalize_skill_name`、`split_allowed_tools`、`parse_skill_md`） |
 | 技能 CLI 运行包（V4.26） | `app/core/skill_exec.py`（`scripts/`、`assets/` 资源收集）与 `app/core/studio.py`（`ExecRequest.files`） |
+| 激活结果与资源清单（V4.27） | `app/core/skill_reader.py`（`format_skill_content`）、`app/core/skill_context.py`（`<available_skills>` 目录） |
 | 启动期检查与注册联动 | `app/main.py`（lifespan）、`app/core/tools.py::set_optional_tools_enabled` |
 | 敏感词兜底 | `app/core/tools.py::_screen_tool_output`（MCP 与 skill_exec 共用） |
 | **服务侧参考实现** | `services/studio/`（gRPC server + 进程隔离 + 超时 + 截断 + 限流 + 去重 + 优雅停机） |

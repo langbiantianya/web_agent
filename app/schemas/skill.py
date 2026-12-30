@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from app.core.skill_pack import MAX_BODY_CHARS
+from app.core.skill_pack import MAX_BODY_CHARS, SkillPackError, normalize_skill_name
 
-# 技能 code 的格式：与 SKILL.md frontmatter 的 name 规则一致（规范原文）——
-# 小写字母 / 数字 / 连字符，不以连字符开头结尾，不连续连字符。
-CODE_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+# 技能 code 的格式 = SKILL.md frontmatter 的 name 规则（Agent Skills 规范原文，
+# 含 Unicode 小写字母数字）——校验只写一份，见 normalize_skill_name。
 
 
 class SkillSummaryOut(BaseModel):
@@ -70,7 +69,7 @@ class SkillOut(BaseModel):
 class SkillCreate(BaseModel):
     """创建技能。"""
 
-    code: str = Field(min_length=1, max_length=64, pattern=CODE_PATTERN)
+    code: str = Field(min_length=1, max_length=64)
     # name 是 frontmatter 的 name，而规范要求 **name 等于目录名**——在本项目里
     # 目录名就是 code。所以传了就必须与 code 一致，不一致直接拒；不传就用 code。
     name: str | None = Field(default=None, max_length=64)
@@ -82,6 +81,15 @@ class SkillCreate(BaseModel):
     body: str = Field(default="", max_length=MAX_BODY_CHARS)
     enabled: bool = True
     status: str = Field(default="published", pattern=r"^(draft|published)$")
+
+    @field_validator("code")
+    @classmethod
+    def _validate_code(cls, value: str) -> str:
+        """code 与 frontmatter 的 name 同一套规范校验（NFKC 规整后判）。"""
+        try:
+            return normalize_skill_name(value)
+        except SkillPackError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class SkillUpdate(BaseModel):
