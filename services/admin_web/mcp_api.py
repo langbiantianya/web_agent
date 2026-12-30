@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.core.crypto import encrypt
+from app.schemas.mcp import McpServerCreate, McpServerUpdate
 from services.admin_web.api_support import ApiError
 from services.admin_web.form_errors import _mcp_field_errors
 
@@ -17,6 +19,147 @@ from services.admin_web.form_errors import _mcp_field_errors
 PAGE_CODE = "mcp"
 EDITOR_COMPONENT = "mcp_editor"
 REFRESH_COMPONENT = "mcp_refresh"
+
+
+def text_list(raw: Any) -> Any:
+    """把「字符串列表」字段归一。
+
+    API 调用方与旧前端传数组；页面上的文本框传「每行一个」的字符串。
+    两种都收，其余类型原样交给 pydantic 报字段错误。
+
+    Args:
+        raw: 请求体里的原始值。
+
+    Returns:
+        归一后的列表（或原样返回，交给 pydantic 拒绝）。
+    """
+    if isinstance(raw, str):
+        return [line.strip() for line in raw.splitlines() if line.strip()]
+    if isinstance(raw, (list, tuple)):
+        return [str(item) for item in raw]
+    return raw
+
+
+def encrypt_map(values: dict[str, str] | None) -> dict[str, str]:
+    """把 ``{键: 明文}`` 变成 ``{键: 密文}``（空映射即清空）。
+
+    与 ``agent.api_key_cipher`` 同一套 Fernet：库里的 env / headers 值一律密文。
+
+    Args:
+        values: 明文键值对，或 None。
+
+    Returns:
+        密文键值对；空入参返回空字典。
+    """
+    if not values:
+        return {}
+    return {key: encrypt(value) for key, value in values.items()}
+
+
+def _plain_map(raw: Any) -> Any:
+    """凭据映射字段：空映射当「没配」，其余原样交给 pydantic 校验。"""
+    return raw or None
+
+
+def create_payload(code: str, body: dict[str, Any]) -> McpServerCreate:
+    """把创建请求体整理成经过 pydantic 校验的创建载荷。
+
+    Args:
+        code: 已经解析好的服务器 code（缺省时由路由生成）。
+        body: 请求体。
+
+    Returns:
+        :class:`McpServerCreate`。
+
+    Raises:
+        ValidationError: 字段不合法（由路由翻译成 400）。
+    """
+    return McpServerCreate(
+        code=code,
+        name=str(body.get("name") or ""),
+        transport=str(body.get("transport") or "http"),
+        url=str(body.get("url") or "") or None,
+        command=str(body.get("command") or "") or None,
+        args=text_list(body.get("args")),
+        env=_plain_map(body.get("env")),
+        headers=_plain_map(body.get("headers")),
+        allow_tools=(
+            text_list(body.get("allowTools"))
+            if body.get("allowTools") is not None
+            else None
+        ),
+        timeout_sec=int(body.get("timeoutSec") or 30),
+        enabled=True,
+    )
+
+
+def update_fields(
+    existing: Any, body: dict[str, Any]
+) -> tuple[McpServerUpdate, dict[str, Any], bool]:
+    """整理更新请求体。
+
+    部分更新：没传的端点字段沿用库里已有的值——只改「名字」的请求不该因为
+    「没带 URL」而被判成配置不合法。
+
+    Args:
+        existing: 库里已有的服务器行。
+        body: 请求体。
+
+    Returns:
+        ``(payload, updates, invalidates_tools)``：校验过的更新载荷、真正写库
+        的字段（凭据已加密），以及「连接或工具目录是否变了」。
+
+    Raises:
+        ValidationError: 字段不合法（由路由翻译成 400）。
+    """
+    command = (
+        (str(body.get("command") or "") or None)
+        if "command" in body
+        else existing.command
+    )
+    url = (str(body.get("url") or "") or None) if "url" in body else existing.url
+    # 没传 args 就沿用库里的；传了（含空）就以请求为准，交给 pydantic 校验。
+    args_input = (
+        text_list(body.get("args")) if "args" in body else list(existing.args or [])
+    )
+    payload = McpServerUpdate(
+        name=str(body.get("name") or existing.code),
+        timeout_sec=int(body.get("timeoutSec") or 30),
+        command=command,
+        args=args_input,
+        env=_plain_map(body.get("env")) if "env" in body else None,
+        url=url,
+        headers=_plain_map(body.get("headers")) if "headers" in body else None,
+        allow_tools=(
+            text_list(body.get("allowTools")) if "allowTools" in body else None
+        ),
+    )
+    args = list(payload.args or [])
+    updates: dict[str, Any] = {
+        "name": payload.name,
+        "timeout_sec": payload.timeout_sec,
+        "command": payload.command,
+        "args": args,
+        "url": payload.url,
+    }
+    if "env" in body:
+        updates["env"] = encrypt_map(payload.env)
+    if "headers" in body:
+        updates["headers"] = encrypt_map(payload.headers)
+    if "allowTools" in body:
+        updates["allow_tools"] = payload.allow_tools or []
+    invalidates_tools = (
+        payload.command != existing.command
+        or args != list(existing.args or [])
+        or payload.url != existing.url
+        or "env" in body
+        or "headers" in body
+        or (
+            "allowTools" in body
+            and (payload.allow_tools or []) != list(existing.allow_tools or [])
+        )
+    )
+    return payload, updates, invalidates_tools
 
 
 def server_payload(
@@ -34,7 +177,9 @@ def server_payload(
         "name": row.name,
         "transport": row.transport,
         "command": row.command or "",
+        "args": list(row.args or []),
         "url": row.url or "",
+        "allowTools": list(row.allow_tools or []),
         "envKeys": sorted((row.env or {}).keys()),
         "headerKeys": sorted((row.headers or {}).keys()),
         "timeoutSec": row.timeout_sec,

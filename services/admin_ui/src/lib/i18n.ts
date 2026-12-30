@@ -325,6 +325,13 @@ export type MessageKey =
 	| 'mcp.field.transport'
 	| 'mcp.field.url'
 	| 'mcp.field.command'
+	| 'mcp.field.args'
+	| 'mcp.help.url'
+	| 'mcp.example.url'
+	| 'mcp.help.command'
+	| 'mcp.example.command'
+	| 'mcp.help.args'
+	| 'mcp.example.args'
 	| 'mcp.field.timeout'
 	| 'mcp.field.enabled'
 	| 'mcp.transport.stdio'
@@ -809,6 +816,13 @@ const EN: Record<MessageKey, string> = {
 	'mcp.field.transport': 'Transport',
 	'mcp.field.url': 'URL',
 	'mcp.field.command': 'Command',
+	'mcp.field.args': 'Arguments',
+	'mcp.help.url': 'Streamable HTTP endpoint for the http transport. Private and loopback addresses are rejected unless allow-listed.',
+	'mcp.example.url': 'https://mcp.example.com/mcp',
+	'mcp.help.command': 'Executable for the stdio transport. It must sit under MCP_ALLOWED_COMMAND_PREFIXES, otherwise registration is refused.',
+	'mcp.example.command': '/usr/local/bin/python',
+	'mcp.help.args': 'stdio only: one argument per line. Each line is passed to the command as a single argv item (no shell parsing).',
+	'mcp.example.args': 'scripts/e2e_mcp_server.py',
 	'mcp.field.timeout': 'Timeout (seconds)',
 	'mcp.field.enabled': 'Enabled',
 	'mcp.transport.stdio': 'stdio',
@@ -1403,6 +1417,13 @@ const ZH_CN: Record<MessageKey, string> = {
 	'mcp.field.transport': '传输方式',
 	'mcp.field.url': '地址',
 	'mcp.field.command': '命令',
+	'mcp.field.args': '启动参数',
+	'mcp.help.url': 'http 传输的 Streamable HTTP 端点；内网与回环地址默认拒绝，需加入白名单。',
+	'mcp.example.url': 'https://mcp.example.com/mcp',
+	'mcp.help.command': 'stdio 传输的可执行文件路径，必须落在 MCP_ALLOWED_COMMAND_PREFIXES 白名单内，否则拒绝注册。',
+	'mcp.example.command': '/usr/local/bin/python',
+	'mcp.help.args': '仅 stdio 传输使用：每行一个参数，逐行作为 argv 传给启动命令（不经过 shell 解析）。',
+	'mcp.example.args': 'scripts/e2e_mcp_server.py',
 	'mcp.field.timeout': '超时（秒）',
 	'mcp.field.enabled': '启用',
 	'mcp.transport.stdio': 'stdio',

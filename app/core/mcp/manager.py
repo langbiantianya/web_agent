@@ -543,6 +543,29 @@ class McpClientManager:
             except Exception:  # pragma: no cover - 收尾不该抛
                 logger.warning("关闭 MCP 连接 %s 失败", conn.code, exc_info=True)
 
+    async def close_server(self, server_code: str) -> bool:
+        """关掉某台服务器的连接并清掉它的不可用标记。
+
+        配置变更、停用或删除之后必须调用：管理器按 ``server_code`` 缓存连接，
+        不关的话旧连接（旧命令 / 旧端点）会一直被复用。
+
+        Args:
+            server_code: 要关掉的服务器 code。
+
+        Returns:
+            真的关掉了一条连接返回 True。
+        """
+        async with self._lock:
+            conn = self._connections.pop(server_code, None)
+        self._unavailable.pop(server_code, None)
+        if conn is None:
+            return False
+        try:
+            await conn.close()
+        except Exception:  # pragma: no cover - 收尾不该抛
+            logger.warning("关闭 MCP 连接 %s 失败", server_code, exc_info=True)
+        return True
+
     async def close_idle(self) -> int:
         """关掉空闲超时的连接，返回关掉的数量。
 

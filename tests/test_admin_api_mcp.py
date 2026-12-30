@@ -120,6 +120,51 @@ async def test_mcp_crud_round_trip() -> None:
         await client.aclose()
 
 
+async def test_mcp_stdio_args_and_env_round_trip(monkeypatch) -> None:
+    """stdio 的启动参数与环境变量能存能读，凭据值只写不回显。"""
+    from app.config.settings import settings
+    from app.core.crypto import decrypt
+
+    monkeypatch.setattr(settings, "mcp_allowed_command_prefixes", ["/fake/bin/"])
+    client = await _client()
+    code = f"mcp-{uuid.uuid4().hex[:8]}"
+    try:
+        created = await client.post(
+            "/admin/api/mcp",
+            headers=_headers(client),
+            json={
+                "code": code,
+                "name": "Stdio MCP",
+                "transport": "stdio",
+                "command": "/fake/bin/server",
+                "args": ["--port", "1"],
+                "env": {"TOKEN": "s3cret"},
+            },
+        )
+        assert created.status_code == 201, created.text
+        item = created.json()["item"]
+        assert item["args"] == ["--port", "1"]
+        assert item["envKeys"] == ["TOKEN"]
+        assert "s3cret" not in created.text
+
+        async with AdminSessionLocal() as db:
+            row = await mcp_server_repo.get_by_code(db, code)
+            assert row is not None
+            assert decrypt(row.env["TOKEN"]) == "s3cret"
+
+        # 参数也可以用「每行一个」的文本更新。
+        updated = await client.put(
+            f"/admin/api/mcp/{code}",
+            headers=_headers(client),
+            json={"name": "Stdio MCP", "args": "--port\n2\n\n"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["item"]["args"] == ["--port", "2"]
+    finally:
+        await client.delete(f"/admin/api/mcp/{code}", headers=_headers(client))
+        await client.aclose()
+
+
 async def test_stdio_transport_rejects_url() -> None:
     """stdio 不许带 URL。"""
     client = await _client()

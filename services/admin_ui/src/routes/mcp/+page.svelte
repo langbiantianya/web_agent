@@ -66,6 +66,14 @@
 		};
 	});
 
+	/** 多行文本 → 参数数组：每行一个参数，空行忽略。 */
+	function argLines(text: string): string[] {
+		return text
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+	}
+
 	/** 表单 → MCP 写入载荷；传输方式、地址/命令与超时由后端校验。 */
 	function readInput(fd: FormData): McpInput {
 		return {
@@ -73,6 +81,7 @@
 			transport: fieldText(fd, 'transport') === 'stdio' ? 'stdio' : 'http',
 			url: fieldText(fd, 'url'),
 			command: fieldText(fd, 'command'),
+			args: argLines(fieldText(fd, 'args')),
 			timeoutSec: fieldText(fd, 'timeoutSec'),
 			enabled: fieldOn(fd, 'enabled')
 		};
@@ -295,17 +304,33 @@
 						error={fieldErrors.timeout_sec}
 					/>
 				</div>
+				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+					<Field
+						label={t(locale, 'mcp.field.url')}
+						name="url"
+						value={editing.url}
+						error={fieldErrors.url}
+						help={t(locale, 'mcp.help.url')}
+						example={t(locale, 'mcp.example.url')}
+					/>
+					<Field
+						label={t(locale, 'mcp.field.command')}
+						name="command"
+						value={editing.command}
+						error={fieldErrors.command}
+						help={t(locale, 'mcp.help.command')}
+						example={t(locale, 'mcp.example.command')}
+					/>
+				</div>
 				<Field
-					label={t(locale, 'mcp.field.url')}
-					name="url"
-					value={editing.url}
-					error={fieldErrors.url}
-				/>
-				<Field
-					label={t(locale, 'mcp.field.command')}
-					name="command"
-					value={editing.command}
-					error={fieldErrors.command}
+					label={t(locale, 'mcp.field.args')}
+					name="args"
+					textarea
+					rows={3}
+					value={editing.args.join('\n')}
+					error={fieldErrors.args}
+					help={t(locale, 'mcp.help.args')}
+					example={t(locale, 'mcp.example.args')}
 				/>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" name="enabled" checked={editing.enabled} />
@@ -349,6 +374,8 @@
 						name="url"
 						required
 						error={fieldErrors.url}
+						help={t(locale, 'mcp.help.url')}
+						example={t(locale, 'mcp.example.url')}
 					/>
 				{:else}
 					<Field
@@ -356,6 +383,17 @@
 						name="command"
 						required
 						error={fieldErrors.command}
+						help={t(locale, 'mcp.help.command')}
+						example={t(locale, 'mcp.example.command')}
+					/>
+					<Field
+						label={t(locale, 'mcp.field.args')}
+						name="args"
+						textarea
+						rows={3}
+						error={fieldErrors.args}
+						help={t(locale, 'mcp.help.args')}
+						example={t(locale, 'mcp.example.args')}
 					/>
 				{/if}
 				<details class="rounded-card border border-line px-3 py-2">

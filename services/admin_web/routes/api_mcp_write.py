@@ -15,9 +15,9 @@ from ludic.web import Request
 from pydantic import ValidationError
 
 from app.core.mcp.catalog import McpCatalogError, refresh_catalog
+from app.core.mcp.manager import mcp_manager
 from app.core.mcp.transport import McpTransportError
 from app.repo.mcp_repo import mcp_server_repo, mcp_tool_repo
-from app.schemas.mcp import McpServerCreate, McpServerUpdate
 from services.admin_web.api_support import (
     ApiError,
     api_route,
@@ -33,8 +33,11 @@ from services.admin_web.mcp_api import (
     EDITOR_COMPONENT,
     PAGE_CODE,
     REFRESH_COMPONENT,
+    create_payload,
+    encrypt_map,
     invalid_error,
     server_payload,
+    update_fields,
 )
 from services.admin_web.mcp_operations import validate_mcp_connection
 
@@ -76,15 +79,7 @@ def register(app: Any) -> None:
                     exists=lambda candidate: _code_taken(db, candidate),
                 )
             try:
-                payload = McpServerCreate(
-                    code=code,
-                    name=str(body.get("name") or ""),
-                    transport=transport,
-                    url=str(body.get("url") or "") or None,
-                    command=str(body.get("command") or "") or None,
-                    timeout_sec=int(body.get("timeoutSec") or 30),
-                    enabled=True,
-                )
+                payload = create_payload(code, body)
                 await validate_mcp_connection(
                     payload.transport, command=payload.command, url=payload.url
                 )
@@ -98,7 +93,11 @@ def register(app: Any) -> None:
                 name=payload.name or payload.code,
                 transport=payload.transport,
                 command=payload.command,
+                args=payload.args,
+                env=encrypt_map(payload.env),
                 url=payload.url,
+                headers=encrypt_map(payload.headers),
+                allow_tools=payload.allow_tools,
                 timeout_sec=payload.timeout_sec,
                 auth_type="none",
                 enabled=1,
@@ -130,31 +129,13 @@ def register(app: Any) -> None:
             existing = await mcp_server_repo.get_by_code(db, code)
             if existing is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
-            # 部分更新：没传的端点字段沿用库里已有的值。只改「名字」的
-            # 请求不该因为「没带 URL」而被判成配置不合法。
-            command = (
-                (str(body.get("command") or "") or None)
-                if "command" in body
-                else existing.command
-            )
-            url = (
-                (str(body.get("url") or "") or None) if "url" in body else existing.url
-            )
             try:
-                payload = McpServerUpdate(
-                    name=str(body.get("name") or code),
-                    timeout_sec=int(body.get("timeoutSec") or 30),
-                    command=command,
-                    url=url,
-                )
+                payload, updates, invalidates_tools = update_fields(existing, body)
                 await validate_mcp_connection(
                     existing.transport, command=payload.command, url=payload.url
                 )
             except _VALIDATION_ERRORS as exc:
                 raise invalid_error(exc, existing.transport) from exc
-            invalidates_tools = (
-                payload.command != existing.command or payload.url != existing.url
-            )
             # 端点没变时，不要把未传的字段也写回库。
             if invalidates_tools and await mcp_server_repo.agents_using(
                 db, existing
@@ -164,13 +145,13 @@ def register(app: Any) -> None:
                     "该 MCP 服务器正被智能体引用，不能改端点",
                     status_code=409,
                 )
-            row = await mcp_server_repo.update(
-                db, code, payload.model_dump(exclude_unset=True)
-            )
+            row = await mcp_server_repo.update(db, code, updates)
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
             if invalidates_tools:
+                # 工具快照与活连接描述的都是旧配置，必须一起失效。
                 await mcp_tool_repo.replace_for_server(db, existing.id, [])
+                await mcp_manager.close_server(code)
             await audit_principal_action(
                 db,
                 principal,
@@ -214,6 +195,8 @@ def register(app: Any) -> None:
             )
             if row is None:
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
+            if not enabled:
+                await mcp_manager.close_server(code)
             await audit_principal_action(
                 db,
                 principal,
@@ -298,6 +281,7 @@ def register(app: Any) -> None:
             )
             if not await mcp_server_repo.delete(db, code):
                 raise ApiError("missing", "MCP 服务器不存在", status_code=404)
+            await mcp_manager.close_server(code)
             await audit_principal_action(
                 db,
                 principal,

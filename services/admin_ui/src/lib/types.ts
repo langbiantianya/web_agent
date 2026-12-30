@@ -335,6 +335,7 @@ export interface McpServer {
 	name: string;
 	transport: 'stdio' | 'http';
 	command: string;
+	args: string[];
 	url: string;
 	envKeys: string[];
 	headerKeys: string[];
@@ -360,6 +361,8 @@ export interface McpInput {
 	transport: 'stdio' | 'http';
 	url: string;
 	command: string;
+	/** stdio 的启动参数（每个元素是一个 argv）。 */
+	args: string[];
 	timeoutSec: number | string;
 	enabled: boolean;
 }
