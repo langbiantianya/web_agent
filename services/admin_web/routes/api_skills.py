@@ -1,16 +1,18 @@
-"""技能资源的 JSON API（V4.10）。
+"""技能资源的 JSON API（V4.10，V4.25 扩展）。
 
 技能比 Agent 多一层**修订历史**：每次更新都先把旧正文与资源快照写进
-``skill_revision``，这样正文写坏了可以回滚。这条逻辑**只有一份**
-（见 ``skill_repo.add_revision``），不在这里重写。
+skill_revision，这样正文写坏了可以回滚。这条逻辑**只有一份**（见
+skill_repo.add_revision 与 skill_api.snapshot），不在这里重写。
 
 **仍然只有一份授权判定**：越权、CSRF、页面与组件权限都在
-``api_support.authorize`` 里，Python 侧唯一。
+api_support.authorize 里，Python 侧唯一。
+
+这里只管技能的增删改查；**技能包导入（zip）与资源上传 / 删除**在
+api_skills_package.py（V4.25）——拆开是为了守住单文件 350 行的上限。
 """
 
 from __future__ import annotations
 
-import hashlib
 from typing import Any
 
 from ludic.web import Request
@@ -30,60 +32,23 @@ from services.admin_web.api_support import (
 from services.admin_web.audit import audit_principal_action
 from services.admin_web.codegen import generate_code
 from services.admin_web.listing import parse_list_params, search_term
-
-PAGE_CODE = "skills"
-COMPONENT_CODE = "skill_editor"
+from services.admin_web.skill_api import (
+    COMPONENT_CODE,
+    PAGE_CODE,
+    detail_payload,
+    field_errors,
+    runtime_metadata,
+    skill_payload,
+    snapshot,
+    tools_text,
+)
 
 
 async def _code_taken(db: Any, code: str) -> bool:
-    """该技能 code 是否已被占用。"""
-    return await skill_repo.get_by_code(db, code) is not None
-
-
-def skill_payload(row: Any, used_by: list[str] | None = None) -> dict[str, Any]:
-    """把技能行整理成前端形状。"""
-    return {
-        "code": row.code,
-        "name": row.name,
-        "description": row.description or "",
-        "allowedTools": [
-            item.strip()
-            for item in (row.allowed_tools or "").split(",")
-            if item.strip()
-        ],
-        "body": row.body or "",
-        "status": row.status or "published",
-        "enabled": bool(row.enabled),
-        "origin": row.origin or "manual",
-        "version": row.version,
-        "contentHash": row.content_hash or "",
-        "usedBy": list(used_by or []),
-        "createdAt": row.created_at.isoformat() if row.created_at else None,
-        "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
-    }
-
-
-def _tools_text(value: Any) -> str:
-    """把工具列表规整成库里存的逗号分隔文本。"""
-    if isinstance(value, str):
-        items = [item.strip() for item in value.split(",")]
-    elif isinstance(value, list):
-        items = [str(item).strip() for item in value]
-    else:
-        items = []
-    return ", ".join(item for item in items if item)
-
-
-def _field_errors(exc: Exception) -> dict[str, str]:
-    """把校验错误压成「字段 → 提示」。"""
-    if isinstance(exc, ValidationError):
-        errors: dict[str, str] = {}
-        for item in exc.errors():
-            errors.setdefault(
-                str((item.get("loc") or ("form",))[-1]), item.get("msg") or "字段不合法"
-            )
-        return errors
-    return {"body": str(exc)}
+    """该技能 code 是否已被占用（含已归档的：code 在库里是唯一键）。"""
+    return (
+        await skill_repo.get_by_code(db, code, include_deleted=True) is not None
+    )
 
 
 def register(app: Any) -> None:
@@ -108,15 +73,12 @@ def register(app: Any) -> None:
                 search=search or None,
                 sort=params.sort,
             )
-            total = await skill_repo.count(
-                db, search=search or None
-            )
+            total = await skill_repo.count(db, search=search or None)
             bindings = await agent_repo.skill_binding_map(db)
             return json_response(
                 {
                     "items": [
-                        skill_payload(row, bindings.get(row.code, []))
-                        for row in rows
+                        skill_payload(row, bindings.get(row.code, [])) for row in rows
                     ],
                     "total": total,
                     "page": {
@@ -133,7 +95,7 @@ def register(app: Any) -> None:
     @app.get("/admin/api/skills/{code}")
     @api_route
     async def api_skills_get(code: str, request: Request):
-        """取单个技能。"""
+        """取单个技能（含资源清单与运行档）。"""
         db, principal, _csrf = await authorize(
             request, page_code=PAGE_CODE, component_code=COMPONENT_CODE, write=False
         )
@@ -141,10 +103,7 @@ def register(app: Any) -> None:
             row = await skill_repo.get_by_code(db, code)
             if row is None:
                 raise ApiError("missing", "技能不存在", status_code=404)
-            bindings = await agent_repo.skill_binding_map(db)
-            return json_response(
-                {"item": skill_payload(row, bindings.get(row.code, []))}
-            )
+            return json_response({"item": await detail_payload(db, row)})
         finally:
             await db.close()
 
@@ -169,7 +128,9 @@ def register(app: Any) -> None:
                 payload = SkillCreate(
                     code=code,
                     description=str(body.get("description") or ""),
-                    allowed_tools=_tools_text(body.get("allowedTools")),
+                    license=str(body.get("license") or ""),
+                    compatibility=str(body.get("compatibility") or ""),
+                    allowed_tools=tools_text(body.get("allowedTools")),
                     body=str(body.get("body") or ""),
                     status=str(body.get("status") or "published"),
                     enabled=bool(body.get("enabled", True)),
@@ -179,15 +140,21 @@ def register(app: Any) -> None:
                     "invalid_input",
                     "提交的字段不合法",
                     status_code=400,
-                    field_errors=_field_errors(exc),
+                    field_errors=field_errors(exc),
                 ) from exc
-            if await skill_repo.get_by_code(db, payload.code):
+            if await skill_repo.get_by_code(db, payload.code, include_deleted=True):
+                # 归档的技能也占着 code（code 唯一）：一并挡住，而不是让 insert
+                # 撞唯一约束变成 500。
                 raise ApiError("duplicate", "该技能 code 已存在", status_code=409)
+            metadata = runtime_metadata(body, None) or {}
             row = await skill_repo.create(
                 db,
                 code=payload.code,
                 name=payload.code,
                 description=payload.description,
+                license=payload.license,
+                compatibility=payload.compatibility,
+                metadata_=metadata,
                 allowed_tools=payload.allowed_tools,
                 body=payload.body,
                 status=payload.status,
@@ -203,7 +170,7 @@ def register(app: Any) -> None:
                 target_id=row.code,
             )
             await db.commit()
-            return json_response({"item": skill_payload(row)}, status_code=201)
+            return json_response({"item": await detail_payload(db, row)}, status_code=201)
         finally:
             await db.close()
 
@@ -222,7 +189,19 @@ def register(app: Any) -> None:
             try:
                 payload = SkillUpdate(
                     description=str(body.get("description") or ""),
-                    allowed_tools=_tools_text(body.get("allowedTools")),
+                    # license / compatibility 是 V4.25 才进表单的：老调用方不传
+                    # 就保持原值，不要把导入时带进来的值悄悄清空。
+                    license=(
+                        str(body.get("license") or "")
+                        if "license" in body
+                        else (existing.license or "")
+                    ),
+                    compatibility=(
+                        str(body.get("compatibility") or "")
+                        if "compatibility" in body
+                        else (existing.compatibility or "")
+                    ),
+                    allowed_tools=tools_text(body.get("allowedTools")),
                     body=str(body.get("body") or ""),
                     status=str(body.get("status") or existing.status),
                     enabled=bool(body.get("enabled", bool(existing.enabled))),
@@ -232,12 +211,11 @@ def register(app: Any) -> None:
                     "invalid_input",
                     "提交的字段不合法",
                     status_code=400,
-                    field_errors=_field_errors(exc),
+                    field_errors=field_errors(exc),
                 ) from exc
             bindings = await agent_repo.skill_binding_map(db)
-            disables_active = (
-                bool(existing.enabled)
-                and (not payload.enabled or payload.status == "draft")
+            disables_active = bool(existing.enabled) and (
+                not payload.enabled or payload.status == "draft"
             )
             if code in bindings and disables_active:
                 raise ApiError(
@@ -246,36 +224,14 @@ def register(app: Any) -> None:
                     status_code=409,
                 )
             resources = await skill_repo.list_resources(db, existing.id)
-            await skill_repo.add_revision(
-                db,
-                existing.id,
-                existing.version,
-                existing.body or "",
-                [
-                    {
-                        "path": item.path,
-                        "sha256": hashlib.sha256(item.content).hexdigest(),
-                        "is_text": bool(item.is_text),
-                        "size_bytes": item.size_bytes,
-                    }
-                    for item in resources
-                ],
-                principal.username,
-                "admin web update",
-                resource_blobs=[
-                    {
-                        "path": item.path,
-                        "mime_type": item.mime_type,
-                        "is_text": item.is_text,
-                        "content": item.content,
-                    }
-                    for item in resources
-                ],
-            )
+            await snapshot(db, existing, principal.username, "admin web update")
             fields = payload.model_dump(exclude_unset=True)
             fields["enabled"] = (
                 1 if fields["enabled"] and fields["status"] == "published" else 0
             )
+            metadata = runtime_metadata(body, existing.metadata_)
+            if metadata is not None:
+                fields["metadata_"] = metadata
             fields["content_hash"] = compute_content_hash(
                 payload.body or "",
                 [(item.path, item.content) for item in resources],
@@ -291,7 +247,7 @@ def register(app: Any) -> None:
                 target_id=code,
             )
             await db.commit()
-            return json_response({"item": skill_payload(row)})
+            return json_response({"item": await detail_payload(db, row)})
         finally:
             await db.close()
 
@@ -306,9 +262,7 @@ def register(app: Any) -> None:
             bindings = await agent_repo.skill_binding_map(db)
             if code in bindings:
                 raise ApiError(
-                    "in_use",
-                    "该技能正被智能体引用，不能归档",
-                    status_code=409,
+                    "in_use", "该技能正被智能体引用，不能归档", status_code=409
                 )
             if not await skill_repo.soft_delete(db, code):
                 raise ApiError("missing", "技能不存在", status_code=404)

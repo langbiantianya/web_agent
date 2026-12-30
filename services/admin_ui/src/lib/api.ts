@@ -38,6 +38,8 @@ import type {
 	PlatformAdminListPayload,
 	PreferencesPayload,
 	RoleItem,
+	SkillImportPreview,
+	SkillImportResult,
 	SkillInput,
 	SkillListPayload,
 	ToolCatalogItem,
@@ -107,8 +109,8 @@ function inferCode(status: number): string {
 export interface AdminFetchOptions {
 	/** 请求方法。 */
 	method?: string;
-	/** 请求体。 */
-	body?: string;
+	/** 请求体：JSON 文本，或文件上传用的 FormData。 */
+	body?: string | FormData;
 	/** 附加请求头。 */
 	headers?: Record<string, string>;
 	/** 超时毫秒数；默认 {@link ADMIN_API_TIMEOUT_MS}。 */
@@ -147,7 +149,7 @@ export async function adminFetch<T>(
 	if (method !== 'GET' && method !== 'HEAD' && sessionCsrfToken) {
 		headers.set('x-csrf-token', sessionCsrfToken);
 	}
-	if (options.body !== undefined && !headers.has('content-type')) {
+	if (typeof options.body === 'string' && !headers.has('content-type')) {
 		headers.set('content-type', 'application/json');
 	}
 	const response = await fetch(path, {
@@ -371,6 +373,14 @@ export async function loadSkills(
 	return await adminFetch<SkillListPayload>(`/admin/api/skills${listQuery(query)}`);
 }
 
+/** 读取单个技能（详情，带资源清单）。 */
+export async function loadSkill(code: string): Promise<AdminSkill> {
+	const result = await adminFetch<{ item: AdminSkill }>(
+		`/admin/api/skills/${encodeURIComponent(code)}`
+	);
+	return result.item;
+}
+
 /** 创建技能。 */
 export async function createSkill(
 	input: SkillInput
@@ -404,6 +414,62 @@ export async function archiveSkill(
 	await adminFetch<{ ok: boolean }>(`/admin/api/skills/${encodeURIComponent(code)}/archive`, {
 		method: 'POST',
 	});
+}
+
+/** 解析上传的技能包 zip 并返回预览（不落库）。 */
+export async function previewSkillImport(file: File): Promise<SkillImportPreview> {
+	const form = new FormData();
+	form.append('file', file);
+	return await adminFetch<SkillImportPreview>('/admin/api/skills/import/preview', {
+		method: 'POST',
+		body: form,
+		// 技能包最大 8 MB 量级：在本地网络里解析一下也不止默认的 15 秒宽裕，但
+		// 上传比普通 JSON 慢，给个更宽的超时。
+		timeoutMs: 60_000
+	});
+}
+
+/** 导入技能包。overwrite=true 时整体替换同名技能。 */
+export async function importSkill(
+	file: File,
+	overwrite: boolean
+): Promise<SkillImportResult> {
+	const form = new FormData();
+	form.append('file', file);
+	form.append('overwrite', overwrite ? '1' : '0');
+	return await adminFetch<SkillImportResult>('/admin/api/skills/import', {
+		method: 'POST',
+		body: form,
+		timeoutMs: 60_000
+	});
+}
+
+/** 给技能上传（或覆盖）一个资源文件。 */
+export async function uploadSkillResource(
+	code: string,
+	path: string,
+	file: File
+): Promise<AdminSkill> {
+	const form = new FormData();
+	form.append('path', path);
+	form.append('file', file);
+	const result = await adminFetch<{ item: AdminSkill }>(
+		`/admin/api/skills/${encodeURIComponent(code)}/resources`,
+		{ method: 'POST', body: form, timeoutMs: 60_000 }
+	);
+	return result.item;
+}
+
+/** 删除技能的一个资源文件。 */
+export async function deleteSkillResource(
+	code: string,
+	path: string
+): Promise<AdminSkill> {
+	const result = await adminFetch<{ item: AdminSkill }>(
+		`/admin/api/skills/${encodeURIComponent(code)}/resources?path=${encodeURIComponent(path)}`,
+		{ method: 'DELETE' }
+	);
+	return result.item;
 }
 
 /** 读取 MCP 服务器列表。 */

@@ -186,6 +186,12 @@ src/
 - 数据来自 `GET /admin/api/tools`（`types.ts` 的 `ToolCatalogItem`），按「内置工具 /
   Studio 代码执行 / MCP 工具」三块展示：名字、描述、参数 Schema（`<details>` 折叠）、
   来源、引用它的智能体、是否对智能体开放；
+- **技能页**（`src/routes/skills/`，V4.25）：`+page.svelte` 管列表 / 编辑 /
+  资源 / 提交，`SkillForm.svelte` 是新建与编辑共用的五节表单（每字段带「?」说明
+  与示例），`SkillImport.svelte` 走「选 zip → 解析并预览 → 导入」两步（撞码时要
+  显式勾选覆盖；预览只解析不落库，显示包内资源清单与 `skill_risk` 的风险提示）。
+  编辑区下半部分是资源管理：列表 + 「路径 + 文件」上传（同路径即覆盖）+ 删除；
+  删除 / 归档走 `askConfirm`，有未保存草稿时的行内操作先确认丢弃。
 - **Studio 代码执行**分组（V4.23）是 `source: 'studio'` 的工具（`skill_exec` 跑技能包
   脚本、`run_code` 跑模型现场写的代码）。它们**始终列出**，但 `available: false` 时整组
   上方给一条红色横幅、启用按钮置灰（`studio 未就绪`）——与后端「studio 没配就不注册」
@@ -256,6 +262,7 @@ toast**（`timeout: 0`），点「撤销删除」按钮后调用 `undoDelete(und
 - [V4.14：智能体工作流化与页面权限树](../../app/design/v4.14-agent-workflow-and-permission-tree.md)（权限树页面与智能体页的编排工作流字段）
 - [V4.10 § 智能体表单与工具配置](../../app/design/v4.10-sveltekit-admin-ui.md#智能体表单与工具配置v422)（V4.22：六节表单、`?` 说明浮层、工具/技能下拉多选、`/admin/tools` 工具配置页）
 - [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md)（`run_code`、工具目录 `source=studio` 与可用性）
+- [V4.25：标准技能包（zip）导入与技能配置流程](../../app/design/v4.25-skill-package-import.md)（`/admin/skills` 的上传预览、编辑表单、运行档与资源管理）
 - [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md)（智能体运行时参数、工作流节点覆盖编辑框）
 - [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md)（新建工作流的模板选择器）
 - [services/admin_web/README.md](../admin_web/README.md)：API、鉴权与静态分发

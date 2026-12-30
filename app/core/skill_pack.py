@@ -171,6 +171,12 @@ def parse_skill_md(text: str) -> ParsedSkill:
     if len(compatibility) > _COMPATIBILITY_MAX:
         raise SkillPackError(f"compatibility 超过 {_COMPATIBILITY_MAX} 字符")
     allowed_tools = data.get("allowed-tools") or ""
+    if isinstance(allowed_tools, list):
+        # 规范原文是空格分隔的字符串；YAML 列表是常见变体（有的工具这么写），
+        # 收下来统一成 ", " 文本——库里的列是文本，读的时候两种都认。
+        if not all(isinstance(item, str) for item in allowed_tools):
+            raise SkillPackError("allowed-tools 列表里只能放字符串")
+        allowed_tools = ", ".join(item.strip() for item in allowed_tools if item.strip())
     if not isinstance(allowed_tools, str):
         raise SkillPackError("allowed-tools 必须是字符串")
     frontmatter = SkillFrontmatter(

@@ -18,6 +18,7 @@
 | 智能体配置表单与工具配置页 | V4.22 | **已完成**：智能体表单分六节、每个输入旁 `?` 悬浮显示说明与示例；工具与技能改为带搜索的下拉多选（候选项来自已有配置）；新增 `/admin/tools` 工具配置页（`tool_setting` 开关，停用后不能再绑给智能体） |
 | studio 代码执行工具与工具配置页 studio 分组 | V4.23 | **已完成**：新增可选工具 `run_code`（模型现场写代码 → studio fast 档）；管理端启动期也探活 studio，`skill_exec` / `run_code` 在工具配置页与智能体表单里以「Studio 代码执行」分组出现（不可用时置灰）；端到端验证智能体调用技能与工具 |
 | 单租户收敛 | V4.24 | **已完成**：全仓删除多租户——各表 `tenant_id` 列与索引、`binding_scope`、Casbin 租户域、`?tenantId=` 与 `X-Tenant-ID` 全部移除；权限绑定只留全局，内置角色 `tenant_admin` 改名 `admin`，客户端可见范围改为全局；迁移 `0031_drop_tenant` 不可逆，预检脚本 `scripts/tenant_preflight.py` 保留 |
+| 标准技能包（zip）导入与技能配置流程 | V4.25 | **已完成**：`parse_skill_package` 认标准目录包（`<name>/SKILL.md` + `scripts/` `references/` `assets/`，可外层套目录，目录名须等于 `name`）；管理面新增 `/admin/api/skills/import/preview`、`/admin/api/skills/import`（overwrite 覆盖导入）与 `/admin/api/skills/{code}/resources` 上传 / 删除；`/admin/skills` 改为「上传预览 → 导入 → 编辑（含运行档与资源）」 |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
@@ -63,6 +64,7 @@
 | [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算 |
 | [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md) | 新建工作流选择常用多节点骨架，后端展开并校验 |
 | [V4.17：JSON Schema 服务端校验与上游结构化输出](../../app/design/v4.17-json-schema-and-upstream-fields.md) | Schema 语法/实例校验、失败重试策略、`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 寻址 |
+| [V4.25：标准技能包（zip）导入与技能配置流程](../../app/design/v4.25-skill-package-import.md) | Agent Skills 目录包归一、zip 预览 / 导入 / 覆盖导入、技能资源上传删除、表单补齐 license / compatibility / 运行档 |
 | [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 
 ### studio 服务
@@ -121,6 +123,7 @@
 | V4.17 | JSON Schema 校验与上游结构化字段 | 不合 Schema 触发节点重试；`upstream_json` 保存解析结果，模板可按 `upstream.<outputKey>.<field>` 取字段 | 已完成 |
 | V4.23 | studio 代码执行工具 `run_code` 与工具配置页 studio 分组 | 模型现场写的代码走 studio fast 档；管理端与客户端同一份 studio 可用性判断，工具目录新增 `studio` 来源与可用状态 | 已完成 |
 | V4.24 | 单租户收敛：删除各表 tenant_id 列与索引、Casbin 去域（r/p/g 无域）、权限绑定只留全局、内置角色 tenant_admin 改名为 admin、移除 ?tenantId= 与 X-Tenant-ID、客户端可见范围改为全局 | 平台语义为单租户：所有用户可见全部 Agent / 工作流 / 技能 / MCP 服务器；迁移 0031_drop_tenant 不可逆 | 已完成 |
+| V4.25 | 标准技能包（zip）导入与技能配置流程 | 标准 Agent Skills 目录包可导入（预览不落库、默认草稿 + 停用、撞码需显式覆盖）；资源可上传 / 删除；表单可配 license / compatibility / 运行档；校验全部在后端 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -206,6 +209,7 @@
 | 新建 Agent 流时选择常用模板 | [V4.16](../../app/design/v4.16-agent-workflow-templates.md) |
 | JSON Schema 校验失败、或下游模板引用上游 JSON 字段 | [V4.17](../../app/design/v4.17-json-schema-and-upstream-fields.md) |
 | 让智能体在 studio 沙箱里跑代码（`run_code` / `skill_exec`）、工具配置页的 studio 分组 | [V4.23](../../app/design/v4.23-studio-code-tools.md) |
+| 上传标准 Skill 包（zip）、导入预览 / 覆盖、技能资源管理或技能配置表单 | [V4.25](../../app/design/v4.25-skill-package-import.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |

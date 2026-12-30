@@ -85,8 +85,8 @@ SvelteKit）：登录页、业务页、工作流画布全部由 `services/admin_
 
 资源域的管理面 API 按域拆成独立模块（`routes/api_agents.py`、
 `routes/api_agents_write.py`、`routes/api_llm.py`、`routes/api_skills.py`、
-`routes/api_tools.py`、`routes/api_mcp.py`、`routes/api_mcp_write.py`、
-`routes/api_workflows.py`），
+`routes/api_skills_package.py`、`routes/api_tools.py`、`routes/api_mcp.py`、
+`routes/api_mcp_write.py`、`routes/api_workflows.py`），
 访问控制域另有一组（`routes/api_access.py`、`api_access_components.py`、
 `api_access_roles.py`、`api_access_roles_write.py`、`api_access_mappings.py`、
 `api_platform_admins.py`、`api_preferences.py`、`api_audit.py`、
@@ -239,7 +239,13 @@ cp315 轮子），客户端镜像被 `zstandard` / `orjson` 卡住，解锁条�
   停用，或 studio 未就绪）。studio 类工具**不可用时也会列出来**（`available=false`），
   勾不到也绑不上——与「studio 没配就根本不注册」的运行时口径一致。
   **工具本身不在这里定义**——配置里不能写执行逻辑的底线不变（见 `app/core/tools.py`）。
-- `/admin/skills`：技能草稿/发布状态、正文修订和归档。
+- `/admin/skills`（V4.25）：标准技能包（zip）上传 → 解析预览（不落库）→ 导入
+  （默认草稿 + 停用；撞码要显式勾选覆盖）→ 编辑（描述 / license / compatibility /
+  正文 / allowed-tools / 运行档 / 状态）→ 管理资源（`scripts/` `references/`
+  `assets/` 上传、覆盖、删除）→ 发布启用；列表里多一列「来源」（导入 / 手工）。
+  后端端点是 `POST /admin/api/skills/import/preview`、`POST /admin/api/skills/import`
+  与 `POST|DELETE /admin/api/skills/{code}/resources`（见 `routes/api_skills_package.py`
+  与 `skill_api.py`，设计见 [V4.25](../app/design/v4.25-skill-package-import.md)）。
 - `/admin/mcp`：MCP 连接、启停、删除和工具目录刷新。
 - `/admin/llm`：LLM 接口优先级、默认模型、启停和只写 API Key；页面说明统一走
   OpenAI 兼容协议，内置 DeepSeek、阿里百炼的接入预设，可从下拉框快速填入表单。

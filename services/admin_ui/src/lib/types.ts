@@ -224,11 +224,29 @@ export interface LlmProbeResult {
 	/** 402/429：地址与密钥可用，只是账号被限流或额度不足。 */
 	limited?: boolean;
 }
+/** 技能资源（文件）：路径是相对技能根的查表键，内容只在服务端。 */
+export interface SkillResource {
+	path: string;
+	sizeBytes: number;
+	mimeType: string;
+	isText: boolean;
+}
+
+/** 技能运行档：SKILL.md metadata 里的 runtime-* 三个键。 */
+export interface SkillRuntime {
+	profile: 'fast' | 'isolated';
+	image: string;
+	timeoutMs: number | null;
+}
+
 /** 技能。 */
 export interface AdminSkill {
 	code: string;
 	name: string;
 	description: string;
+	license: string;
+	compatibility: string;
+	metadata: Record<string, string>;
 	allowedTools: string[];
 	body: string;
 	status: 'published' | 'draft';
@@ -236,7 +254,10 @@ export interface AdminSkill {
 	origin: string;
 	version: number;
 	contentHash: string;
+	runtime: SkillRuntime;
 	usedBy: string[];
+	/** 只有详情接口才带资源清单（列表页不带，避免 N+1）。 */
+	resources?: SkillResource[];
 	createdAt: string | null;
 	updatedAt: string | null;
 }
@@ -254,10 +275,58 @@ export interface SkillInput {
 	/** 技能名称：不传 code 时后端按它生成 code（技能名 = code）。 */
 	name?: string;
 	description: string;
+	license?: string;
+	compatibility?: string;
 	allowedTools: string | string[];
 	body: string;
 	status: string;
 	enabled: boolean;
+	/** 运行档三件套：后端并进 metadata 的 runtime-* 键并校验。 */
+	runtimeProfile?: string;
+	runtimeImage?: string;
+	runtimeTimeoutMs?: string;
+}
+
+/** 技能包预览里的包内容（POST /admin/api/skills/import/preview）。 */
+export interface SkillImportPackage {
+	code: string;
+	name: string;
+	description: string;
+	license: string;
+	compatibility: string;
+	metadata: Record<string, string>;
+	allowedTools: string[];
+	body: string;
+	bodyChars: number;
+	resources: SkillResource[];
+	totalResourceBytes: number;
+	/** SKILL.md 所在目录名（平铺包为空串）。 */
+	sourceDir: string;
+	runtime: SkillRuntime;
+}
+
+/** 预览里「同码技能已存在」的提示。 */
+export interface SkillImportConflict {
+	code: string;
+	version: number;
+	status: string;
+	enabled: boolean;
+	origin: string;
+	archived: boolean;
+}
+
+/** 技能包解析预览响应。 */
+export interface SkillImportPreview {
+	package: SkillImportPackage;
+	warnings: string[];
+	conflict: SkillImportConflict | null;
+}
+
+/** 技能包导入响应。 */
+export interface SkillImportResult {
+	item: AdminSkill;
+	warnings: string[];
+	created: boolean;
 }
 
 /** MCP 服务器。 */

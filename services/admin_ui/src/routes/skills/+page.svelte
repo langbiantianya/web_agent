@@ -1,14 +1,36 @@
 <script lang="ts">
+	/**
+	 * 技能页（V4.25）。
+	 *
+	 * 列表 + 两条新建路径 + 一个编辑区：
+	 *
+	 * - **上传技能包（zip）**：先解析预览（不落库）→ 看过内容与风险提示 → 导入；
+	 *   撞码时要显式勾选覆盖。导入后直接进编辑区，导入默认是草稿 + 停用。
+	 * - **手动创建**：与编辑共用同一个 SkillForm。
+	 * - **编辑**：改 SKILL.md 的字段 / 正文 / 运行档 / 状态，并管理 resources
+	 *   （scripts/ references/ assets/ 下的文件：上传、覆盖、删除）。
+	 *
+	 * 校验全部在后端（字段上限、运行档组合、资源路径与大小），这里只负责收集
+	 * 与回显 fieldErrors。
+	 */
 	import { goto } from '$app/navigation';
 	import Button from '../../lib/components/Button.svelte';
 	import Field from '../../lib/components/Field.svelte';
 	import Panel from '../../lib/components/Panel.svelte';
 	import Toolbar from '../../lib/components/Toolbar.svelte';
+	import SkillForm from './SkillForm.svelte';
+	import SkillImport from './SkillImport.svelte';
 	import { t, type Locale } from '#lib/i18n';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { pushToast } from '#lib/toast.svelte';
 	import { isDirty, setDirty, trackFormDirty } from '#lib/dirty.svelte';
-	import { archiveSkill, createSkill, updateSkill } from '#lib/api';
+	import {
+		archiveSkill,
+		createSkill,
+		deleteSkillResource,
+		updateSkill,
+		uploadSkillResource
+	} from '#lib/api';
 	import { actionName, fieldOn, fieldText, formFailure, type FormState } from '#lib/load';
 	import { appPath } from '#lib/paths';
 	import type { SkillInput } from '#lib/types';
@@ -18,12 +40,15 @@
 
 	const locale = $derived(data.locale as Locale);
 	const payload = $derived(data.payload);
-	const editing = $derived(payload.items.find((item) => item.code === data.editing) ?? null);
+	const editing = $derived(data.detail);
+	const resources = $derived(editing?.resources ?? []);
 
 	let formState = $state<FormState | null>(null);
 	let busy = $state(false);
 	let editForm = $state<HTMLFormElement | null>(null);
 	let createForm = $state<HTMLFormElement | null>(null);
+	/** 新建成功后自增：用 {#key} 重建新建表单，清掉上一次填的值。 */
+	let createEpoch = $state(0);
 	const fieldErrors = $derived((formState?.fieldErrors ?? {}) as Record<string, string>);
 	const sorts = $derived([
 		{ value: '', label: t(locale, 'skills.sort.default') },
@@ -57,43 +82,72 @@
 		};
 	});
 
-	/** 表单 → 技能写入载荷；allowedTools 文本由后端切分与归一，其余约束同样在后端校验。 */
+	/** 表单 → 技能写入载荷；所有校验（字段上限、运行档组合、code 规则）由后端做。 */
 	function readInput(fd: FormData): SkillInput {
 		return {
 			description: fieldText(fd, 'description'),
+			license: fieldText(fd, 'license'),
+			compatibility: fieldText(fd, 'compatibility'),
 			allowedTools: fieldText(fd, 'allowedTools'),
 			body: fieldText(fd, 'body'),
 			status: fieldText(fd, 'status'),
-			enabled: fieldOn(fd, 'enabled')
+			enabled: fieldOn(fd, 'enabled'),
+			runtimeProfile: fieldText(fd, 'runtimeProfile'),
+			runtimeImage: fieldText(fd, 'runtimeImage'),
+			runtimeTimeoutMs: fieldText(fd, 'runtimeTimeoutMs')
 		};
+	}
+
+	/** 来源徽标：导入 / 手工。 */
+	function originLabel(origin: string): string {
+		return origin === 'import'
+			? t(locale, 'skills.origin.import')
+			: t(locale, 'skills.origin.manual');
+	}
+
+	/** 回编辑区（刷新详情：版本号变了表单要跟着重建）。 */
+	async function reloadEdit(code: string): Promise<void> {
+		await goto(`${appPath('/skills')}?edit=${encodeURIComponent(code)}`, {
+			invalidateAll: true
+		});
 	}
 
 	async function onSubmit(event: SubmitEvent) {
 		const form = event.target;
 		if (!(form instanceof HTMLFormElement)) return;
-		// GET 表单（搜索/排序/分页/审计筛选）交给浏览器正常导航。
+		// GET 表单（搜索/排序/分页）交给浏览器正常导航。
 		if ((form.getAttribute('method') ?? 'get').toUpperCase() === 'GET') return;
 		event.preventDefault();
 		if (busy) return;
 		const action = actionName(event, form);
 		const fd = new FormData(form);
-		// 评审盲区③：行内归档成功后会清掉编辑/新建区的未保存草稿，先确认再执行。
+		// 行内归档 / 资源操作成功后会重载页面、清掉编辑区的未保存草稿，先确认。
 		if (isDirty() && form !== editForm && form !== createForm) {
 			const go = await askConfirm({
-				title: '丢弃未保存的编辑？',
-				description: '当前编辑/新建表单里有未保存的修改，继续这个操作会把它们丢弃。',
-				confirmLabel: '继续',
+				title: t(locale, 'skills.confirm.discardTitle'),
+				description: t(locale, 'skills.confirm.discardDesc'),
+				confirmLabel: t(locale, 'skills.confirm.discardLabel'),
 				danger: true
 			});
 			if (!go) return;
 		}
-		let archiveCode = '';
+		const code = fieldText(fd, 'code').trim();
 		if (action === 'archive') {
-			archiveCode = fieldText(fd, 'code');
 			const ok = await askConfirm({
-				title: `归档技能「${archiveCode}」`,
-				description: '归档后技能停用，已引用它的 Agent 将无法加载该技能。',
-				confirmLabel: '归档',
+				title: t(locale, 'skills.confirm.archiveTitle', { code }),
+				description: t(locale, 'skills.confirm.archiveDesc'),
+				confirmLabel: t(locale, 'skills.confirm.archiveLabel'),
+				danger: true
+			});
+			if (!ok) return;
+			if (busy) return;
+		}
+		if (action === 'deleteResource') {
+			const path = fieldText(fd, 'path');
+			const ok = await askConfirm({
+				title: t(locale, 'skills.resources.deleteTitle', { path }),
+				description: t(locale, 'skills.resources.deleteDesc'),
+				confirmLabel: t(locale, 'common.delete'),
 				danger: true
 			});
 			if (!ok) return;
@@ -103,26 +157,35 @@
 		formState = null;
 		try {
 			if (action === 'create') {
-				const code = fieldText(fd, 'code').trim();
-				await createSkill({
-					...readInput(fd),
-					name: fieldText(fd, 'name').trim(),
-					...(code ? { code } : {})
-				});
+				await createSkill({ ...readInput(fd), name: fieldText(fd, 'name').trim() });
+				pushToast({ kind: 'success', message: t(locale, 'toast.created') });
+				setDirty(false);
+				createEpoch += 1;
+				await goto(appPath('/skills'), { invalidateAll: true });
 			} else if (action === 'update') {
-				await updateSkill(fieldText(fd, 'code').trim(), readInput(fd));
+				const saved = await updateSkill(code, readInput(fd));
+				pushToast({ kind: 'success', message: t(locale, 'toast.saved') });
+				setDirty(false);
+				await reloadEdit(saved.code);
 			} else if (action === 'archive') {
-				await archiveSkill(archiveCode);
+				await archiveSkill(code);
+				pushToast({ kind: 'success', message: t(locale, 'toast.toggled') });
+				setDirty(false);
+				await goto(appPath('/skills'), { invalidateAll: true });
+			} else if (action === 'uploadResource') {
+				const picked = fd.get('file');
+				// 没选文件也照样提交：后端返回「必填」的字段级错误，前端不复制这条规则。
+				const file = picked instanceof File ? picked : new File([], '');
+				await uploadSkillResource(code, fieldText(fd, 'path').trim(), file);
+				pushToast({ kind: 'success', message: t(locale, 'toast.saved') });
+				setDirty(false);
+				await reloadEdit(code);
+			} else if (action === 'deleteResource') {
+				await deleteSkillResource(code, fieldText(fd, 'path'));
+				pushToast({ kind: 'success', message: t(locale, 'toast.deleted') });
+				setDirty(false);
+				await reloadEdit(code);
 			}
-			const successKey =
-				action === 'create'
-					? 'toast.created'
-					: action === 'archive'
-						? 'toast.toggled'
-						: 'toast.saved';
-			pushToast({ kind: 'success', message: t(locale, successKey) });
-			setDirty(false);
-			await goto(appPath('/skills'), { invalidateAll: true });
 		} catch (cause) {
 			formState = await formFailure(cause, locale);
 		} finally {
@@ -169,12 +232,13 @@
 			<p class="text-sm text-ink-muted">{t(locale, 'common.empty')}</p>
 		{:else}
 			<div class="overflow-x-auto">
-				<table class="w-full min-w-[720px] text-left text-sm">
+				<table class="w-full min-w-[760px] text-left text-sm">
 					<thead class="text-xs uppercase tracking-wider text-ink-muted">
 						<tr>
 							<th class="pb-2 pr-4">{t(locale, 'common.code')}</th>
-							<th class="pb-2 pr-4">{t(locale, 'agents.field.description')}</th>
+							<th class="pb-2 pr-4">{t(locale, 'skills.field.description')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'common.status')}</th>
+							<th class="pb-2 pr-4">{t(locale, 'skills.column.origin')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'common.usedBy')}</th>
 							<th class="pb-2 pr-4">{t(locale, 'common.actions')}</th>
 						</tr>
@@ -187,6 +251,7 @@
 								<td class="py-2 pr-4">
 									{t(locale, `skills.status.${item.status}` as 'skills.status.published')}
 								</td>
+								<td class="py-2 pr-4 text-xs text-ink-muted">{originLabel(item.origin)}</td>
 								<td class="py-2 pr-4 text-xs text-ink-muted">
 									{item.usedBy.join(', ') || '—'}
 								</td>
@@ -216,112 +281,101 @@
 
 	{#if editing}
 		<Panel title={t(locale, 'common.edit')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/update" bind:this={editForm}>
+			<form class="flex flex-col gap-4" method="POST" action="?/update" bind:this={editForm}>
 				<input type="hidden" name="code" value={editing.code} />
-				<Field
-					label={t(locale, 'agents.field.description')}
-					name="description"
-					value={editing.description}
-					required
-					error={fieldErrors.description}
-				/>
-				<Field
-					label={t(locale, 'skills.field.allowedTools')}
-					name="allowedTools"
-					value={editing.allowedTools.join(', ')}
-					error={fieldErrors.allowed_tools}
-				/>
-				<Field
-					label={t(locale, 'skills.field.body')}
-					name="body"
-					value={editing.body}
-					textarea
-					rows={8}
-					error={fieldErrors.body}
-				/>
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="font-medium">{t(locale, 'skills.field.status')}</span>
-						<select
-							class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-							name="status"
-						>
-							<option value="published" selected={editing.status === 'published'}>
-								{t(locale, 'skills.status.published')}
-							</option>
-							<option value="draft" selected={editing.status === 'draft'}>
-								{t(locale, 'skills.status.draft')}
-							</option>
-						</select>
-					</label>
-					<label class="flex items-end gap-2 text-sm">
-						<input type="checkbox" name="enabled" checked={editing.enabled} />
-						<span>{t(locale, 'skills.field.enabled')}</span>
-					</label>
-				</div>
+				{#key `${editing.code}:${editing.version}`}
+					<SkillForm {locale} mode="edit" values={editing} errors={fieldErrors} />
+				{/key}
 				<div class="flex gap-2">
 					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.save')}
 					</Button>
-					<a class="rounded-card border border-line px-3 py-2 text-sm" href="/admin/skills">
+					<a class="rounded-card border border-line px-3 py-2 text-sm" href={appPath('/skills')}>
 						{t(locale, 'common.cancel')}
 					</a>
 				</div>
 			</form>
+
+			<div class="mt-6 flex flex-col gap-2 border-t border-line pt-4">
+				<h3 class="text-sm font-semibold">{t(locale, 'skills.section.resources')}</h3>
+				<p class="text-xs text-ink-muted">{t(locale, 'skills.section.resourcesHint')}</p>
+				{#if resources.length === 0}
+					<p class="text-xs text-ink-muted">{t(locale, 'skills.resources.empty')}</p>
+				{:else}
+					<div class="overflow-x-auto">
+						<table class="w-full min-w-[520px] text-left text-xs">
+							<thead class="text-ink-muted">
+								<tr>
+									<th class="pb-1 pr-3">{t(locale, 'skills.resources.path')}</th>
+									<th class="pb-1 pr-3">{t(locale, 'skills.resources.file')}</th>
+									<th class="pb-1 pr-3"></th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each resources as item (item.path)}
+									<tr class="border-t border-line">
+										<td class="py-1.5 pr-3 font-mono">{item.path}</td>
+										<td class="py-1.5 pr-3 text-ink-muted">
+											{item.isText
+												? t(locale, 'skills.resources.text')
+												: t(locale, 'skills.resources.binary')}
+											· {item.sizeBytes} B
+										</td>
+										<td class="py-1.5 text-right">
+											<form method="POST" action="?/deleteResource">
+												<input type="hidden" name="code" value={editing.code} />
+												<input type="hidden" name="path" value={item.path} />
+												<button
+													class="rounded-card border border-danger px-2 py-0.5 text-xs text-danger"
+													type="submit"
+													disabled={busy}
+												>
+													{t(locale, 'common.delete')}
+												</button>
+											</form>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
+				<form
+					class="mt-2 flex flex-wrap items-end gap-3"
+					method="POST"
+					action="?/uploadResource"
+				>
+					<input type="hidden" name="code" value={editing.code} />
+					<Field
+						label={t(locale, 'skills.resources.path')}
+						name="path"
+						placeholder={t(locale, 'skills.resources.pathExample')}
+						help={t(locale, 'skills.resources.pathHelp')}
+						example={t(locale, 'skills.resources.pathExample')}
+						error={fieldErrors.path}
+					/>
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="font-medium">{t(locale, 'skills.resources.file')}</span>
+						<input class="text-sm" type="file" name="file" />
+						{#if fieldErrors.file}
+							<span class="text-xs text-danger">{fieldErrors.file}</span>
+						{/if}
+					</label>
+					<Button variant="secondary" type="submit" busy={busy}>
+						{t(locale, 'skills.resources.upload')}
+					</Button>
+				</form>
+			</div>
 		</Panel>
 	{:else}
+		<Panel title={t(locale, 'skills.import.title')}>
+			<SkillImport {locale} />
+		</Panel>
 		<Panel title={t(locale, 'common.create')}>
-			<form class="flex flex-col gap-3" method="POST" action="?/create" bind:this={createForm}>
-				<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-					<Field
-						label={t(locale, 'skills.field.name')}
-						name="name"
-						required
-						hint={t(locale, 'skills.field.nameHint')}
-						error={fieldErrors.code ?? fieldErrors.name}
-					/>
-					<Field
-						label={t(locale, 'agents.field.description')}
-						name="description"
-						required
-						error={fieldErrors.description}
-					/>
-				</div>
-				<Field
-					label={t(locale, 'skills.field.body')}
-					name="body"
-					textarea
-					rows={8}
-					error={fieldErrors.body}
-				/>
-				<details class="rounded-card border border-line px-3 py-2">
-					<summary class="cursor-pointer text-sm font-medium">
-						{t(locale, 'common.advanced')}
-					</summary>
-					<div class="mt-3 flex flex-col gap-3">
-						<Field
-							label={t(locale, 'skills.field.allowedTools')}
-							name="allowedTools"
-							error={fieldErrors.allowed_tools}
-						/>
-						<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-							<label class="flex flex-col gap-1 text-sm">
-								<span class="font-medium">{t(locale, 'skills.field.status')}</span>
-								<select
-									class="rounded-card border border-line bg-surface px-3 py-2 text-sm"
-									name="status"
-								>
-									<option value="published">{t(locale, 'skills.status.published')}</option>
-									<option value="draft">{t(locale, 'skills.status.draft')}</option>
-								</select>
-							</label>
-							<label class="flex items-end gap-2 text-sm">
-								<input type="checkbox" name="enabled" checked />
-								<span>{t(locale, 'skills.field.enabled')}</span>
-							</label>
-						</div>
-					</div>
-				</details>
+			<form class="flex flex-col gap-4" method="POST" action="?/create" bind:this={createForm}>
+				{#key createEpoch}
+					<SkillForm {locale} mode="create" errors={fieldErrors} />
+				{/key}
 				<div class="flex gap-2">
 					<Button variant="primary" type="submit" busy={busy} busyLabel="保存中…">
 						{t(locale, 'common.create')}

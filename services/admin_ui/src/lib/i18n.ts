@@ -232,6 +232,90 @@ export type MessageKey =
 	| 'skills.sort.name'
 	| 'skills.sort.code'
 	| 'skills.sort.created'
+	| 'skills.example.name'
+	| 'skills.example.status'
+	| 'skills.field.license'
+	| 'skills.field.compatibility'
+	| 'skills.field.runtimeProfile'
+	| 'skills.field.runtimeImage'
+	| 'skills.field.runtimeTimeoutMs'
+	| 'skills.runtime.fast'
+	| 'skills.runtime.isolated'
+	| 'skills.section.basic'
+	| 'skills.section.basicHint'
+	| 'skills.section.body'
+	| 'skills.section.bodyHint'
+	| 'skills.section.capability'
+	| 'skills.section.capabilityHint'
+	| 'skills.section.runtime'
+	| 'skills.section.runtimeHint'
+	| 'skills.section.status'
+	| 'skills.section.statusHint'
+	| 'skills.section.resources'
+	| 'skills.section.resourcesHint'
+	| 'skills.help.description'
+	| 'skills.example.description'
+	| 'skills.help.license'
+	| 'skills.example.license'
+	| 'skills.help.compatibility'
+	| 'skills.example.compatibility'
+	| 'skills.help.body'
+	| 'skills.example.body'
+	| 'skills.help.allowedTools'
+	| 'skills.example.allowedTools'
+	| 'skills.help.runtimeProfile'
+	| 'skills.example.runtimeProfile'
+	| 'skills.help.runtimeImage'
+	| 'skills.example.runtimeImage'
+	| 'skills.help.runtimeTimeoutMs'
+	| 'skills.example.runtimeTimeoutMs'
+	| 'skills.help.status'
+	| 'skills.help.enabled'
+	| 'skills.example.enabled'
+	| 'skills.code.hint'
+	| 'skills.origin.import'
+	| 'skills.origin.manual'
+	| 'skills.column.origin'
+	| 'skills.resources.empty'
+	| 'skills.resources.path'
+	| 'skills.resources.pathHelp'
+	| 'skills.resources.pathExample'
+	| 'skills.resources.file'
+	| 'skills.resources.upload'
+	| 'skills.resources.text'
+	| 'skills.resources.binary'
+	| 'skills.resources.deleteTitle'
+	| 'skills.resources.deleteDesc'
+	| 'skills.confirm.archiveTitle'
+	| 'skills.confirm.archiveDesc'
+	| 'skills.confirm.archiveLabel'
+	| 'skills.confirm.discardTitle'
+	| 'skills.confirm.discardDesc'
+	| 'skills.confirm.discardLabel'
+	| 'toast.imported'
+	| 'skills.import.title'
+	| 'skills.import.hint'
+	| 'skills.import.structure'
+	| 'skills.import.selected'
+	| 'skills.import.preview'
+	| 'skills.import.reparse'
+	| 'skills.import.confirm'
+	| 'skills.import.overwrite'
+	| 'skills.import.overwriteHint'
+	| 'skills.import.conflict'
+	| 'skills.import.conflictArchived'
+	| 'skills.import.previewTitle'
+	| 'skills.import.bodyChars'
+	| 'skills.import.resources'
+	| 'skills.import.noResources'
+	| 'skills.import.totalBytes'
+	| 'skills.import.warnings'
+	| 'skills.import.noWarnings'
+	| 'skills.import.draftNote'
+	| 'skills.import.fileField'
+	| 'skills.import.noFile'
+	| 'err.invalid_skill_package'
+	| 'err.payload_too_large'
 	| 'mcp.title'
 	| 'mcp.description'
 	| 'mcp.column.transport'
@@ -618,7 +702,7 @@ const EN: Record<MessageKey, string> = {
 	'common.usedBy': 'Used by',
 	'common.status': 'Status',
 	'skills.title': 'Skills',
-	'skills.description': 'Skill packs contribute instructions only; tool access still comes from the agent\'s tool list.',
+	'skills.description': 'Skill packs only carry instructions for the model; tool access still comes from the agent tool list. Upload a standard zip or author one here.',
 	'skills.column.status': 'Status',
 	'skills.field.code': 'Code',
 	'skills.field.description': 'Description',
@@ -632,6 +716,90 @@ const EN: Record<MessageKey, string> = {
 	'skills.sort.name': 'Name',
 	'skills.sort.code': 'Code',
 	'skills.sort.created': 'Newest',
+	'skills.example.name': 'e.g. pdf-invoice-extractor',
+	'skills.example.status': 'e.g. keep it as draft until the body is reviewed',
+	'skills.field.license': 'License',
+	'skills.field.compatibility': 'Compatibility',
+	'skills.field.runtimeProfile': 'Runtime profile',
+	'skills.field.runtimeImage': 'Sandbox image',
+	'skills.field.runtimeTimeoutMs': 'Script timeout (ms)',
+	'skills.runtime.fast': 'fast (shared studio)',
+	'skills.runtime.isolated': 'isolated (sandbox)',
+	'skills.section.basic': 'Basic info',
+	'skills.section.basicHint': 'The SKILL.md frontmatter: name, description and the optional license / compatibility fields.',
+	'skills.section.body': 'SKILL.md body',
+	'skills.section.bodyHint': 'The Markdown after the frontmatter. In progressive mode the model only sees the name and description until it calls skill_read.',
+	'skills.section.capability': 'Capability declaration',
+	'skills.section.capabilityHint': 'allowed-tools is a declaration from the spec and never grants permission by itself.',
+	'skills.section.runtime': 'Runtime profile',
+	'skills.section.runtimeHint': 'Where the scripts under scripts/ run. fast uses the shared studio runtime; isolated starts a sandbox.',
+	'skills.section.status': 'Status',
+	'skills.section.statusHint': 'Draft or disabled skills are not injected into prompts.',
+	'skills.section.resources': 'Resource files',
+	'skills.section.resourcesHint': 'Files under scripts/, references/ and assets/. The model reads them on demand with skill_resource.',
+	'skills.help.description': 'What the skill does and when to use it. In progressive mode this is the text the model sees when picking a skill.',
+	'skills.example.description': 'e.g. Extract tables from PDF invoices and fill the monthly report.',
+	'skills.help.license': 'Optional license name, written to the SKILL.md frontmatter.',
+	'skills.example.license': 'e.g. Apache-2.0',
+	'skills.help.compatibility': 'Optional compatibility note, e.g. which environment the skill expects.',
+	'skills.example.compatibility': 'e.g. Requires Python 3.12 and pandas',
+	'skills.help.body': 'The instructions the model follows. Mention resource paths (references/...) so the model knows what to read.',
+	'skills.example.body': 'e.g. 1. Read references/checklist.md first. 2. Run scripts/extract.py on the uploaded file.',
+	'skills.help.allowedTools': 'The experimental allowed-tools field from the spec (space or comma separated). It is a declaration only: the tools the model may call still come from the agent tool list.',
+	'skills.example.allowedTools': 'e.g. Bash(git:*) Read',
+	'skills.help.runtimeProfile': 'fast uses the shared studio runtime; isolated runs scripts in a sandbox (studio has to support it).',
+	'skills.example.runtimeProfile': 'e.g. isolated when scripts install third-party packages',
+	'skills.help.runtimeImage': 'Sandbox image, only meaningful for the isolated profile. Leave empty for the default image.',
+	'skills.example.runtimeImage': 'e.g. ml-py311',
+	'skills.help.runtimeTimeoutMs': 'How long a script may run, in milliseconds (1000 to 600000). Leave empty for the studio default.',
+	'skills.example.runtimeTimeoutMs': 'e.g. 60000',
+	'skills.help.status': 'Published skills can be bound to agents and injected into prompts; drafts stay out of prompts.',
+	'skills.help.enabled': 'Disabled skills are skipped even when an agent binds them.',
+	'skills.example.enabled': 'e.g. turn it off while the body is still being drafted',
+	'skills.code.hint': 'The code is the name in SKILL.md and cannot change after creation.',
+	'skills.origin.import': 'Imported',
+	'skills.origin.manual': 'Manual',
+	'skills.column.origin': 'Origin',
+	'skills.resources.empty': 'No resource files yet.',
+	'skills.resources.path': 'Path',
+	'skills.resources.pathHelp': 'Relative path from the skill root. Only letters, digits, dot, underscore, dash and slash are allowed.',
+	'skills.resources.pathExample': 'references/guide.md',
+	'skills.resources.file': 'File',
+	'skills.resources.upload': 'Upload resource',
+	'skills.resources.text': 'text',
+	'skills.resources.binary': 'binary',
+	'skills.resources.deleteTitle': 'Delete resource {path}',
+	'skills.resources.deleteDesc': 'The file is removed from the skill. A revision snapshot is kept so it can be rolled back.',
+	'skills.confirm.archiveTitle': 'Archive skill {code}',
+	'skills.confirm.archiveDesc': 'Archived skills are disabled and agents can no longer load them.',
+	'skills.confirm.archiveLabel': 'Archive',
+	'skills.confirm.discardTitle': 'Discard unsaved edits?',
+	'skills.confirm.discardDesc': 'The edit form has unsaved changes; continuing drops them.',
+	'skills.confirm.discardLabel': 'Continue',
+	'toast.imported': 'Skill package imported',
+	'skills.import.title': 'Upload a skill package (zip)',
+	'skills.import.hint': 'Import a standard Agent Skills package: a folder named after the skill with SKILL.md inside, plus optional scripts/, references/ and assets/ directories.',
+	'skills.import.structure': '<skill-name>/SKILL.md + scripts/ + references/ + assets/',
+	'skills.import.selected': 'Selected: {name} ({size} bytes)',
+	'skills.import.preview': 'Parse and preview',
+	'skills.import.reparse': 'Parse again',
+	'skills.import.confirm': 'Import skill',
+	'skills.import.overwrite': 'Overwrite the existing skill',
+	'skills.import.overwriteHint': 'The old body and resources are snapshotted first; resources are replaced as a whole.',
+	'skills.import.conflict': 'A skill with this code already exists: v{version} {status}.',
+	'skills.import.conflictArchived': 'An archived skill already uses this code. Overwriting restores it as a draft.',
+	'skills.import.previewTitle': 'Package preview',
+	'skills.import.bodyChars': 'Body: {count} chars',
+	'skills.import.resources': 'Resources ({count})',
+	'skills.import.noResources': 'The package has no resource files.',
+	'skills.import.totalBytes': '{count} bytes in total',
+	'skills.import.warnings': 'Risk notes',
+	'skills.import.noWarnings': 'No risk notes detected.',
+	'skills.import.draftNote': 'Imported skills start as draft and disabled. Review the body below, then publish and enable them.',
+	'skills.import.fileField': 'Skill package (zip)',
+	'skills.import.noFile': 'Choose a zip file first.',
+	'err.invalid_skill_package': 'The skill package failed validation. Check the zip structure and the SKILL.md frontmatter, then try again.',
+	'err.payload_too_large': 'The upload is larger than the allowed size.',
 	'mcp.title': 'MCP servers',
 	'mcp.description': 'Register MCP servers and refresh their tool catalog.',
 	'mcp.column.transport': 'Transport',
@@ -1128,7 +1296,7 @@ const ZH_CN: Record<MessageKey, string> = {
 	'common.usedBy': '被引用',
 	'common.status': '状态',
 	'skills.title': '技能',
-	'skills.description': '技能只贡献指令正文；工具权限仍然只看智能体勾选的工具清单。',
+	'skills.description': '技能包只给模型提供指令正文，工具权限仍然只看智能体勾选的工具清单。可以上传标准 zip，也可以手工创建。',
 	'skills.column.status': '状态',
 	'skills.field.code': '编码',
 	'skills.field.description': '描述',
@@ -1142,6 +1310,90 @@ const ZH_CN: Record<MessageKey, string> = {
 	'skills.sort.name': '名称',
 	'skills.sort.code': '编码',
 	'skills.sort.created': '最新',
+	'skills.example.name': '例：pdf-invoice-extractor',
+	'skills.example.status': '例：正文还没复核前先存草稿',
+	'skills.field.license': '许可证',
+	'skills.field.compatibility': '兼容性',
+	'skills.field.runtimeProfile': '运行档',
+	'skills.field.runtimeImage': '沙箱镜像',
+	'skills.field.runtimeTimeoutMs': '脚本超时（毫秒）',
+	'skills.runtime.fast': 'fast（共享 studio）',
+	'skills.runtime.isolated': 'isolated（强隔离沙箱）',
+	'skills.section.basic': '基本信息',
+	'skills.section.basicHint': 'SKILL.md 的 frontmatter：名称、描述，以及可选的 license / compatibility。',
+	'skills.section.body': '指令正文',
+	'skills.section.bodyHint': 'frontmatter 之后的 Markdown。渐进模式下模型先只看到名称与描述，需要时再调用 skill_read 读正文。',
+	'skills.section.capability': '能力声明',
+	'skills.section.capabilityHint': 'allowed-tools 是规范里的声明字段，本身不授予任何权限。',
+	'skills.section.runtime': '运行档',
+	'skills.section.runtimeHint': 'scripts/ 下的脚本在哪里执行：fast 用共享 studio，isolated 走沙箱。',
+	'skills.section.status': '状态',
+	'skills.section.statusHint': '草稿或停用的技能不会注入提示词。',
+	'skills.section.resources': '资源文件',
+	'skills.section.resourcesHint': 'scripts/、references/、assets/ 下的文件，模型需要时用 skill_resource 按需读取。',
+	'skills.help.description': '这个技能做什么、什么时候用。渐进模式下模型挑技能时看到的就是这段文字。',
+	'skills.example.description': '例：从 PDF 发票里提取表格，并填进月度报表。',
+	'skills.help.license': '可选的许可证名称，会写进 SKILL.md 的 frontmatter。',
+	'skills.example.license': '例：Apache-2.0',
+	'skills.help.compatibility': '可选的兼容性说明，例如这个技能需要什么运行环境。',
+	'skills.example.compatibility': '例：需要 Python 3.12 与 pandas',
+	'skills.help.body': '模型照着做的说明。正文里直接写上资源路径（references/…），模型才知道去哪儿读。',
+	'skills.example.body': '例：1. 先读 references/checklist.md；2. 对上传的文件运行 scripts/extract.py。',
+	'skills.help.allowedTools': '规范里实验性的 allowed-tools 字段（空格或逗号分隔）。它只是声明，模型能调用的工具仍由智能体绑定的工具决定。',
+	'skills.example.allowedTools': '例：Bash(git:*) Read',
+	'skills.help.runtimeProfile': 'fast 用共享 studio 运行时；isolated 会为脚本起沙箱（需要 studio 支持）。',
+	'skills.example.runtimeProfile': '例：脚本要装第三方依赖时选 isolated',
+	'skills.help.runtimeImage': '沙箱镜像，只在 isolated 档有意义；留空用默认镜像。',
+	'skills.example.runtimeImage': '例：ml-py311',
+	'skills.help.runtimeTimeoutMs': '脚本最长能跑多久，单位毫秒（1000–600000）；留空用 studio 默认值。',
+	'skills.example.runtimeTimeoutMs': '例：60000',
+	'skills.help.status': '已发布的技能才能绑定到智能体并注入提示词；草稿不参与注入。',
+	'skills.help.enabled': '停用的技能即使被绑定也不会生效。',
+	'skills.example.enabled': '例：正文还没写完时先停用',
+	'skills.code.hint': '编码就是 SKILL.md 的 name，创建后不能改。',
+	'skills.origin.import': '导入',
+	'skills.origin.manual': '手工创建',
+	'skills.column.origin': '来源',
+	'skills.resources.empty': '还没有资源文件。',
+	'skills.resources.path': '路径',
+	'skills.resources.pathHelp': '相对技能根目录的路径；只能用字母、数字、点、下划线、连字符与斜杠。',
+	'skills.resources.pathExample': 'references/guide.md',
+	'skills.resources.file': '文件',
+	'skills.resources.upload': '上传资源',
+	'skills.resources.text': '文本',
+	'skills.resources.binary': '二进制',
+	'skills.resources.deleteTitle': '删除资源 {path}',
+	'skills.resources.deleteDesc': '该文件会从技能里移除；会保留一条修订快照供回滚。',
+	'skills.confirm.archiveTitle': '归档技能 {code}',
+	'skills.confirm.archiveDesc': '归档后技能停用，已引用它的智能体将无法加载该技能。',
+	'skills.confirm.archiveLabel': '归档',
+	'skills.confirm.discardTitle': '丢弃未保存的编辑？',
+	'skills.confirm.discardDesc': '当前编辑表单里有未保存的修改，继续这个操作会把它们丢弃。',
+	'skills.confirm.discardLabel': '继续',
+	'toast.imported': '技能包已导入',
+	'skills.import.title': '上传技能包（zip）',
+	'skills.import.hint': '上传标准的 Agent Skills 技能包：一个以技能名命名的目录，里面有 SKILL.md，以及可选的 scripts/、references/、assets/。',
+	'skills.import.structure': '<技能名>/SKILL.md + scripts/ + references/ + assets/',
+	'skills.import.selected': '已选：{name}（{size} 字节）',
+	'skills.import.preview': '解析并预览',
+	'skills.import.reparse': '重新解析',
+	'skills.import.confirm': '导入技能',
+	'skills.import.overwrite': '覆盖已有的同名技能',
+	'skills.import.overwriteHint': '覆盖前会先给旧内容留修订快照，资源整体替换。',
+	'skills.import.conflict': '已存在同编码的技能：v{version} {status}。',
+	'skills.import.conflictArchived': '同编码的技能已被归档；覆盖导入会把它恢复成草稿。',
+	'skills.import.previewTitle': '包内容预览',
+	'skills.import.bodyChars': '正文：{count} 字符',
+	'skills.import.resources': '资源（{count}）',
+	'skills.import.noResources': '包里没有资源文件。',
+	'skills.import.totalBytes': '共 {count} 字节',
+	'skills.import.warnings': '风险提示',
+	'skills.import.noWarnings': '没有检测到风险提示。',
+	'skills.import.draftNote': '导入的技能默认是草稿 + 停用：先在下面看过正文，再发布并启用。',
+	'skills.import.fileField': '技能包（zip）',
+	'skills.import.noFile': '请先选择一个 zip 文件。',
+	'err.invalid_skill_package': '技能包未通过校验：请检查 zip 结构与 SKILL.md 的 frontmatter 后重试。',
+	'err.payload_too_large': '上传内容超过允许的大小上限。',
 	'mcp.title': 'MCP 服务器',
 	'mcp.description': '注册 MCP 服务器并刷新它的工具目录。',
 	'mcp.column.transport': '传输方式',
@@ -1665,7 +1917,9 @@ const API_ERROR_KEYS: Record<string, MessageKey> = {
 	too_short: 'err.too_short',
 	too_long: 'err.too_long',
 	int_parsing: 'err.int_parsing',
-	bool_parsing: 'err.bool_parsing'
+	bool_parsing: 'err.bool_parsing',
+	invalid_skill_package: 'err.invalid_skill_package',
+	payload_too_large: 'err.payload_too_large'
 };
 
 /**

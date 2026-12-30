@@ -158,7 +158,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `approval_timeout.py` | 会签超时巡检与原子收口 |
 | `admin_auth.py` / `admin_authz.py` | 客户端与 admin-web 共用后台 Session 解析、Casbin 授权和 CSRF 摘要校验 |
 | `trace.py` | W3C traceparent 校验、生成与上下文传播 |
-| `skill_*.py` | Skill 解析、导入、提示词注入和资源读取 |
+| `skill_*.py` | Skill 解析、导入、提示词注入和资源读取；`skill_import.py` 归一标准 Agent Skills 目录包（`<name>/SKILL.md` + 可选 `scripts/` `references/` `assets/`，V4.25）并做 zip 防护 |
 | `mcp/` | MCP 传输、连接管理和命名映射 |
 | `studio.py`、`skill_exec.py`、`code_exec.py` | studio gRPC 客户端、技能脚本校验与通用代码执行（V4.23） |
 

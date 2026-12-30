@@ -209,6 +209,34 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "name": "api_skills_import_preview",
+    "path": "/admin/api/skills/import/preview"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "name": "api_skills_import",
+    "path": "/admin/api/skills/import"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "name": "api_skills_resource_put",
+    "path": "/admin/api/skills/{code}/resources"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "name": "api_skills_resource_delete",
+    "path": "/admin/api/skills/{code}/resources"
+  },
+  {
+    "methods": [
       "GET",
       "HEAD"
     ],

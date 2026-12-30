@@ -75,5 +75,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 增加或修改 Agent 流模板：读 V4.16。
 - 修改 JSON Schema 校验策略、上游 JSON 字段寻址或失败重试语义：读 V4.17。
 - 修改 studio 代码执行工具（`run_code` / `skill_exec`）或工具配置页的 studio 分组：读 V4.23。
+- 上传 / 导入标准 Skill 包（zip）、改技能配置流程或技能资源：读 V4.25。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。
