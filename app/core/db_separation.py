@@ -39,8 +39,13 @@ MCP / 会话），分库等于管理界面写进去的东西客户端读不到�
 
 管理域的判定用**前缀规则 + 显式名单**：``admin_`` / ``super_admin_`` 前缀
 覆盖后台身份、会话、审计、页面与组件定义；``casbin_rule`` /
-``oauth_role_mapping`` / ``authz_policy_version`` 是授权表、``tool_setting``
-是管理端专属配置表，没有前缀，单独列出来。
+``oauth_role_mapping`` / ``authz_policy_version`` 是授权表，没有前缀，
+单独列出来。
+
+客户端域里有两张表客户端**只读**（``CLIENT_READONLY_TABLES``）：
+``oauth_provider``（登录要读供应商配置）与 ``tool_setting``（运行期要读工具
+停用开关，V4.30）。两张表都只由管理端写；``tool_setting`` 里只有工具名与
+开关，没有任何敏感内容，放在客户端域不会削弱管理域边界。
 
 ## 为什么要「按表精确操作」
 
@@ -80,16 +85,12 @@ logger = logging.getLogger(__name__)
 #: 管理域表的前缀规则。命中即视为「只有管理账号能碰」。
 ADMIN_TABLE_PREFIXES: tuple[str, ...] = ("admin_", "super_admin_")
 
-#: 管理域表里没有前缀规则的（授权表 + 仅在管理面使用的配置表）。
+#: 管理域表里没有前缀规则的（授权表）。
 ADMIN_DOMAIN_EXTRA_TABLES: frozenset[str] = frozenset(
     {
         "casbin_rule",
         "oauth_role_mapping",
         "authz_policy_version",
-        # V4.22：工具配置页的「智能体可用」开关。客户端运行时只执行 Agent
-        # 已绑定的工具，不需要读这张表；停用的工具在管理面保存 Agent 时就会被
-        # 挡下（``agent_api.resolve_agent_values``）。
-        "tool_setting",
     }
 )
 
@@ -117,14 +118,22 @@ CLIENT_DOMAIN_TABLES: frozenset[str] = frozenset(
         "skill_revision",
         "skill_revision_resource",
         "tool_call_audit",
+        # V4.30：工具配置页的「智能体可用」开关。只有工具名与开关、没有敏感
+        # 内容；运行期 ``app.core.tools._disabled_tool_names`` 必须读得到它，
+        # 否则「停用工具」的运行期兜底每次都会 permission denied 后失效。
+        # 客户端**只读**，见 ``CLIENT_READONLY_TABLES``。
+        "tool_setting",
         "user_identity",
         "user_session",
         "workflow",
     }
 )
 
-#: 客户端只读即可的表（客户端登录要读 provider 配置，但不该改它）。
-CLIENT_READONLY_TABLES: frozenset[str] = frozenset({"oauth_provider"})
+#: 客户端只读即可的表：登录要读 provider 配置（``oauth_provider``），运行期
+#: 要读工具停用开关（``tool_setting``，V4.30）——都只由管理端写。
+CLIENT_READONLY_TABLES: frozenset[str] = frozenset(
+    {"oauth_provider", "tool_setting"}
+)
 
 #: 授给客户端账号的权限集合：读 + 写 + 删。不含 DDL。
 CLIENT_ROLE_PRIVILEGES: tuple[str, ...] = ("SELECT", "INSERT", "UPDATE", "DELETE")

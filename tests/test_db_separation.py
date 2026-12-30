@@ -17,6 +17,7 @@ import pytest
 from app.core.db_separation import (
     ADMIN_DOMAIN_EXTRA_TABLES,
     CLIENT_DOMAIN_TABLES,
+    CLIENT_READONLY_TABLES,
     classify_tables,
     enforce_separation,
     grant_role_on_tables,
@@ -98,13 +99,24 @@ def test_admin_domain_covers_authorization_tables():
         assert is_admin_domain_table(table) is True
     assert "casbin_rule" in ADMIN_DOMAIN_EXTRA_TABLES
     assert "oauth_role_mapping" in ADMIN_DOMAIN_EXTRA_TABLES
-    # 管理端专属配置表（无 admin_ 前缀）也要显式登记，免得被按客户端域放行。
-    assert "tool_setting" in ADMIN_DOMAIN_EXTRA_TABLES
+    assert "authz_policy_version" in ADMIN_DOMAIN_EXTRA_TABLES
+    # V4.30：tool_setting 只有工具名与开关，不是管理域表——客户端运行期要读它
+    # （app/core/tools.py::_disabled_tool_names 的停用兜底），回归钉死它别被划回
+    # 管理域（划回去客户端账号就 permission denied，兜底静默失效）。
+    assert "tool_setting" not in ADMIN_DOMAIN_EXTRA_TABLES
+    assert is_admin_domain_table("tool_setting") is False
 
 
 def test_client_tables_are_not_admin_domain():
     """客户端域表不能被误判成管理域。"""
-    for table in ("app_user", "user_session", "agent", "conversation", "oauth_provider"):
+    for table in (
+        "app_user",
+        "user_session",
+        "agent",
+        "conversation",
+        "oauth_provider",
+        "tool_setting",
+    ):
         assert is_admin_domain_table(table) is False
 
 
@@ -133,6 +145,9 @@ def test_client_domain_list_is_explicit():
     assert "app_user" in CLIENT_DOMAIN_TABLES
     assert "conversation_owner_event" in CLIENT_DOMAIN_TABLES
     assert "alembic_version" in CLIENT_DOMAIN_TABLES
+    # V4.30：工具停用开关在客户端域，但客户端**只读**（写只在管理端）。
+    assert "tool_setting" in CLIENT_DOMAIN_TABLES
+    assert "tool_setting" in CLIENT_READONLY_TABLES
     # 管理域表绝不能混进客户端域名单。
     assert not (CLIENT_DOMAIN_TABLES & ADMIN_DOMAIN_EXTRA_TABLES)
     assert not any(
@@ -217,6 +232,16 @@ def test_grant_keeps_provider_read_only_for_client():
     )
 
 
+def test_grant_keeps_tool_setting_read_only_for_client():
+    """工具停用开关客户端只读：运行期读得到，但改不了（写只走管理端）。"""
+    conn = FakeConnection(tables=["tool_setting"], owned=["tool_setting"])
+    assert grant_role_on_tables(conn, "webagent", {"tool_setting"}) == 1
+    statement = [s for s in conn.statements if s.startswith("grant")][0]
+    assert (
+        'grant SELECT on table "public"."tool_setting" to "webagent"' == statement
+    )
+
+
 def test_grant_includes_sequences():
     """客户端要往带自增主键的表插数据，序列也得能 nextval。"""
     conn = FakeConnection(
@@ -230,6 +255,30 @@ def test_grant_includes_sequences():
         'grant usage, select on sequence "public"."app_user_id_seq" to "webagent"'
         in statements
     )
+
+
+def test_enforce_separation_lets_client_read_tool_setting():
+    """tool_setting 不再是管理域表：不撤权、按只读授给客户端（V4.30）。"""
+    conn = FakeConnection(
+        tables=["tool_setting", "admin_user"],
+        owned=["tool_setting", "admin_user"],
+        readable=["tool_setting"],
+    )
+    report = enforce_separation(conn, "webagent")
+    revoked_tables = {
+        s.split('"')[3]
+        for s in conn.statements
+        if s.startswith("revoke all privileges on table")
+    }
+    granted = [s for s in conn.statements if s.startswith("grant") and "on table" in s]
+    assert "tool_setting" not in revoked_tables
+    assert "admin_user" in revoked_tables
+    assert "tool_setting" in report.client_tables
+    assert (
+        'grant SELECT on table "public"."tool_setting" to "webagent"' in granted
+    )
+    # 客户端读得到它不算泄漏：泄漏只看管理域表。
+    assert report.leaks == frozenset()
 
 
 # --------------------------------------------------------------- 默认权限

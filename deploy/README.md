@@ -156,6 +156,10 @@ Origin，所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-u
 | 管理端（`webagent_admin`） | `ADMIN_DATABASE_URL` | 全部权限 | 读写所有表；**由它跑 `alembic upgrade head`** |
 | 客户端（`webagent`） | `DATABASE_URL` | **仅客户端域表的 DML**（SELECT/INSERT/UPDATE/DELETE） | 运行期读写业务数据 |
 
+其中两张客户端域表客户端**只读**（`app/core/db_separation.py` 的
+`CLIENT_READONLY_TABLES`，只授 `SELECT`）：`oauth_provider`（登录要读供应商配置）
+与 `tool_setting`（运行期要读工具停用开关，V4.30）——两张表都只由管理端写。
+
 ## 权限域分离：客户端账号读不到管理域表
 
 两边的账号必须**各自独立**。客户端账号只需要业务数据的读写权；后台身份、
