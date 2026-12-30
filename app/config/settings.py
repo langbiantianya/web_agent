@@ -63,6 +63,14 @@ class Settings(BaseSettings):
     # 测试或内网 IdP 可以显式放行；生产保持 false，防 SSRF。
     oauth_allow_private_networks: bool = False
 
+    # ---- 模拟 SSO（V4.31，测试 / 演示环境专用）----
+    # 打开后客户端登录页多出「模拟 SSO」入口：固定账号 + 固定口令，校验通过
+    # 直接建立本地用户会话，不跳转任何外部 IdP。**生产必须保持 false**——
+    # 口令是公开的固定值，打开等于把所有会话交出去。
+    mock_sso_enabled: bool = False
+    mock_sso_username: str = "user01"
+    mock_sso_password: str = "666666"
+
     # ---- OAuth 登录限频与登录事务清理（V4.10 加固）----
     #
     # 登录链路原先是**裸**的：start / callback 都没有限频，攻击者可以无限次

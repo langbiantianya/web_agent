@@ -8,16 +8,30 @@ import hmac
 import logging
 import secrets
 from datetime import timedelta
+from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import RedirectResponse
 
-from app.api.deps import CurrentUserDep, DbSession
+from app.api.deps import CurrentUserDep, DbSession, validate_origin
 from app.config.settings import settings
 from app.core.crypto import decrypt, encrypt
-from app.core.errors import BadRequestError, NotFoundError, TooManyRequestsError
+from app.core.errors import (
+    BadRequestError,
+    ForbiddenError,
+    NotFoundError,
+    TooManyRequestsError,
+    UnauthorizedError,
+)
+from app.core.mock_sso import (
+    MOCK_PROVIDER_CODE,
+    MOCK_PROVIDER_DISPLAY_NAME,
+    credentials_match,
+    mock_sso_enabled,
+    provision_mock_user,
+)
 from app.core.oidc import (
     OIDCError,
     exchange_code,
@@ -51,6 +65,7 @@ from app.repo.run_repo import run_repo
 from app.schemas.auth import (
     AuthProviderOut,
     LogoutOut,
+    MockLoginIn,
     OAuthStartIn,
     OAuthStartOut,
     OriginPolicyOut,
@@ -123,13 +138,27 @@ async def _enabled_provider(db, code: str):
 
 @router.get("/providers", response_model=list[AuthProviderOut])
 async def list_login_providers(db: DbSession) -> list[AuthProviderOut]:
-    """列出可公开选择的登录供应商，不返回 issuer、client id 或 secret。"""
+    """列出可公开选择的登录供应商，不返回 issuer、client id 或 secret。
+
+    模拟 SSO（V4.31）打开时额外附一个 ``kind="mock"`` 的合成项：它不在
+    ``oauth_provider`` 表里，也没有 issuer / client。前端按 ``kind`` 分流——
+    真实供应商走 OIDC 跳转，``mock`` 走账号口令表单。
+    """
     rows = await oauth_provider_repo.list(db, enabled_only=True)
-    return [
+    providers = [
         AuthProviderOut(code=row.code, display_name=row.display_name, kind=row.kind)
         for row in rows
         if row.client_login_enabled == 1
     ]
+    if mock_sso_enabled():
+        providers.append(
+            AuthProviderOut(
+                code=MOCK_PROVIDER_CODE,
+                display_name=MOCK_PROVIDER_DISPLAY_NAME,
+                kind="mock",
+            )
+        )
+    return providers
 
 
 @router.get("/origin-policy", response_model=OriginPolicyOut)
@@ -343,17 +372,59 @@ async def oauth_callback(
     return response
 
 
-@router.get("/me", response_model=UserOut)
-async def get_me(user: CurrentUserDep) -> UserOut:
-    """返回当前服务端会话绑定的本地用户资料。"""
+def _user_out(user: Any) -> UserOut:
+    """本地用户（或已解析的会话主体）→ 对外回显的 ``UserOut``。
+
+    ``/api/auth/me`` 与模拟 SSO 登录共用：两处回显的字段口径必须一致。
+    """
     return UserOut(
         username=user.username,
         phone=user.phone,
-        phone_verified=user.phone_verified,
+        phone_verified=(
+            None if user.phone_verified is None else bool(user.phone_verified)
+        ),
         email=user.email,
-        email_verified=user.email_verified,
+        email_verified=(
+            None if user.email_verified is None else bool(user.email_verified)
+        ),
         status=user.status,
     )
+
+
+@router.get("/me", response_model=UserOut)
+async def get_me(user: CurrentUserDep) -> UserOut:
+    """返回当前服务端会话绑定的本地用户资料。"""
+    return _user_out(user)
+
+
+@router.post("/mock/login", response_model=UserOut)
+async def mock_login(
+    payload: MockLoginIn,
+    request: Request,
+    response: Response,
+    db: DbSession,
+) -> UserOut:
+    """模拟 SSO 登录（V4.31）：固定账号口令通过后直接建立服务端会话。
+
+    仅当 ``MOCK_SSO_ENABLED`` 打开时存在，关闭一律 404。不跳任何 IdP：账号
+    口令与部署配置比对通过后，按固定账号找（或建）本地用户，签发与 OIDC 登录
+    同一套 ``user_session`` 会话，Cookie 也由同一处写入。
+    """
+    if not mock_sso_enabled():
+        raise NotFoundError("模拟 SSO 未启用")
+    # 这个接口本来就不带会话，current_user 的 CSRF 校验挡不到它——自己挡
+    # 跨站登录（login CSRF）：Origin 必须同源或在 AUTH_ALLOWED_ORIGINS 里。
+    validate_origin(request)
+    if not credentials_match(payload.username, payload.password):
+        raise UnauthorizedError("账号或口令错误")
+    user = await provision_mock_user(db)
+    if user.status != "active":
+        raise ForbiddenError("账号已停用")
+    token, csrf_token = await create_user_session(db, user.id)
+    await db.commit()
+    set_user_cookies(response, token, csrf_token)
+    logger.info("模拟 SSO 登录成功：username=%s", user.username)
+    return _user_out(user)
 
 
 @router.post("/logout", response_model=LogoutOut)

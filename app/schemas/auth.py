@@ -38,6 +38,13 @@ class OAuthStartOut(BaseModel):
     authorization_url: str
 
 
+class MockLoginIn(BaseModel):
+    """模拟 SSO 登录请求（V4.31，仅测试 / 演示环境启用时可用）。"""
+
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=128)
+
+
 class UserOut(BaseModel):
     """当前用户允许回显的本地资料。"""
 

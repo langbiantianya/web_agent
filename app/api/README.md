@@ -47,9 +47,10 @@
 | GET/POST | `/api/runs/{id}/approval` | 查询或提交人工审批/会签投票 |
 | GET | `/api/runs/{id}/stream` | 订阅 SSE 事件流 |
 | POST | `/api/auth/sse-ticket` | 获取短期 SSE ticket |
-| GET | `/api/auth/providers` | 列出公开登录供应商 |
+| GET | `/api/auth/providers` | 列出公开登录供应商（含 V4.31 的 `kind=mock` 合成项） |
 | POST | `/api/auth/oauth/{provider}/start` | 发起 OIDC + PKCE 登录 |
 | GET | `/api/auth/oauth/{provider}/callback` | OIDC 回调 |
+| POST | `/api/auth/mock/login` | 模拟 SSO 登录（V4.31，仅 `MOCK_SSO_ENABLED=true` 时存在，否则 404） |
 | GET | `/api/auth/me` | 当前用户资料 |
 | POST | `/api/auth/logout` / `logout-all` | 撤销当前/全部会话 |
 | GET/POST/PUT/DELETE | `/api/oauth-providers` | 管理员维护登录供应商 |
@@ -100,6 +101,12 @@ Skill 与 MCP 管理接口分别位于 `/api/skills` 和 `/api/mcp/servers`。�
 `/admin/oauth-providers`。`/api/auth/providers` 只返回
 `client_login_enabled=1` 的公开项；管理端登录入口只使用
 `admin_login_enabled=1` 的 Provider。
+
+V4.31 起还有一条**仅测试 / 演示环境**的模拟 SSO 入口：`MOCK_SSO_ENABLED=true`
+时 `/api/auth/providers` 多出一个 `kind="mock"` 的合成项（不在 `oauth_provider`
+表里），`POST /api/auth/mock/login` 用固定账号口令（`MOCK_SSO_USERNAME` /
+`MOCK_SSO_PASSWORD`，默认 `user01` / `666666`）直接建立本地用户与服务端会话。
+默认关闭、生产不要打开；设计见 [V4.31](../design/v4.31-mock-sso.md)。
 
 Skill 生命周期接口：
 

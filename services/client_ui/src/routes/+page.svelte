@@ -19,6 +19,12 @@
     <span class="user" id="userName">未登录</span>
     <select id="providerSelect" hidden></select>
     <button class="primary sm" id="btnLogin">登录</button>
+    <!-- 模拟 SSO（V4.31）：后端 MOCK_SSO_ENABLED 打开时由 verification.js 显示 -->
+    <form id="mockForm" class="mock-login" hidden>
+      <input id="mockUser" type="text" name="username" placeholder="账号" autocomplete="username" />
+      <input id="mockPass" type="password" name="password" placeholder="口令（默认 666666）" autocomplete="current-password" />
+      <button class="primary sm" type="submit">模拟 SSO 登录</button>
+    </form>
     <button class="sm" id="btnLogout" hidden>退出</button>
   </div>
   <div class="meta">

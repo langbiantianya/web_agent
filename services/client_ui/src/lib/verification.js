@@ -133,17 +133,22 @@ async function login() {
   location.href = started.authorization_url;
 }
 
+/** 模拟 SSO 登录（V4.31）：账号口令交给后端比对，成功后整页重走首屏。 */
+async function mockLogin(e) {
+  if (e) e.preventDefault();
+  const username = ($('mockUser').value || '').trim();
+  const password = $('mockPass').value || '';
+  if (!username || !password) return fail(new Error('请输入模拟 SSO 的账号与口令'));
+  await api('/api/auth/mock/login', 'POST', { username, password });
+  $('mockPass').value = '';
+  location.reload();
+}
+
 async function logout() {
   await api('/api/auth/logout', 'POST');
   AUTH_USER = null;
-  $('userName').textContent = '未登录';
-  $('btnLogin').hidden = false;
-  $('btnLogout').hidden = true;
-  $('providerSelect').hidden = false;
-  enableConv(false);
-  $('convList').innerHTML = '';
-  if (S.es) { S.es.close(); S.es = null; }
-  S.convId = null; S.runId = null;
+  // 整页重来：登录框 / 供应商下拉 / 模拟 SSO 表单都按「未登录」重新渲染。
+  location.reload();
 }
 
 async function loadSession() {
@@ -152,19 +157,30 @@ async function loadSession() {
   } catch (e) {
     if (e.status !== 401) throw e;
     const providers = await api('/api/auth/providers');
-    $('providerSelect').innerHTML = providers.map(p =>
-      `<option value="${p.code}">${p.display_name}</option>`
+    // kind=mock 是后端「模拟 SSO」（V4.31）的合成供应商：它不走 OIDC 跳转，
+    // 走下面的账号口令表单；其余供应商才是 OIDC 下拉。
+    const oauth = providers.filter(p => p.kind !== 'mock');
+    const mock = providers.some(p => p.kind === 'mock');
+    $('providerSelect').innerHTML = oauth.map(p =>
+      `<option value="${escapeHtml(p.code)}">${escapeHtml(p.display_name)}</option>`
     ).join('');
-    $('providerSelect').hidden = providers.length === 0;
-    $('btnLogin').hidden = providers.length === 0;
-    $('btnLogin').disabled = providers.length === 0;
-    banner(providers.length ? '请先选择身份提供商登录' : '尚未配置登录供应商', 'warn');
+    $('providerSelect').hidden = oauth.length === 0;
+    $('btnLogin').hidden = oauth.length === 0;
+    $('btnLogin').disabled = oauth.length === 0;
+    $('mockForm').hidden = !mock;
+    if (mock && !$('mockUser').value) $('mockUser').value = 'user01';
+    $('btnLogout').hidden = true;
+    banner(
+      providers.length ? '请先登录：可用模拟 SSO，或选择身份提供商' : '尚未配置登录供应商',
+      'warn',
+    );
     return false;
   }
   $('userName').textContent = AUTH_USER.username;
   $('btnLogin').hidden = true;
   $('btnLogout').hidden = false;
   $('providerSelect').hidden = true;
+  $('mockForm').hidden = true;
   return true;
 }
 
@@ -1011,7 +1027,8 @@ function exportSelfCheck() {
 }
 
 // ---------------------------------------------------------------- 加载
-async function loadConfig(authenticated) {
+/** 已登录后的首屏：目录 + 配置自检（未登录不会走到这里，见 initialize）。 */
+async function loadConfig() {
   const [catalog, health] = await Promise.all([
     api('/api/catalog'), api('/api/health'),
   ]);
@@ -1032,15 +1049,9 @@ async function loadConfig(authenticated) {
   $('wfSelect').innerHTML = enabled.map(w => `<option value="${w.code}">${w.name}（${w.code}）</option>`).join('')
     || '<option value="">（没有已启用的 workflow，请先 python -m scripts.seed）</option>';
 
-  enableConv(authenticated && enabled.length > 0);
+  enableConv(enabled.length > 0);
 
   // 链路自检的静态部分：模型端点 / 技能 / MCP 服务器以前在客户端根本看不见。
-  if (!authenticated) {
-    $('llmList').innerHTML = '<div class="muted">登录后可见</div>';
-    $('skillList').innerHTML = '<div class="muted">登录后可见</div>';
-    $('mcpList').innerHTML = '<div class="muted">登录后可见</div>';
-    return;
-  }
   $('btnSelfCheck').disabled = false;
   try {
     SC.report = await api('/api/selfcheck');
@@ -1079,6 +1090,7 @@ function renderSelfCheckLists(report) {
 }
 
 $('btnLogin').onclick = () => login().catch(fail);
+$('mockForm').onsubmit = (e) => mockLogin(e).catch(fail);
 $('btnLogout').onclick = () => logout().catch(fail);
 $('btnNewConv').onclick = () => newConversation().catch(fail);
 $('btnSend').onclick = () => send().catch(fail);
@@ -1112,6 +1124,27 @@ onEvent = function (ev, seq, data) {
 const input = $('input');
   if (input && !input.value) input.value = '请用三段话解释：什么是 SSE，以及断线续传为什么能做到不丢字。';
 
+/** 未登录时的首屏：只探活，不打需要登录的目录接口。
+ *
+ * /api/catalog 这类接口一定要登录态：未登录去打，401「请先登录」会被外层
+ * catch 包成「后端不可用：请先登录」——把「还没登录」误报成「后端挂了」。
+ */
+async function showLoggedOut() {
+  enableConv(false);
+  $('healthDot').className = 'dot';
+  $('wfSelect').innerHTML = '<option value="">登录后可选</option>';
+  for (const id of ['llmList', 'skillList', 'mcpList']) {
+    $(id).innerHTML = '<div class="muted">登录后可见</div>';
+  }
+  try {
+    const health = await api('/api/health');
+    $('healthDot').className = 'dot on';
+    $('healthDot').title = `${health.app} ${health.version} · db ${health.db}`;
+  } catch {
+    $('healthDot').className = 'dot off';
+  }
+}
+
 async function initialize() {
   const params = new URLSearchParams(location.search);
   const authError = params.get('auth_error');
@@ -1125,9 +1158,13 @@ async function initialize() {
   try {
     const authenticated = await loadSession();
     if (disposed) return;
-    await loadConfig(authenticated);
+    if (!authenticated) {
+      await showLoggedOut();
+      return;
+    }
+    await loadConfig();
     if (disposed) return;
-    if (authenticated) await loadConversationList();
+    await loadConversationList();
   } catch (e) {
     if (disposed) return;
     $('healthDot').className = 'dot off';
@@ -1154,5 +1191,7 @@ return function dispose() {
     const el = $(id);
     if (el) el.onclick = null;
   }
+  const mockForm = $('mockForm');
+  if (mockForm) mockForm.onsubmit = null;
 };
 }

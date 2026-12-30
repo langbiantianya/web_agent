@@ -8,6 +8,12 @@ Python 侧不再返回任何页面（`GET /` 是 404）。
 ## 页面能力
 
 - 服务端 OIDC 登录，显示当前 username/phone/email，支持登出与 401 回登录。
+- **模拟 SSO**（V4.31）：后端 `MOCK_SSO_ENABLED=true` 时，`/api/auth/providers`
+  多出一个 `kind="mock"` 的合成项，顶栏显示「模拟 SSO」账号口令表单（默认固定
+  账号 `user01` / `666666`），提交走 `POST /api/auth/mock/login`。后端关闭时
+  这个表单不出现。
+- 未登录时首屏只探活 `GET /api/health`，不会去打需要登录态的 `/api/catalog`
+  ——所以未登录看到的是登录提示，而不是「后端不可用：请先登录」。
 - 创建会话、恢复历史会话和进行中的 run。
 - 查看数据库中已启用的 Agent 和 Workflow。
 - 按节点展示流式输出，支持发送、取消、主动断线和重连。

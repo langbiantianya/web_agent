@@ -24,6 +24,14 @@
   .authbox { display: flex; align-items: center; gap: 8px; }
   .authbox select { width: auto; min-width: 120px; padding: 5px 8px; }
   .authbox .user { color: var(--text); font-weight: 600; }
+  .authbox .mock-login { display: flex; align-items: center; gap: 6px; }
+  .authbox .mock-login[hidden] { display: none; }
+  .authbox .mock-login input[type=text], .authbox .mock-login input[type=password] {
+    width: 104px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px;
+    font-family: inherit; font-size: 12px;
+  }
+  .authbox .mock-login input:focus { outline: none; border-color: var(--accent); }
 
   main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; align-items: start; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr } }
