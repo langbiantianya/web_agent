@@ -1112,6 +1112,40 @@ test("用例 32：适应画布只改视口，不改节点坐标", () => {
   assert.ok(origin.x * viewport.scale + viewport.x >= 0);
 });
 
+test("用例 32b：没存布局点的流程，适应画布也要把所有节点框进视口", () => {
+  // 脚本安装的工作流（如 short_story）只有 definition、没有 layout.nodes，
+  // 画布是按自动布局的兜底坐标画的。fitCanvas 之前不带 fallback 去算包围盒，
+  // 每个节点都算成 (0,0) → 包围盒只剩一个节点大 → 被顶到 MAX_SCALE=2，
+  // 点「适应画布」反而放大到 200% 只看得见第一个节点。
+  const layoutless = {
+    entry: "step1",
+    nodes: [
+      { id: "step1", type: "agent", agentCode: "planner" },
+      { id: "step2", type: "agent", agentCode: "planner" },
+      { id: "step3", type: "agent", agentCode: "planner" },
+    ],
+    edges: [
+      { from: "step1", to: "step2", when: "" },
+      { from: "step2", to: "step3", when: "" },
+    ],
+  };
+  const { dom, editor, core } = boot({ definition: layoutless });
+
+  dom.toolbar.fit.dispatch("click");
+
+  const viewport = readDefinition(dom).layout.viewport;
+  const width = dom.canvas.getBoundingClientRect().width;
+  // 三个节点横着排开，不该被放大到 200%。
+  assert.ok(viewport.scale <= 1, `scale=${viewport.scale}`);
+  ["step1", "step2", "step3"].forEach((id) => {
+    const origin = nodeOrigin(dom, id);
+    const left = origin.x * viewport.scale + viewport.x;
+    const right = (origin.x + core.NODE_WIDTH) * viewport.scale + viewport.x;
+    assert.ok(left >= 0, `${id} 左边超出视口：${left}`);
+    assert.ok(right <= width, `${id} 右边超出视口：${right}`);
+  });
+});
+
 test("用例 33：实时校验成功时不显示错误条", async () => {
   const { dom, editor } = boot({ definition: baseDefinition, validation: true });
   const fake = stubFetch(() => fakeResponse({ ok: true }));

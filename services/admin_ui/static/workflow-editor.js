@@ -1915,7 +1915,14 @@
       return;
     }
     const rect = canvas.getBoundingClientRect();
-    const points = state.model.nodes.map((node) => nodePosition(node.id));
+    // 没存过布局点的流程（例如脚本装进来的短篇小说工作流）节点是按
+    // ``computeFallbackPositions`` 的自动布局画的——这里必须带同一份 fallback
+    // 去算包围盒。不带的话每个节点都落到 (0,0)，包围盒缩成单个节点大小，
+    // fitScale 被顶到 MAX_SCALE=2，适应画布反而放大到 200% 只看得见第一个节点。
+    const fallback = computeFallbackPositions();
+    const points = state.model.nodes.map((node) =>
+      nodePosition(node.id, fallback),
+    );
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
