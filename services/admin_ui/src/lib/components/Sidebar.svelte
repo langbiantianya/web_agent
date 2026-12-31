@@ -26,7 +26,7 @@
 	});
 </script>
 
-<aside class="w-64 shrink-0 border-r border-line bg-surface">
+<aside class="w-64 shrink-0 overflow-y-auto overscroll-contain border-r border-line bg-surface">
 	<div class="px-5 py-4 text-sm font-semibold tracking-wide text-ink-muted">web_agent</div>
 	<nav class="flex flex-col gap-4 px-3 pb-6">
 		{#each groups as group (group.name)}
