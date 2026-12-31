@@ -9,6 +9,10 @@
 - 没有会签 / 超时：一条提问只有一次回答；
 - 回答可以是某个选项的 ``value``，也可以是自由文本（只有节点
   ``allowFreeText=true`` 时才接受——否则必须从给出的选项里选）。
+
+事件口径：挂起时编排器 emit ``interact_required``；回答接口只落库 + 拉起恢复，
+``interact_answered`` 由图里的交互节点在恢复后 emit（与审批节点恢复后 emit
+approved / rejected 一致，避免同一件事在事件流里出现两次）。
 """
 
 from __future__ import annotations
@@ -19,8 +23,7 @@ from app.api.deps import CurrentUserDep, DbSession
 from app.api.routes.run import _await_waiting
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.core.orchestrator import get_orchestrator
-from app.core.run_hub import get_hub
-from app.models.enums import EventType, RunStatus
+from app.models.enums import RunStatus
 from app.repo.run_repo import run_repo
 from app.repo.run_user_input_repo import run_user_input_repo
 from app.schemas.conversation import InteractAnswerIn, InteractAnswerOut, InteractOut
@@ -142,17 +145,9 @@ async def answer_interaction(
         # 拉起第二个恢复任务，两个任务并发驱动同一条 LangGraph thread。
         raise ConflictError("该回答已被提交过（可能在另一个窗口里）")
 
-    await get_hub().emit(
-        run_id,
-        EventType.INTERACT_ANSWERED,
-        {
-            "node": node_id,
-            "value": value,
-            "label": label,
-            "freeText": free_text,
-            "answeredBy": user.username,
-        },
-    )
+    # 这里**不** emit ``interact_answered``：图恢复后由交互节点自己 emit
+    # （与审批节点恢复后 emit approved / rejected 同一口径）。两边都发会让
+    # 事件流里同一件事出现两次（实测事件日志里就是连着两条一模一样的）。
     get_orchestrator().spawn_resume(
         run_id,
         {
