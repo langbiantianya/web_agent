@@ -8,12 +8,13 @@ V3 起支持 **DAG + 条件边**：
 校验在**配置期**一次做完，不留到运行期：definition 是用户手写的，跑一半才发现
 编排不了，前面的 token、钱和时间都已经花出去了。
 
-刻意拒绝的三种图结构（理由见各自的方法 docstring）：
+刻意拒绝的图结构（理由见各自的方法 docstring）：
 
-1. 环；
+1. 不受控的环（既没有回路控制节点、也没有条件边）；
 2. 从 entry 走不到的孤立节点（死配置，且会让图看起来比实际复杂）；
 3. **入边里混了条件边的汇聚节点**——LangGraph 会等齐所有入边才触发汇聚节点，
-   某个上游被条件跳过就会永远等不到。
+   某个上游被条件跳过就会永远等不到（环路内部的回边不算入边，见
+   :func:`_detect_fanin_shape`）。
 
 V3.1 起节点有两种类型（见 :class:`NodeType`）：``agent``（默认，调模型）与
 ``approval``（人工审批，不调模型等人决策）。V4.33 再加两种：
@@ -22,9 +23,16 @@ V3.1 起节点有两种类型（见 :class:`NodeType`）：``agent``（默认，
   作为该节点的产出进入 ``upstream``；
 - ``dispatcher``：调度智能体。由模型自己判断下一步走哪个节点、或者直接结束。
 
-V4.33 起环不再一概拒绝：**环上只要有回路控制节点**（带 ``rejectTarget`` 的审批
-节点、或调度节点）就放行，由 ``WorkflowDefinition.maxLoops`` 兜底——同一节点在
-一次 run 里最多执行 ``maxLoops`` 次。
+V4.34 再加第五种：
+
+- ``parallel``：并行节点（并行网关）。多条无条件出边 = 并行分叉（所有分支同时
+  开始）；多条入边 = 并行汇聚（等所有分支跑完后**只执行一次**再继续）。同一节点
+  可以既是汇聚又是分叉。
+
+V4.33 起环不再一概拒绝：**环上有回路控制节点**（带 ``rejectTarget`` 的审批节点、
+或调度节点）**或环上有 ``when`` 条件边**（「循环到条件满足退出」）就放行，由
+``WorkflowDefinition.maxLoops`` 兜底——同一节点在一次 run 里最多执行 ``maxLoops``
+次。
 """
 
 from __future__ import annotations
@@ -44,7 +52,7 @@ _VAR_RE = re.compile(r"\{\{\s*([\w-]+(?:\.[\w-]+)*)\s*\}\}")
 
 
 class NodeType(StrEnum):
-    """节点类型（V3.1 起两种，V4.33 起四种）。
+    """节点类型（V3.1 起两种，V4.33 起四种，V4.34 起五种）。
 
     - ``AGENT``：调一个 Agent 产出文本。**默认值**，老 definition 不用改。
     - ``APPROVAL``：人工审批节点。不调模型，而是等人给决策；决策意见作为它的
@@ -54,12 +62,16 @@ class NodeType(StrEnum):
       自由填写），回答作为它的产出进入 ``upstream``。
     - ``DISPATCHER``：调度智能体（V4.33）。调一个 Agent 判断「下一步去哪个节点
       或结束」，它的出边是候选名单。
+    - ``PARALLEL``：并行节点（V4.34）。不调模型，是控制流网关：多条无条件出边就是
+      并行分叉（所有分支同时跑），多条入边就是并行汇聚（等所有分支跑完只执行
+      一次再继续）。
     """
 
     AGENT = "agent"
     APPROVAL = "approval"
     INTERACT = "interact"
     DISPATCHER = "dispatcher"
+    PARALLEL = "parallel"
 
 
 class AgentOverrides(BaseModel):
@@ -168,6 +180,8 @@ class WorkflowNode(BaseModel):
           ``agentCode``：两套语义混在一个节点上，出问题时说不清是哪边生效；
         - ``interact`` 节点必须有 ``prompt``（问用户什么）、不能绑 Agent；关掉
           自由输入时必须至少给一个选项；
+        - ``parallel`` 节点不调模型：不能有 ``agentCode`` / ``agentOverrides`` /
+          ``prompt``，也不带任何类型专属字段；
         - 专属字段只能出现在对应的类型上（审批会签 / 超时 → approval；
           options / allowFreeText → interact；rejectTarget → approval）。乱填一律
           拒绝，而不是保存成功却在运行期被静默忽略。
@@ -226,6 +240,25 @@ class WorkflowNode(BaseModel):
                 raise ValueError(
                     f"节点 {self.id} 的 rejectTarget 不能指向自己：驳回会原地打转"
                 )
+            return self
+        if self.type == NodeType.PARALLEL.value:
+            if self.agentCode:
+                raise ValueError(
+                    f"节点 {self.id} 是 parallel 类型，不能同时指定 agentCode"
+                )
+            if self.agentOverrides is not None:
+                raise ValueError(
+                    f"节点 {self.id} 是 parallel 类型，不能配置 agentOverrides"
+                )
+            if self.prompt:
+                raise ValueError(f"节点 {self.id} 是 parallel 类型，不能写 prompt")
+            if approval_fields_touched:
+                raise ValueError(
+                    f"节点 {self.id} 不是 approval 类型，不能配置审批会签或超时"
+                )
+            self._reject_foreign_fields(
+                ("options", "allowFreeText", "rejectTarget")
+            )
             return self
         # 走到这里只剩 interact。
         if not self.prompt:
@@ -288,6 +321,11 @@ class WorkflowNode(BaseModel):
     def is_dispatcher(self) -> bool:
         """是否调度智能体节点（V4.33）。"""
         return self.type == NodeType.DISPATCHER.value
+
+    @property
+    def is_parallel(self) -> bool:
+        """是否并行节点（V4.34）。"""
+        return self.type == NodeType.PARALLEL.value
 
     @property
     def needs_agent(self) -> bool:
@@ -390,6 +428,7 @@ def collect_graph_issues(payload: dict) -> list[GraphIssue]:
     issues.extend(_detect_fanin_shape(normalized))
     issues.extend(_detect_outgoing_mixed(normalized))
     issues.extend(_detect_control_node_edges(normalized))
+    issues.extend(_detect_parallel_shape(normalized))
     issues.extend(_detect_reject_targets(normalized))
     issues.extend(_detect_condition_problems(normalized))
     issues.extend(_detect_template_problems(normalized))
@@ -559,18 +598,23 @@ def _loop_control_nodes(payload: dict) -> set[str]:
 
 
 def _detect_cycle(payload: dict) -> list[GraphIssue]:
-    """检测**不受控的**环（V4.33 起：经过回路控制节点的环放行）。
+    """检测**不受控的**环（V4.33 起：经过回路控制节点的环放行；
+    V4.34 起：环上有条件边 ``when`` 的「条件环」也放行）。
 
     拓扑排序必须能覆盖全部节点，否则执行顺序无法确定（还会触发
     ``recursion_limit``）。
 
-    V4.33 起有两种**有意为之**的回路——审批驳回打回（``rejectTarget``）与调度
-    智能体选下一步（``dispatcher``）。它们由 ``maxLoops`` 限制同一节点的执行
-    次数，运行期超限会明确报错并终止，所以是受控的环，保存时不该拒绝。
+    两类**有意为之**的回路是受控的，保存时不该拒绝（运行期都由 ``maxLoops``
+    兜底——同一节点最多执行 ``maxLoops`` 次，超限抛 ``LoopLimitExceeded``）：
 
-    判据只有一条：**这个环上有没有回路控制节点**（:func:`_loop_control_nodes`）。
-    纯 agent 节点靠 ``when`` 条件拼出来的环仍然拒绝——它没有任何次数上限兜底，
-    模型只要一直输出对应内容就会无限循环烧 token。
+    - **回路控制节点**（:func:`_loop_control_nodes`）：审批驳回打回
+      （``rejectTarget``）与调度智能体选下一步（``dispatcher``）；
+    - **条件边**（V4.34）：「循环到条件满足退出」——环上至少有一条 ``when``
+      条件边，由它决定这一轮要不要继续转。条件一直成立（或一直不成立却仍
+      在环里）时，同样会在 ``maxLoops`` 处被拦下并明确报错。
+
+    既没有回路控制节点、也没有条件边的环仍然拒绝：那是无条件死循环，配置上
+    看不出停下来的条件。
 
     消息与改造前的 ``ValueError`` 文本逐字一致；定位信息（环上的节点与边）
     是 V4.8 新增的，画布靠它把红框画在环上，而不是整张图一起报错。
@@ -593,9 +637,23 @@ def _detect_cycle(payload: dict) -> list[GraphIssue]:
     if not components:
         return []
     control = _loop_control_nodes(payload)
-    # 只留下「环上没有任何回路控制节点」的分量——那些才是配置错误。
+    # V4.34：环上的条件边（when）——「循环到条件满足退出」的判据。
+    conditional = {
+        (_edge_src(edge), str(edge.get("to") or ""))
+        for edge in payload.get("edges") or []
+        if str(edge.get("when") or "").strip()
+    }
+
+    def _controlled(component: list[str]) -> bool:
+        """这个环分量是否受控：有回路控制节点，或环上至少有一条条件边。"""
+        members = set(component)
+        if members & control:
+            return True
+        return any(src in members and dst in members for src, dst in conditional)
+
+    # 只留下「环上既没有回路控制节点、也没有条件边」的分量——才是配置错误。
     uncontrolled = [
-        component for component in components if not (set(component) & control)
+        component for component in components if not _controlled(component)
     ]
     if not uncontrolled:
         return []
@@ -669,6 +727,45 @@ def _detect_orphans(payload: dict) -> list[GraphIssue]:
     return []
 
 
+def _back_edges(ids: list[str], adj: dict[str, list[str]]) -> set[tuple[str, str]]:
+    """找出图里的「回边」（指向 DFS 栈里祖先节点的边，V4.34）。
+
+    回边是**循环**回到前面去的那条边，不是并行分支汇入汇聚节点的入边。判定
+    汇聚节点形状时要把回边排除：循环体的首节点往往既有前驱的入口边、又有循环
+    尾部的回边（还常带 ``when``），不排除就会被误判成「入边混条件边」。
+
+    实现与 :func:`_cycle_components` 同为迭代式 DFS：递归版在大图上会把解释器
+    栈打爆，而校验端点的输入是任意客户端 JSON。
+
+    Returns:
+        ``(src, dst)`` 集合；只含指向灰色（在栈上）节点的边。
+    """
+    white, gray, black = 0, 1, 2
+    color = {i: white for i in ids}
+    back: set[tuple[str, str]] = set()
+    for start in ids:
+        if color[start] != white:
+            continue
+        color[start] = gray
+        stack: list[tuple[str, int]] = [(start, 0)]
+        while stack:
+            node, index = stack[-1]
+            followers = adj.get(node, [])
+            if index < len(followers):
+                nxt = followers[index]
+                stack[-1] = (node, index + 1)
+                seen = color.get(nxt, black)
+                if seen == white:
+                    color[nxt] = gray
+                    stack.append((nxt, 0))
+                elif seen == gray:
+                    back.add((node, nxt))
+                continue
+            color[node] = black
+            stack.pop()
+    return back
+
+
 def _detect_fanin_shape(payload: dict) -> list[GraphIssue]:
     """检测汇聚节点入边混条件边。
 
@@ -679,13 +776,25 @@ def _detect_fanin_shape(payload: dict) -> list[GraphIssue]:
     例外是「所有入边都是条件边」：那就得靠运行期再判一次，超出本版范围，
     因此直接拒绝并说明怎么办。
 
+    V4.34 起**环路内部的回边不计入入边**（:func:`_back_edges`）：循环体首节点
+    的「入口边 + 环尾回边」是循环结构，不是并行汇聚。
+
     消息与改造前的 ``ValueError`` 文本逐字一致。
     """
-    ids = {str(n.get("id")) for n in payload.get("nodes") or []}
+    ids = list(dict.fromkeys(str(n.get("id")) for n in payload.get("nodes") or []))
+    adj: dict[str, list[str]] = {i: [] for i in ids}
+    for edge in payload.get("edges") or []:
+        src = _edge_src(edge)
+        dst = str(edge.get("to") or "")
+        if src in adj and dst in adj:
+            adj[src].append(dst)
+    back = _back_edges(ids, adj)
+
     incoming: dict[str, list[dict]] = {i: [] for i in ids}
     for edge in payload.get("edges") or []:
+        src = _edge_src(edge)
         dst = str(edge.get("to") or "")
-        if dst in incoming:
+        if dst in incoming and (src, dst) not in back:
             incoming[dst].append(edge)
     issues: list[GraphIssue] = []
     for node_id, edges in incoming.items():
@@ -803,6 +912,61 @@ def _detect_control_node_edges(payload: dict) -> list[GraphIssue]:
     return issues
 
 
+def _detect_parallel_shape(payload: dict) -> list[GraphIssue]:
+    """并行节点（``parallel``，V4.34）的连线形状。
+
+    ``parallel`` 是不调模型的控制流网关：
+
+    - **分叉**：≥2 条无条件出边 → 所有分支同时开始；
+    - **汇聚**：≥2 条入边 → 等所有分支跑完只执行一次再继续；
+    - 同一个节点可以既是汇聚又是分叉（先汇合再分流）。
+
+    判据：**至少 2 条入边（汇聚）或至少 2 条无条件出边（分叉）**。只有一进
+    一出的并行节点什么也不做，留在图里只会让人误以为有并行。
+
+    出边仍然可以写 ``when``（例如汇聚之后按条件决定「继续循环」还是「退出」），
+    但那时它不再是分叉：同一条节点的出边里条件边与无条件边不能混用，这条由
+    :func:`_detect_outgoing_mixed` 统一管。入边里混条件边由
+    :func:`_detect_fanin_shape` 负责（汇聚等不到缺席的分支），这里都不重复报。
+    """
+    nodes = payload.get("nodes") or []
+    ids = {str(n.get("id")) for n in nodes}
+    outgoing: dict[str, list[dict]] = {}
+    incoming_count: dict[str, int] = {}
+    for edge in payload.get("edges") or []:
+        src = _edge_src(edge)
+        dst = str(edge.get("to") or "")
+        outgoing.setdefault(src, []).append(edge)
+        if dst in ids:
+            incoming_count[dst] = incoming_count.get(dst, 0) + 1
+    issues: list[GraphIssue] = []
+    for node in nodes:
+        if str(node.get("type") or "agent") != NodeType.PARALLEL.value:
+            continue
+        node_id = str(node.get("id"))
+        edges = [
+            edge
+            for edge in outgoing.get(node_id, [])
+            if str(edge.get("to") or "") in ids
+        ]
+        fork_edges = [
+            edge for edge in edges if not str(edge.get("when") or "").strip()
+        ]
+        in_count = incoming_count.get(node_id, 0)
+        if len(fork_edges) < 2 and in_count < 2:
+            issues.append(
+                GraphIssue(
+                    message=(
+                        f"并行节点 {node_id} 至少要连出 2 条无条件出边（并行分叉）"
+                        f"或接入 2 条入边（并行汇聚）；当前 {len(edges)} 条出边、"
+                        f"{in_count} 条入边，起不到并行作用。"
+                    ),
+                    node_ids=(node_id,),
+                )
+            )
+    return issues
+
+
 def _detect_reject_targets(payload: dict) -> list[GraphIssue]:
     """审批节点 ``rejectTarget`` 的引用校验（V4.33）。
 
@@ -849,10 +1013,12 @@ def _detect_condition_problems(payload: dict) -> list[GraphIssue]:
     ``None`` → 条件为假 → **走错分支**。分支选错不会有任何报错，只会在生产里
     表现为「为什么走了 else 分支」，所以这类错误必须挡在保存时。
 
-    语法只认两种写法：``user_input`` 与 ``upstream.<outputKey>``。刻意**不**
-    放行裸 ``plan``：求值期的 scope 只有这两个根（见 run_graph 的路由函数），
-    裸名会求值成 ``None``；而放行它还会引出「某个节点恰好叫 ``user_input``」
-    这类遮蔽问题。与其留一个静默为假的写法，不如保存时直接告诉正确写法。
+    语法只认三种写法：``user_input``、``upstream.<outputKey>`` 与
+    ``visits.<节点id>``（V4.34：该节点本次 run 已执行的次数，「循环到条件满足
+    退出」用得上）。刻意**不**放行裸 ``plan``：求值期的 scope 只有这三个根
+    （见 run_graph 的路由函数），裸名会求值成 ``None``；而放行它还会引出
+    「某个节点恰好叫 ``user_input``」这类遮蔽问题。与其留一个静默为假的写法，
+    不如保存时直接告诉正确写法。
 
     消息与改造前的 ``ValueError`` 文本逐字一致。
     """
@@ -860,6 +1026,7 @@ def _detect_condition_problems(payload: dict) -> list[GraphIssue]:
         str(n.get("outputKey") or n.get("id"))
         for n in payload.get("nodes") or []
     }
+    node_ids = {str(n.get("id")) for n in payload.get("nodes") or []}
     issues: list[GraphIssue] = []
     for edge in payload.get("edges") or []:
         when = str(edge.get("when") or "")
@@ -883,13 +1050,42 @@ def _detect_condition_problems(payload: dict) -> list[GraphIssue]:
         for path in expr.variables(when):
             if path[0] == "user_input":
                 continue
+            if path[0] == "visits":
+                # V4.34：循环计数——visits.<节点 id> 只有一层（节点 id 本身）。
+                if len(path) > 2:
+                    issues.append(
+                        GraphIssue(
+                            message=(
+                                f"{where} 的 when 里的 visits 只支持一层："
+                                f"请写成 visits.<节点id>"
+                            ),
+                            node_ids=(src, dst),
+                            edge_refs=(ref,),
+                        )
+                    )
+                    break
+                if len(path) == 2 and path[1] not in node_ids:
+                    issues.append(
+                        GraphIssue(
+                            message=(
+                                f"{where} 的 when 引用了不存在的节点计数 "
+                                f"visits.{path[1]}；本图可用的节点 id："
+                                f"{'、'.join(sorted(node_ids))}"
+                            ),
+                            node_ids=(src, dst),
+                            edge_refs=(ref,),
+                        )
+                    )
+                    break
+                continue
             if path[0] != "upstream":
                 hint = f"；请写成 upstream.{path[0]}" if path[0] in keys else ""
                 issues.append(
                     GraphIssue(
                         message=(
                             f"{where} 的 when 引用了未知变量 {path[0]}{hint}；"
-                            f"可用：user_input、upstream.<outputKey>"
+                            f"可用：user_input、upstream.<outputKey>、"
+                            f"visits.<节点id>"
                         ),
                         node_ids=(src, dst),
                         edge_refs=(ref,),

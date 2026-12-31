@@ -203,6 +203,9 @@
 				<button class="btn btn-secondary workflow-palette-item" type="button" data-node-type="dispatcher">
 					{l('调度智能体节点', 'Dispatcher node')}
 				</button>
+				<button class="btn btn-secondary workflow-palette-item" type="button" data-node-type="parallel">
+					{l('并行节点', 'Parallel node')}
+				</button>
 			</div>
 			<h3>{l('可用 Agent', 'Available agents')}</h3>
 			<ul>

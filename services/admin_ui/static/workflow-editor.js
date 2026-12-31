@@ -478,7 +478,7 @@
     });
   }
 
-  /** 节点类型 → 画布徽标文案（V4.33 起有四种节点）。 */
+  /** 节点类型 → 画布徽标文案（V4.33 起四种节点，V4.34 再加并行节点）。 */
   function nodeTypeLabel(type) {
     if (type === "approval") {
       return tr("审批", "Approval");
@@ -489,11 +489,42 @@
     if (type === "dispatcher") {
       return tr("调度", "Dispatch");
     }
+    if (type === "parallel") {
+      return tr("并行", "Parallel");
+    }
     return tr("智能体", "Agent");
+  }
+
+  /**
+   * 并行节点的副标题：按连线条数说清它此刻是「分叉」还是「汇聚」。
+   *
+   * 出边 ≥2 = 并行分叉（所有分支同时跑）；入边 ≥2 = 并行汇聚（等所有分支
+   * 跑完只执行一次再继续）；两边都 ≥2 就是先汇聚再分叉。
+   */
+  function parallelSubtitle(node) {
+    const edges = state.model && state.model.edges ? state.model.edges : [];
+    const outCount = edges.filter((edge) => edge.from === node.id).length;
+    const inCount = edges.filter((edge) => edge.to === node.id).length;
+    if (outCount >= 2 && inCount >= 2) {
+      return tr(
+        `汇聚 ×${inCount} → 分叉 ×${outCount}`,
+        `join x${inCount} -> fork x${outCount}`,
+      );
+    }
+    if (outCount >= 2) {
+      return tr(`并行分叉 ×${outCount}`, `fork x${outCount}`);
+    }
+    if (inCount >= 2) {
+      return tr(`并行汇聚 ×${inCount}`, `join x${inCount}`);
+    }
+    return tr("（尚未连出多条分支）", "(no parallel branches yet)");
   }
 
   /** 节点的副标题：审批/交互节点显示说明首行，agent/调度节点显示绑定的 agent 名。 */
   function nodeSubtitle(node) {
+    if (node.type === "parallel") {
+      return parallelSubtitle(node);
+    }
     if (node.type === "approval") {
       return node.prompt
         ? node.prompt.split("\n")[0]
@@ -1028,7 +1059,9 @@
     // 所以只有这两种选中态才把变量集合算进签名。
     // 节点检查器里改 outputKey 不重建，用户的输入焦点才留得住。
     const needsVars = !state.selection || state.selection.kind === "edge";
-    const vars = needsVars ? availableVariables().join(",") : "";
+    const vars = needsVars
+      ? availableVariables().concat(visitVariables()).join(",")
+      : "";
     return `${selection}|${nodes}|${vars}`;
   }
 
@@ -1164,6 +1197,29 @@
   /** 变量按钮插入的 token：user_input 或 upstream.<outputKey>。 */
   function variableToken(name) {
     return name === "user_input" ? "user_input" : `upstream.${name}`;
+  }
+
+  /**
+   * 可用的循环计数变量：``visits.<节点id>``（V4.34）。
+   *
+   * 值是「该节点本次 run 已执行的次数」（含刚跑完的这一趟）——写
+   * ``visits.review < 3`` 就是「最多重试 3 轮」。节点 id 不是合法标识符时
+   * 不提供按钮：插进去必定是语法错误（与 availableVariables 同一条规则）。
+   */
+  function visitVariables() {
+    if (!state.model) {
+      return [];
+    }
+    const tokens = [];
+    state.model.nodes.forEach((node) => {
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(node.id)) {
+        const token = `visits.${node.id}`;
+        if (!tokens.includes(token)) {
+          tokens.push(token);
+        }
+      }
+    });
+    return tokens;
   }
 
   /**
@@ -1412,6 +1468,10 @@
               value: "dispatcher",
               label: tr("调度智能体", "Dispatcher"),
             },
+            {
+              value: "parallel",
+              label: tr("并行节点", "Parallel node"),
+            },
           ],
           (value) => {
             if (!state.canWrite) {
@@ -1555,6 +1615,15 @@
           ),
         ),
       );
+    } else if (node.type === "parallel") {
+      // V4.34：并行节点（网关）——不调模型，分叉 / 汇聚全靠连线表达。
+      const parallelHint = document.createElement("span");
+      parallelHint.className = "workflow-inspector-hint";
+      parallelHint.textContent = tr(
+        "并行节点不调模型：连出 2 条以上无条件出边 = 并行分叉（所有分支同时开始）；接入 2 条以上入边 = 并行汇聚（等所有分支跑完后只执行一次再继续）。汇聚后的出边可以写 when，用来决定继续循环还是退出。",
+        "A parallel node does not call a model: 2+ unconditional outgoing edges fork (all branches start together); 2+ incoming edges join (runs once after every branch finishes). Outgoing edges after a join may carry when conditions, e.g. to loop or exit.",
+      );
+      host.appendChild(parallelHint);
     } else {
       const agentOptions = [
         {
@@ -1675,6 +1744,13 @@
     host.appendChild(
       field("when", tr("条件（when）", "Condition (when)"), whenInput),
     );
+    const whenHint = document.createElement("span");
+    whenHint.className = "workflow-inspector-hint";
+    whenHint.textContent = tr(
+      "条件为真才走这条边；一条都不成立就结束流程。可用 user_input、upstream.<输出键> 与 visits.<节点id>（该节点已执行的次数，含这一次）。循环到条件退出：回边写「不满足退出条件 且 visits.<节点id> < N」，退出边写「满足退出条件 或 visits.<节点id> >= N」。",
+      "The edge is taken only when the condition is true; if none match, the run ends. Available: user_input, upstream.<outputKey> and visits.<nodeId> (how many times that node has run, including this one). To loop until a condition: back edge = \"not done and visits.<nodeId> < N\", exit edge = \"done or visits.<nodeId> >= N\".",
+    );
+    host.appendChild(whenHint);
     const variables = document.createElement("div");
     variables.className = "workflow-inspector-variables";
     availableVariables().forEach((name) => {
@@ -1686,6 +1762,21 @@
       );
       button.setAttribute("data-variable", token);
       // 按下按钮时不让文本域失焦：光标位置要留住。
+      button.addEventListener("mousedown", (event) => {
+        if (event && event.preventDefault) {
+          event.preventDefault();
+        }
+      });
+      variables.appendChild(button);
+    });
+    // V4.34：循环计数变量（visits.<节点id>）也能点一下就插进 when。
+    visitVariables().forEach((token) => {
+      const button = actionButton(
+        token,
+        "btn btn-secondary btn-small workflow-variable-button",
+        () => insertAtCursor(whenInput, token),
+      );
+      button.setAttribute("data-variable", token);
       button.addEventListener("mousedown", (event) => {
         if (event && event.preventDefault) {
           event.preventDefault();

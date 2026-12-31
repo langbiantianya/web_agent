@@ -59,6 +59,22 @@ V1 的编排是一个手写循环：``for node in definition.linear_order()``。
 后两者形成**受控的环**：每次节点执行都记一次 ``visits``，超过
 ``definition.maxLoops`` 抛 :class:`LoopLimitExceeded`（而不是等 LangGraph 的
 recursion_limit 抛一个没头没尾的错误）。
+
+## V4.34：并行节点（parallel）与条件循环
+
+- **parallel**：不调模型的控制流网关。多条无条件出边 = 并行分叉（沿用 V3 的
+  ``add_edge`` 语义）；多条入边 = 并行汇聚，靠 ``add_node(..., defer=True)``
+  等所有分支跑完**只执行一次**再继续。``execute_parallel`` 只发节点起止事件。
+- **汇聚只跑一次**：LangGraph 默认把「每条入边的一次写入」都当成一次触发——
+  两条分支长度不同时（a→b→c→join 与 a→e→join），join 会被触发两次。V4.34 给
+  **入度 ≥2 的节点**加 ``defer=True``（其触发通道换成
+  ``LastValueAfterFinish``：等这一波并行任务全部结束后才可用），汇聚节点因此
+  只执行一次、且能看到全部分支的产出。
+- **循环到条件退出**：环上有 ``when`` 条件边的「条件环」在配置期放行（见
+  :func:`app.core.workflow_def._detect_cycle`）。``when`` 的求值作用域多了
+  ``visits``（``visits.<节点id>`` = 该节点本次 run 已执行的次数），可以写
+  「审核不通过且 ``visits.review < 3`` 才回炉」这类**带次数上限的条件退出**。
+  条件永远不满足时仍由 ``maxLoops`` 兜底抛 :class:`LoopLimitExceeded`。
 """
 
 from __future__ import annotations
@@ -604,6 +620,40 @@ class NodeRunner:
             "visits": {node.id: 1},
         }
 
+    async def execute_parallel(self, node: WorkflowNode, state: RunState) -> dict:
+        """执行一个**并行节点**（``type=parallel``，V4.34）。
+
+        并行节点不调模型、不产出内容，只做控制流网关：分叉由它的多条无条件
+        出边完成（``build_run_graph`` 逐条 ``add_edge``），汇聚由 LangGraph 的
+        入边等待 + ``defer=True`` 完成。这里只负责发事件与记一次访问：
+
+        - ``node_start`` / ``node_end``：前端能看到「流程经过了并行节点」；
+        - ``visits``：和别的节点一样计次，环回超过 ``maxLoops`` 时同样被拦下。
+
+        Args:
+            node: 并行节点（``type=parallel``）。
+            state: 图状态；并行节点不读它。
+
+        Returns:
+            状态增量：只记一次 ``visits``，不动 ``upstream`` / ``context``。
+        """
+        await self.hub.emit(
+            self.run_id,
+            EventType.NODE_START,
+            {"node": node.id, "agentCode": "", "model": ""},
+        )
+        await self.ops.set_current_node(self.run_id, node.id)
+        await self.hub.emit(
+            self.run_id,
+            EventType.NODE_END,
+            {
+                "node": node.id,
+                "outputKey": node.outputKey or node.id,
+                "agentCode": "",
+            },
+        )
+        return {"visits": {node.id: 1}}
+
     def _node_label(self, node_id: str) -> str:
         """取节点展示名（label 为空时退回 id），只用于拼给用户看的调度说明。"""
         for item in self.definition.nodes:
@@ -631,6 +681,8 @@ class NodeRunner:
         async def _run(state: RunState) -> dict:
             """LangGraph 调用的入口，按节点类型分派。"""
             self._check_visits(node, state)
+            if node.is_parallel:
+                return await self.execute_parallel(node, state)
             if node.is_approval:
                 return await self.execute_approval(node, state)
             if node.is_interact:
@@ -658,6 +710,12 @@ def build_run_graph(
     同一节点的出边不会条件与无条件混用——那是 :func:`collect_graph_issues`
     在配置期就拒掉的，所以这里不用处理混合情况。
 
+    **汇聚节点只跑一次（V4.34）**：LangGraph 默认把每条入边的一次写入都当成
+    一次触发，两条分支长度不同时（a→b→c→join 与 a→e→join）join 会被触发两次。
+    入度 ≥2 的节点因此用 ``add_node(..., defer=True)``：它的触发通道变成
+    ``LastValueAfterFinish``，等这一波并行任务全部结束后才可用——两条分支都跑完
+    后只触发一次，且两条产出都已在 state 里。
+
     节点名用 ``node.id``，它同时是事件里的 ``node`` 字段、``upstream`` 的键和
     ``run_step`` 的外键，用它当图节点名能让日志里的图和业务数据对得上。
 
@@ -671,8 +729,17 @@ def build_run_graph(
         编译好的 LangGraph，可 ``await graph.ainvoke(state, config)``。
     """
     builder = StateGraph(RunState)
+    # 入度：汇聚节点（≥2 条入边）要 defer，等并行分支全部跑完只触发一次。
+    indegree: dict[str, int] = {n.id: 0 for n in definition.nodes}
+    for e in definition.edges:
+        if e.to in indegree:
+            indegree[e.to] += 1
     for node in definition.nodes:
-        builder.add_node(node.id, runner.make_node_fn(node))
+        builder.add_node(
+            node.id,
+            runner.make_node_fn(node),
+            defer=indegree[node.id] >= 2,
+        )
 
     order = definition.topo_order()
     entry = definition.entry_id
@@ -740,11 +807,19 @@ def _make_router(edges: list, user_input: str):
     :func:`collect_graph_issues`），运行期再抛
     :class:`~app.core.expr.ExprError` 就意味着校验漏了，让它原样冒泡比静默走
     else 分支好排查得多。
+
+    V4.34：作用域多了 ``visits``（节点 id → 该节点本次 run 已执行的次数，
+    含刚跑完的这一趟）——「循环到条件满足退出」靠它写次数上限，例如
+    ``visits.review < 3``。
     """
 
     async def router(state: RunState) -> list[str]:
         """逐条求值出边条件，返回命中的下游节点。"""
-        scope = {"upstream": state.get("upstream") or {}, "user_input": user_input}
+        scope = {
+            "upstream": state.get("upstream") or {},
+            "user_input": user_input,
+            "visits": state.get("visits") or {},
+        }
         chosen = [e.to for e in edges if evaluate(e.when, scope)]
         return chosen if chosen else [END]
 

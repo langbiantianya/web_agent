@@ -302,7 +302,11 @@ def test_cycle_through_dispatcher_is_allowed():
 
 
 def test_cycle_without_control_node_still_rejected():
-    """纯 agent 节点靠 when 拼出来的环仍然拒绝（没有次数上限兜底）。"""
+    """既没有回路控制节点、也没有条件边的无条件环仍然拒绝。
+
+    （V4.34 起「环上有 when 条件边」的条件环已放行，见
+    ``tests/test_workflow_v434.py``；这里钉住的是无条件死循环。）
+    """
     with pytest.raises(ValueError, match="环"):
         WorkflowDefinition.model_validate({
             "entry": "a",
@@ -311,7 +315,7 @@ def test_cycle_without_control_node_still_rejected():
                 {"id": "b", "agentCode": "x"},
             ],
             "edges": [
-                {"from": "a", "to": "b", "when": 'upstream.a_out == "x"'},
+                {"from": "a", "to": "b"},
                 {"from": "b", "to": "a"},
             ],
         })

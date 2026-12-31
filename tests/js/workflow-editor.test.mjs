@@ -1723,13 +1723,13 @@ test("V4.33 用例 56：审批节点可以选择驳回打回的目标节点", ()
   assert.equal(readDefinition(dom).nodes[1].rejectTarget, "step1");
 });
 
-test("V4.33 用例 57：类型下拉有四种节点，调度节点可写调度说明", () => {
+test("V4.33 用例 57：类型下拉有五种节点（V4.34 起加并行），调度节点可写调度说明", () => {
   const { dom, editor } = boot({ definition: baseDefinition });
   editor.select("node", "step1");
   const typeSelect = findByField(dom.inspector, "type");
   assert.deepEqual(
     typeSelect.children.map((item) => item.value),
-    ["agent", "approval", "interact", "dispatcher"],
+    ["agent", "approval", "interact", "dispatcher", "parallel"],
   );
   typeSelect.value = "dispatcher";
   typeSelect.dispatch("change");
@@ -1741,4 +1741,94 @@ test("V4.33 用例 57：类型下拉有四种节点，调度节点可写调度�
   prompt.dispatch("change");
   assert.equal(editor.state.model.nodes[0].prompt, "改稿交回 write");
   assert.equal(readDefinition(dom).nodes[0].prompt, "改稿交回 write");
+});
+
+
+/* ------------------------------------------------------------------ V4.34 */
+
+test("V4.34 用例 58：调色板新增并行节点，不绑 Agent、没有专属字段", () => {
+  const { dom, editor } = boot({ definition: baseDefinition });
+
+  paletteButton(dom, "parallel").dispatch("click");
+  const added = editor.state.model.nodes[3];
+  assert.equal(added.type, "parallel");
+  assert.equal(added.id, "parallel1");
+  assert.equal(added.agentCode, "");
+  assert.equal(added.prompt, "");
+  assert.deepEqual(added.options, []);
+  // 画布徽标是「并行」，副标题说明它还没连出多条分支。
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "parallel1"), "badge").textContent,
+    "并行",
+  );
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "parallel1"), "subtitle").textContent,
+    "（尚未连出多条分支）",
+  );
+});
+
+test("V4.34 用例 59：并行节点检查器只给说明，不让选智能体 / 填提示语", () => {
+  const { dom, editor } = boot({
+    definition: {
+      entry: "p",
+      nodes: [
+        { id: "p", type: "parallel" },
+        { id: "a", type: "agent", agentCode: "planner" },
+        { id: "b", type: "agent", agentCode: "planner" },
+      ],
+      edges: [
+        { from: "p", to: "a", when: "" },
+        { from: "p", to: "b", when: "" },
+      ],
+    },
+    agents: [{ code: "planner", name: "规划器" }],
+  });
+  editor.select("node", "p");
+  // 没有 agentCode / prompt / outputKey 这些对并行节点无意义的字段。
+  assert.equal(findByField(dom.inspector, "agentCode"), null);
+  assert.equal(findByField(dom.inspector, "prompt"), null);
+  const hints = [];
+  dom.inspector.walk((node) => {
+    if (node.classList && node.classList.contains("workflow-inspector-hint")) {
+      hints.push(String(node.textContent || ""));
+    }
+  });
+  assert.ok(
+    hints.some((item) => item.includes("并行节点不调模型")),
+    "并行节点检查器应当有分叉 / 汇聚的说明",
+  );
+  // 两条无条件出边 = 分叉：画布副标题报出条数。
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "p"), "subtitle").textContent,
+    "并行分叉 ×2",
+  );
+});
+
+test("V4.34 用例 60：边检查器给 visits.<节点id> 变量按钮，点一下插进 when", () => {
+  const { dom, editor } = boot({
+    definition: {
+      entry: "a",
+      nodes: [
+        { id: "a", type: "agent", agentCode: "planner", outputKey: "draft" },
+        { id: "b", type: "agent", agentCode: "planner", outputKey: "review" },
+      ],
+      edges: [{ from: "a", to: "b", when: "" }],
+    },
+    agents: [{ code: "planner", name: "规划器" }],
+  });
+  findByClass(dom, "workflow-edge")[0].dispatch("click");
+  const host = dom.inspector;
+  const when = findByField(host, "when");
+  when.value = "visits.b < 3";
+  when.selectionStart = when.value.length;
+  when.selectionEnd = when.value.length;
+
+  const button = findByData(host, "data-variable", "visits.b");
+  assert.ok(button, "边检查器应当有 visits.<节点id> 的变量按钮");
+  assert.ok(findByData(host, "data-variable", "visits.a"));
+  button.dispatch("click");
+  // 左边是完整操作数（3），插入时补 ` and `，插在光标处。
+  assert.equal(when.value, "visits.b < 3 and visits.b");
+  when.dispatch("change");
+  assert.equal(editor.state.model.edges[0].when, "visits.b < 3 and visits.b");
 });

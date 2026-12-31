@@ -217,8 +217,20 @@ def _english_workflow_message(message: str) -> str:
             r"The when expression on edge \1 references missing upstream.\3. Available output keys: \4",
         ),
         (
-            r"^边 (.+ -> .+) 的 when 引用了未知变量 (.+?)(；请写成 upstream\.(.+))?；可用：user_input、upstream\.<outputKey>$",
-            r"The when expression on edge \1 references unknown variable \3. Use user_input or upstream.<outputKey>.",
+            r"^边 (.+ -> .+) 的 when 引用了未知变量 (.+?)(；请写成 upstream\.(.+))?；可用：user_input、upstream\.<outputKey>、visits\.<节点id>$",
+            r"The when expression on edge \1 references unknown variable \3. Use user_input, upstream.<outputKey> or visits.<nodeId>.",
+        ),
+        (
+            r"^边 (.+ -> .+) 的 when 引用了不存在的节点计数 visits\.(.+)；本图可用的节点 id：(.+)$",
+            r"The when expression on edge \1 references missing visit counter visits.\2. Node IDs in this graph: \3",
+        ),
+        (
+            r"^边 (.+ -> .+) 的 when 里的 visits 只支持一层：请写成 visits\.<节点id>$",
+            r"The visits reference in the when expression on edge \1 only supports one level: use visits.<nodeId>.",
+        ),
+        (
+            r"^并行节点 (.+) 至少要连出 2 条无条件出边（并行分叉）或接入 2 条入边（并行汇聚）；当前 (\d+) 条出边、(\d+) 条入边，起不到并行作用。$",
+            r"Parallel node \1 needs at least 2 unconditional outgoing edges (fork) or 2 incoming edges (join); it currently has \2 outgoing and \3 incoming edge(s), so it does no parallel work.",
         ),
         (
             r"^inputTemplate 里的 \{\{(.+?)\.xxx\}\} 不支持点号访问；单独引用某个上游产出请直接写 \{\{(.+?)\}\}，全部上游写 \{\{upstream\}\}$",

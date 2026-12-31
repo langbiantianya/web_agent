@@ -39,9 +39,9 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 }
 ```
 
-条件边使用 `when` 表达式。表达式解析器不调用 `eval`，只支持比较、`and/or/not`、括号以及 `len/contains/lower/is_empty` 白名单函数。孤立节点、非法汇聚和越界模板变量在保存时就会被拒绝；环只放行「环上有回路控制节点」（带 `rejectTarget` 的审批节点、或调度节点 `dispatcher`）的受控回路，次数上限是 `definition.maxLoops`（默认 3，超限抛 `LoopLimitExceeded`）。
+条件边使用 `when` 表达式。表达式解析器不调用 `eval`，只支持比较、`and/or/not`、括号以及 `len/contains/lower/is_empty` 白名单函数；作用域是 `user_input`、`upstream.<outputKey>` 与 `visits.<节点id>`（该节点本次 run 已执行的次数，V4.34）。孤立节点、非法汇聚和越界模板变量在保存时就会被拒绝；环只放行受控回路——环上有回路控制节点（带 `rejectTarget` 的审批节点、或调度节点 `dispatcher`），或环上有 `when` 条件边（V4.34「循环到条件退出」）；次数上限是 `definition.maxLoops`（默认 3，超限抛 `LoopLimitExceeded`）。环路内部的回边不计入「汇聚入边」，所以循环头（入口边 + 回边）不会被误判。入度 ≥2 的节点用 `defer=True` 构图，汇聚节点等分支跑完只执行一次。
 
-节点类型有四种：`agent`（默认）、`approval`（人工审批，可配 `rejectTarget` 把驳回意见打回指定节点）、`interact`（用户交互：给选项 + 可选自由填写，`run_user_input` 表 + `interact_required` / `interact_answered` 事件）与 `dispatcher`（调度智能体：强制输出 `{"next": "<节点|END>"}`，出边即候选名单）。详见 V4.33。
+节点类型有五种：`agent`（默认）、`approval`（人工审批，可配 `rejectTarget` 把驳回意见打回指定节点）、`interact`（用户交互：给选项 + 可选自由填写，`run_user_input` 表 + `interact_required` / `interact_answered` 事件）、`dispatcher`（调度智能体：强制输出 `{"next": "<节点|END>"}`，出边即候选名单）与 `parallel`（并行节点 / 并行网关：多条无条件出边 = 并行分叉，多条入边 = 并行汇聚，不调模型，V4.34）。详见 V4.33 与 V4.34。
 
 ## 审批与工具
 

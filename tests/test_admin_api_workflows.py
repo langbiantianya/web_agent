@@ -350,7 +350,7 @@ async def test_workflow_templates_build_common_agent_flows() -> None:
             },
         )
         assert created.status_code == 201, created.text
-        assert created.json()["item"]["nodeCount"] == 4
+        assert created.json()["item"]["nodeCount"] == 6
 
         fetched = await client.get(f"/admin/api/workflows/{code}")
         definition = fetched.json()["item"]["definition"]

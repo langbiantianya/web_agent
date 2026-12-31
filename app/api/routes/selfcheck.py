@@ -325,6 +325,18 @@ async def _selfcheck_payload(db) -> dict[str, Any]:
                     )
                 )
                 continue
+            if node_type == "parallel":
+                # V4.34：并行节点（分叉 / 汇聚网关），不调模型、不需要 agentCode；
+                # 连线形状（至少分叉或汇聚）已由上面的图结构阶段校验。
+                stages.append(
+                    _stage(
+                        f"node:{node_id}",
+                        f"节点 {node_id}",
+                        PASS,
+                        "并行节点（并行分叉 / 汇聚），不调模型",
+                    )
+                )
+                continue
             agent_code = str(node.get("agentCode") or "")
             agent = agent_by_code.get(agent_code)
             if agent is None:

@@ -79,6 +79,19 @@ TEMPLATES: tuple[WorkflowTemplate, ...] = (
         ),
     ),
     WorkflowTemplate(
+        id="loop_until_pass",
+        name="循环修订（审核不通过就打回，通过才定稿）",
+        name_en="Revise loop (rework until the review passes)",
+        description=(
+            "初稿 → 审核：结论为「不通过」就带着意见回到写作节点重写（最多 3 轮，"
+            "visits 计数兜底），通过才进入定稿。演示条件环怎么「达到条件退出」。"
+        ),
+        description_en=(
+            "Draft → review: a failing verdict sends the draft back for rework "
+            "(at most 3 rounds, counted by visits); once it passes, finalize."
+        ),
+    ),
+    WorkflowTemplate(
         id="interact_router",
         name="用户选择 → 调度分流（交互 + 调度智能体）",
         name_en="Ask the user → dispatcher routes",
@@ -135,6 +148,7 @@ def build_template_definition(template_id: str, agent_code: str) -> dict[str, An
         "parallel_review": _parallel_review,
         "approval_flow": _approval_flow,
         "short_story": _short_story,
+        "loop_until_pass": _loop_until_pass,
         "interact_router": _interact_router,
     }
     builder = builders.get(template_id)
@@ -238,7 +252,12 @@ def _sequential(agent_code: str) -> dict[str, Any]:
 
 
 def _parallel_review(agent_code: str) -> dict[str, Any]:
-    """并行事实核查 + 风险评审 → 汇总模板。"""
+    """并行事实核查 + 风险评审 → 汇总模板（V4.34 起带显式的并行节点）。
+
+    ``fork`` 是并行分叉（两条无条件出边同时跑），``join`` 是并行汇聚（等两条
+    分支都跑完只执行一次再继续）。分支本身原来就能由「多条无条件出边」隐式
+    并行；显式的 parallel 节点让画布上「哪里分叉、哪里汇聚」一眼可见。
+    """
     return {
         "entry": "draft",
         "nodes": [
@@ -248,6 +267,11 @@ def _parallel_review(agent_code: str) -> dict[str, Any]:
                 "label": "初稿",
                 "agentCode": agent_code,
                 "outputKey": "draft",
+            },
+            {
+                "id": "fork",
+                "type": "parallel",
+                "label": "并行分叉",
             },
             {
                 "id": "facts",
@@ -270,6 +294,11 @@ def _parallel_review(agent_code: str) -> dict[str, Any]:
                 },
             },
             {
+                "id": "join",
+                "type": "parallel",
+                "label": "并行汇聚",
+            },
+            {
                 "id": "synthesis",
                 "type": "agent",
                 "label": "综合定稿",
@@ -281,10 +310,12 @@ def _parallel_review(agent_code: str) -> dict[str, Any]:
             },
         ],
         "edges": [
-            {"from": "draft", "to": "facts"},
-            {"from": "draft", "to": "risks"},
-            {"from": "facts", "to": "synthesis"},
-            {"from": "risks", "to": "synthesis"},
+            {"from": "draft", "to": "fork"},
+            {"from": "fork", "to": "facts"},
+            {"from": "fork", "to": "risks"},
+            {"from": "facts", "to": "join"},
+            {"from": "risks", "to": "join"},
+            {"from": "join", "to": "synthesis"},
         ],
         "inputTemplate": _INPUT_TEMPLATE,
     }
@@ -454,6 +485,78 @@ def _short_story(agent_code: str) -> dict[str, Any]:
             {"from": "write", "to": "review"},
             {"from": "review", "to": "format"},
         ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _loop_until_pass(agent_code: str) -> dict[str, Any]:
+    """循环修订模板（V4.34：条件环 + visits 计数）。
+
+    初稿 → 审核：审核结论是「结论：不通过」且还没到第 3 轮 → 带着意见回到
+    draft 重写；否则（通过，或已到第 3 轮）→ finalize 定稿。
+
+    这就是「循环到条件满足退出」的标准写法：回边与退出边都带 ``when``，
+    回边再用 ``visits.review`` 兜住轮次；条件一直不满足时还有 ``maxLoops``。
+    """
+    return {
+        "entry": "draft",
+        "nodes": [
+            {
+                "id": "draft",
+                "type": "agent",
+                "label": "初稿 / 修改稿",
+                "agentCode": agent_code,
+                "outputKey": "draft",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是写作助手。若上游有审核意见（## review），逐条落实后重新"
+                        "输出完整稿件；没有审核意见时按用户要求写出初稿。只输出稿件正文。"
+                    )
+                },
+            },
+            {
+                "id": "review",
+                "type": "agent",
+                "label": "审核",
+                "agentCode": agent_code,
+                "outputKey": "review",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是审校员。逐条检查上游稿件；第一行只写「结论：通过」或"
+                        "「结论：不通过」，不通过时在下面列出具体修改意见。"
+                    )
+                },
+            },
+            {
+                "id": "finalize",
+                "type": "agent",
+                "label": "定稿",
+                "agentCode": agent_code,
+                "outputKey": "final",
+                "agentOverrides": {
+                    "systemPrompt": "根据上游稿件与审核意见输出最终定稿，只输出正文。"
+                },
+            },
+        ],
+        "edges": [
+            {"from": "draft", "to": "review"},
+            {
+                "from": "review",
+                "to": "draft",
+                "when": (
+                    'contains(upstream.review, "结论：不通过") and visits.review < 3'
+                ),
+            },
+            {
+                "from": "review",
+                "to": "finalize",
+                "when": (
+                    'not contains(upstream.review, "结论：不通过") '
+                    "or visits.review >= 3"
+                ),
+            },
+        ],
+        "maxLoops": 3,
         "inputTemplate": _INPUT_TEMPLATE,
     }
 

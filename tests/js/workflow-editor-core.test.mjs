@@ -485,3 +485,44 @@ test("V4.33 setNodeType 在四种类型之间清掉不属于新类型的字段",
   assert.equal(asApproval.nodes[0].agentCode, "");
   assert.equal("agentOverrides" in asApproval.nodes[0], false);
 });
+
+/* ------------------------------------------------------------------ V4.34 */
+
+test("V4.34 parallel 在 NODE_TYPES 里，nextNodeId 生成 parallelN", () => {
+  assert.ok(core.NODE_TYPES.includes("parallel"));
+  const model = core.toModel({
+    nodes: [{ id: "parallel1", type: "parallel" }],
+    edges: [],
+  });
+  assert.equal(core.nextNodeId(model, "parallel"), "parallel2");
+});
+
+test("V4.34 setNodeType 切到 parallel 会清掉 agent / 交互 / 审批专属字段", () => {
+  const model = core.toModel({
+    nodes: [
+      {
+        id: "a",
+        type: "agent",
+        agentCode: "p",
+        prompt: "旧说明",
+        options: [{ value: "x", label: "X", description: "" }],
+        allowFreeText: false,
+        rejectTarget: "b",
+      },
+      { id: "b", type: "agent", agentCode: "p" },
+    ],
+    edges: [],
+  });
+  const asParallel = core.setNodeType(model, "a", "parallel");
+  assert.equal(asParallel.nodes[0].type, "parallel");
+  assert.equal(asParallel.nodes[0].agentCode, "");
+  assert.equal(asParallel.nodes[0].prompt, "");
+  assert.deepEqual(asParallel.nodes[0].options, []);
+  assert.equal(asParallel.nodes[0].allowFreeText, true);
+  assert.equal(asParallel.nodes[0].rejectTarget, "");
+  assert.equal("agentOverrides" in asParallel.nodes[0], false);
+  // definition 里 type=parallel 原样带出去（没有专属字段）。
+  const def = core.toDefinition(asParallel);
+  assert.equal(def.nodes[0].type, "parallel");
+  assert.equal(def.nodes[0].agentCode, "");
+});

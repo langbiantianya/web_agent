@@ -348,6 +348,12 @@ export function createDom({ state, definition = "", lang = "zh-CN" } = {}) {
   paletteDispatcher.setAttribute("data-node-type", "dispatcher");
   root.appendChild(paletteDispatcher);
 
+  // V4.34：并行节点（分叉 / 汇聚网关）的调色板按钮。
+  const paletteParallel = new FakeElement("button");
+  paletteParallel.setAttribute("class", "btn btn-secondary workflow-palette-item");
+  paletteParallel.setAttribute("data-node-type", "parallel");
+  root.appendChild(paletteParallel);
+
   const inspector = new FakeElement("div");
   inspector.setAttribute("id", "workflow-editor-inspector");
   inspector.setAttribute("class", "workflow-editor-inspector");

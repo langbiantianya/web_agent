@@ -42,15 +42,37 @@ def test_every_template_is_a_valid_graph() -> None:
 
 
 def test_parallel_template_fans_out_and_back_in() -> None:
-    """并行模板包含两条汇入汇总节点的边，且汇总节点有步骤级覆盖。"""
+    """并行模板用显式 parallel 节点分叉 / 汇聚，汇总节点有步骤级覆盖。"""
     definition = build_template_definition("parallel_review", "demo_agent")
     assert definition is not None
-    incoming = [edge["to"] for edge in definition["edges"]]
-    assert incoming.count("synthesis") == 2
-    synthesis = next(
-        node for node in definition["nodes"] if node["id"] == "synthesis"
+    nodes = {node["id"]: node for node in definition["nodes"]}
+    assert nodes["fork"]["type"] == "parallel"
+    assert nodes["join"]["type"] == "parallel"
+    edges = [(edge["from"], edge["to"]) for edge in definition["edges"]]
+    assert edges.count(("fork", "facts")) == 1
+    assert edges.count(("fork", "risks")) == 1
+    assert edges.count(("facts", "join")) == 1
+    assert edges.count(("risks", "join")) == 1
+    assert edges.count(("join", "synthesis")) == 1
+    assert nodes["synthesis"]["agentOverrides"]["systemPrompt"]
+
+
+def test_loop_template_uses_conditional_cycle_and_visits() -> None:
+    """循环修订模板：回边带 when + visits 计数，退出边是它的反面。"""
+    definition = build_template_definition("loop_until_pass", "demo_agent")
+    assert definition is not None
+    model = WorkflowDefinition.model_validate(definition)
+    back = next(
+        edge for edge in model.edges if edge.from_ == "review" and edge.to == "draft"
     )
-    assert synthesis["agentOverrides"]["systemPrompt"]
+    exit_edge = next(
+        edge
+        for edge in model.edges
+        if edge.from_ == "review" and edge.to == "finalize"
+    )
+    assert "visits.review < 3" in back.when
+    assert "visits.review >= 3" in exit_edge.when
+    assert model.maxLoops == 3
 
 
 def test_approval_template_contains_human_gate() -> None:

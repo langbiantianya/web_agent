@@ -21,7 +21,7 @@
   const LAYOUT_MARGIN = 40;
 
   /** 节点类型全集（与服务端 app/core/workflow_def.py 的 NodeType 一致）。 */
-  const NODE_TYPES = ["agent", "approval", "interact", "dispatcher"];
+  const NODE_TYPES = ["agent", "approval", "interact", "dispatcher", "parallel"];
 
   /** 深拷贝（纯 JSON 结构），用于隔离 model 与撤销栈里的快照。 */
   function clone(value) {
@@ -198,6 +198,7 @@
       approval: "approval",
       interact: "interact",
       dispatcher: "dispatch",
+      parallel: "parallel",
     };
     const prefix = prefixes[type] || "step";
     const used = new Set(model.nodes.map((node) => node.id));
@@ -273,6 +274,14 @@
       node.options = [];
       node.allowFreeText = true;
     } else if (target === "interact") {
+      node.agentCode = "";
+      delete node.agentOverrides;
+      node.prompt = "";
+      node.options = [];
+      node.allowFreeText = true;
+      node.rejectTarget = "";
+    } else if (target === "parallel") {
+      // V4.34：并行节点是纯控制流网关——不绑 Agent、没有提示语与专属字段。
       node.agentCode = "";
       delete node.agentOverrides;
       node.prompt = "";
