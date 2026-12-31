@@ -56,6 +56,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.31 | [模拟 SSO 与未登录首屏修正](v4.31-mock-sso.md) | 测试 / 演示环境用固定账号（`user01` / `666666`）的模拟 SSO 登录：`MOCK_SSO_ENABLED=true` 时 `/api/auth/providers` 多出 `kind=mock`、`POST /api/auth/mock/login` 直接建服务端会话；未登录首屏不再误报「后端不可用」 |
 | V4.32 | [上下文裁剪不再挤掉当前输入](v4.32-trim-keeps-current-input.md) | `_trim_to_budget` 在工具轮次之后把 user 输入（节点输入，含上游正文）裁掉：短篇小说排版节点第 2 轮看不到 `## final_story`；修复为「当前输入与最近一轮无条件保留，其余从新到旧补到预算」 |
 | V4.33 | [工作流编排三件新能力：用户交互节点、审批驳回打回、调度智能体](v4.33-interact-dispatch-reject-loop.md) | 节点类型 `interact`（选项 + 自由填写，`run_user_input` + 两个新事件）与 `dispatcher`（模型输出 `{"next": …}` 选下一站或 END）；`approval.rejectTarget` 把驳回意见打回指定节点；受控的环 + `maxLoops` 次数上限；短篇小说模板驳回打回设定节点 |
+| V4.35 | [调度节点的「候选下一步」：在下游多个节点里选一个](v4.35-dispatcher-candidate-picker.md) | 调度节点检查器新增「候选下一步」区块：一行一个候选（带移除）+ 下拉框把别的节点加成候选（加 / 移 = 加 / 删无条件出边），画布副标题报候选数；调度指令里每个候选多带一句「它负责：…」（候选节点 prompt 首行；agent 型候选没写 prompt 时退到 Agent 的 description；截断 60 字） |
 | V4.34 | [并行节点与循环到条件退出](v4.34-parallel-node-and-conditional-loop.md) | 节点类型 `parallel`（分叉 / 汇聚网关，不调模型）；入度 ≥2 的节点 `defer=True`，汇聚只执行一次（修分支不等长时 join 跑两次）；条件环（环上有 `when` 边）放行、回边不算汇聚入边；`when` 作用域加 `visits.<节点id>`；`parallel_review` 改显式并行节点 + 新模板 `loop_until_pass` |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
@@ -93,5 +94,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 排查「上游输入里明明有、模型却说没有」的上下文裁剪问题，或修改 `_trim_to_budget`：读 V4.32。
 - 新增 / 修改用户交互节点（interact）、审批驳回打回（rejectTarget）、调度智能体（dispatcher）或环回上限 maxLoops：读 V4.33。
 - 新增 / 修改并行节点（parallel）、汇聚只跑一次（defer）、条件环或 `visits.<节点id>` 循环计数：读 V4.34。
+- 配置调度节点（dispatcher）的「候选下一步」、或调整调度指令里给模型看的候选说明：读 V4.35。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

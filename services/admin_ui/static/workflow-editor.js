@@ -526,6 +526,17 @@
     return tr("（尚未连出多条分支）", "(no parallel branches yet)");
   }
 
+  /**
+   * 调度节点的候选下一步：从它连出去的那些边指向的目标（V4.35）。
+   *
+   * 调度节点「下一步去哪儿」由模型自己挑，出边就是候选名单——画布上的边与
+   * 检查器里那份候选列表始终是同一份数据，没有第二处配置。
+   */
+  function dispatchCandidates(nodeId) {
+    const edges = (state.model && state.model.edges) || [];
+    return edges.filter((edge) => edge.from === nodeId).map((edge) => edge.to);
+  }
+
   /** 节点的副标题：审批/交互节点显示说明首行，agent/调度节点显示绑定的 agent 名。 */
   function nodeSubtitle(node) {
     if (node.type === "parallel") {
@@ -542,9 +553,15 @@
         : tr("（未填写提问）", "(No question yet)");
     }
     const agent = state.agents.find((item) => item.code === node.agentCode);
-    return agent
+    const agentLabel = agent
       ? agent.name
       : node.agentCode || tr("（未选择 Agent）", "(No Agent selected)");
+    if (node.type === "dispatcher") {
+      // V4.35：副标题报出候选下一步的条数——画布上一眼看出这个调度节点有几种走法。
+      const count = dispatchCandidates(node.id).length;
+      return `${agentLabel} · ${tr(`候选 ×${count}`, `candidates x${count}`)}`;
+    }
+    return agentLabel;
   }
 
   /**
@@ -1080,7 +1097,18 @@
     const vars = needsVars
       ? availableVariables().concat(visitVariables()).join(",")
       : "";
-    return `${selection}|${nodes}|${vars}`;
+    // V4.35：调度节点的检查器会把「候选下一步」列出来——候选变了（画布上拉了
+    // 新线，或者在检查器里加了 / 移除了候选）就得重建，否则列表停在旧画面上。
+    let candidates = "";
+    if (state.selection && state.selection.kind === "node") {
+      const selected = state.model.nodes.find(
+        (node) => node.id === state.selection.id,
+      );
+      if (selected && selected.type === "dispatcher") {
+        candidates = dispatchCandidates(selected.id).join(",");
+      }
+    }
+    return `${selection}|${nodes}|${vars}|${candidates}`;
   }
 
   /** 检查器只在「结构变了」时重建，字段值改动不重建（避免焦点丢失）。 */
@@ -1731,10 +1759,11 @@
         const dispatchHint = document.createElement("span");
         dispatchHint.className = "workflow-inspector-hint";
         dispatchHint.textContent = tr(
-          "模型会看到本节点的全部出边目标作为候选下一步，自己选择走哪个节点或结束（END）。调度说明用来写策略，例如「改稿优先交回 write，定稿才交给 format」。",
-          "The model sees every outgoing edge target as a candidate next step and picks one or END. Use the guidance to express policy, e.g. \"send revisions back to write, only hand to format when final\".",
+          "调度说明用来告诉模型怎么选：例如「改稿优先交回 write，定稿才交给 format」；候选下一步在下面配置。",
+          "Use the guidance to tell the model how to choose, e.g. \"send revisions back to write, only hand to format when final\"; candidates are configured below.",
         );
         host.appendChild(dispatchHint);
+        renderDispatchCandidates(host, node);
       }
     }
     host.appendChild(
@@ -1750,6 +1779,129 @@
         },
       ),
     );
+  }
+
+  /* ------------------------------------------------------------------
+     调度节点的「候选下一步」（V4.35）
+
+     调度节点走哪条路由模型自己挑：出边就是候选名单（V4.33）。那会儿检查器里只
+     有一句「出边就是候选」，配候选得回画布从端口一条条拉线；V4.35 把候选名单
+     摆进检查器：一行一个（带移除按钮），下面用下拉框把别的节点加成候选——加 /
+     删候选就是加 / 删一条无条件出边，画布与这里始终是同一份数据。
+     ------------------------------------------------------------------ */
+
+  /** 调度节点检查器的「候选下一步」区块。 */
+  function renderDispatchCandidates(host, node) {
+    const nodeId = node.id;
+    const outgoing = state.model.edges.filter((edge) => edge.from === nodeId);
+    const taken = outgoing.map((edge) => edge.to);
+    const others = state.model.nodes.filter(
+      (item) => item.id !== nodeId && !taken.includes(item.id),
+    );
+
+    const block = document.createElement("div");
+    block.className = "workflow-dispatch-candidates";
+    block.setAttribute("data-field", "dispatchCandidates");
+
+    const title = document.createElement("div");
+    title.className = "workflow-inspector-title";
+    title.textContent = tr(
+      `候选下一步（${outgoing.length} 个）`,
+      `Candidate next steps (${outgoing.length})`,
+    );
+    block.appendChild(title);
+
+    if (outgoing.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "workflow-inspector-hint";
+      empty.textContent = tr(
+        "还没有候选：模型只能让流程结束。在下面选一个节点加进来。",
+        "No candidates yet: the dispatcher can only end the run. Add one below.",
+      );
+      block.appendChild(empty);
+    }
+
+    outgoing.forEach((edge) => {
+      const target = state.model.nodes.find((item) => item.id === edge.to);
+      const row = document.createElement("div");
+      row.className = "workflow-dispatch-candidate";
+      row.setAttribute("data-candidate", edge.to);
+      const name = document.createElement("span");
+      name.className = "workflow-dispatch-candidate-name";
+      const base =
+        target && target.label ? `${target.label}（${edge.to}）` : edge.to;
+      name.textContent = target
+        ? `${base} · ${nodeTypeLabel(target.type)}`
+        : base;
+      if (edge.when) {
+        // 调度节点的出边不能带 when（条件由模型判断），带了保存期会被拒。
+        name.textContent += tr(" · 带 when，需清空", " · has when, clear it");
+      }
+      row.appendChild(name);
+      const remove = actionButton(
+        tr("移除", "Remove"),
+        "btn btn-secondary btn-small workflow-dispatch-remove",
+        () => {
+          if (!state.canWrite) {
+            return;
+          }
+          const next = core.cloneModel(state.model);
+          next.edges = next.edges.filter(
+            (item) => !(item.from === nodeId && item.to === edge.to),
+          );
+          commit(next);
+        },
+      );
+      remove.setAttribute("data-remove-candidate", edge.to);
+      remove.disabled = !state.canWrite;
+      row.appendChild(remove);
+      block.appendChild(row);
+    });
+
+    // 把一个还没连的节点加成候选：等价于从调度节点拉一条无条件出边。
+    const addRow = document.createElement("div");
+    addRow.className = "workflow-dispatch-add";
+    const picker = selectInput(
+      others.length ? others[0].id : "",
+      others.length
+        ? others.map((item) => ({
+            value: item.id,
+            label: item.label ? `${item.label}（${item.id}）` : item.id,
+          }))
+        : [{ value: "", label: tr("（没有其它节点可加）", "(no other nodes)") }],
+      () => {},
+    );
+    picker.setAttribute("data-field", "dispatchCandidate");
+    addRow.appendChild(picker);
+    const add = actionButton(
+      tr("添加候选", "Add candidate"),
+      "btn btn-secondary btn-small workflow-dispatch-add-button",
+      () => {
+        if (!state.canWrite) {
+          return;
+        }
+        const next = core.cloneModel(state.model);
+        const result = core.connectNodes(next, nodeId, picker.value);
+        if (!result.ok) {
+          showNotice(reasonText(result.reason));
+          return;
+        }
+        commit(next);
+      },
+    );
+    add.setAttribute("data-action", "add-dispatch-candidate");
+    add.disabled = !state.canWrite || others.length === 0;
+    addRow.appendChild(add);
+    block.appendChild(addRow);
+
+    const hint = document.createElement("div");
+    hint.className = "workflow-inspector-hint";
+    hint.textContent = tr(
+      "模型只会在这些候选里选一个（或选 END 结束）。候选 = 本节点的无条件出边：加 / 移除候选会自动连线、断线；「怎么选」的策略写在上面的调度说明里。",
+      "The model picks exactly one of these candidates (or END). Candidates are this node's unconditional outgoing edges: adding or removing one draws or removes the edge. Put the policy in the guidance above.",
+    );
+    block.appendChild(hint);
+    host.appendChild(block);
   }
 
   /** 边检查器。 */

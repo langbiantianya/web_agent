@@ -331,6 +331,45 @@
   align-self: flex-start;
 }
 
+/* 调度节点的「候选下一步」区块（V4.35）：一行一个候选（名字 + 移除），
+   下面一行是下拉框 + 添加按钮。 */
+.workflow-dispatch-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workflow-inspector-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.workflow-dispatch-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.workflow-dispatch-candidate-name {
+  overflow-wrap: anywhere;
+}
+
+.workflow-dispatch-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 上面的 .workflow-editor-inspector select 把宽度写死成 100% 了，这里让下拉框
+   跟按钮并排：下拉框吃满剩余宽度，按钮按内容宽。 */
+.workflow-dispatch-add select {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
 .workflow-editor-errorbar {
   border: 1px solid var(--color-danger);
   border-radius: var(--radius-surface);

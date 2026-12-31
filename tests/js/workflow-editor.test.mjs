@@ -1882,3 +1882,144 @@ test("V4.34 用例 62：点边上的条件文字同样选中边，不当成点�
   dom.canvas.dispatch("pointerdown", { target: label });
   assert.equal(editor.state.selection.kind, "edge");
 });
+
+/* ------------------------------------------------------------------ V4.35 */
+
+/** 一个调度节点 + 三个下游候选：dispatch 连了 write / review，plan 还没连。 */
+function dispatcherWithCandidates() {
+  return {
+    definition: {
+      entry: "d",
+      nodes: [
+        { id: "d", type: "dispatcher", label: "总调度", agentCode: "boss", outputKey: "route" },
+        { id: "write", type: "agent", label: "写作", agentCode: "planner", outputKey: "draft" },
+        { id: "review", type: "agent", label: "审校", agentCode: "planner", outputKey: "final" },
+        { id: "plan", type: "agent", label: "计划", agentCode: "planner", outputKey: "plan" },
+      ],
+      edges: [
+        { from: "d", to: "write" },
+        { from: "d", to: "review" },
+      ],
+    },
+    agents: [
+      { code: "boss", name: "总调度" },
+      { code: "planner", name: "规划器" },
+    ],
+  };
+}
+
+test("V4.35 用例 63：调度节点检查器列出候选下一步（出边目标），下拉框只给没连的节点", () => {
+  const { dom, editor } = boot(dispatcherWithCandidates());
+  editor.select("node", "d");
+  const host = dom.inspector;
+
+  const block = findByField(host, "dispatchCandidates");
+  assert.ok(block, "调度节点检查器应当有「候选下一步」区块");
+  assert.ok(findByData(host, "data-candidate", "write"));
+  assert.ok(findByData(host, "data-candidate", "review"));
+  // 还没连出去的节点不是候选。
+  assert.equal(findByData(host, "data-candidate", "plan"), null);
+
+  // 候选行：名字（id）· 节点类型。
+  const writeRow = findByData(host, "data-candidate", "write");
+  assert.equal(
+    findInGroup(writeRow, "workflow-dispatch-candidate-name").textContent,
+    "写作（write） · 智能体",
+  );
+  // 标题报出条数。
+  assert.ok(
+    String(findInGroup(block, "workflow-inspector-title").textContent).includes("2"),
+  );
+
+  // 下拉框里只剩「还能加」的节点：plan。
+  const picker = findByField(host, "dispatchCandidate");
+  assert.deepEqual(
+    picker.children.map((option) => option.value),
+    ["plan"],
+  );
+  // 每个候选一个移除按钮。
+  assert.ok(findByData(host, "data-remove-candidate", "write"));
+  assert.ok(findByData(host, "data-remove-candidate", "review"));
+  assert.equal(findByData(host, "data-remove-candidate", "plan"), null);
+});
+
+test("V4.35 用例 64：在检查器里加 / 移候选 = 给调度节点加 / 删一条无条件出边", () => {
+  const { dom, editor } = boot(dispatcherWithCandidates());
+  editor.select("node", "d");
+
+  const picker = findByField(dom.inspector, "dispatchCandidate");
+  picker.value = "plan";
+  picker.dispatch("change");
+  findByData(dom.inspector, "data-action", "add-dispatch-candidate").dispatch("click");
+
+  // 新边 d → plan，无条件（候选就是无条件出边，条件由模型判断）。
+  assert.deepEqual(
+    editor.state.model.edges.map((edge) => `${edge.from}->${edge.to}:${edge.when || ""}`),
+    ["d->write:", "d->review:", "d->plan:"],
+  );
+  const def = readDefinition(dom);
+  const added = def.edges.find((edge) => edge.from === "d" && edge.to === "plan");
+  assert.ok(added, "definition 里也要有这条候选边");
+  assert.equal(added.when || "", "");
+
+  // 检查器重建：多了 plan 这一行，下拉框里再没有别的节点可选。
+  assert.ok(findByData(dom.inspector, "data-candidate", "plan"));
+  assert.equal(
+    findByField(dom.inspector, "dispatchCandidate").children.length,
+    1,
+  );
+
+  // 移除 review：边被删掉，候选行也没了。
+  findByData(dom.inspector, "data-remove-candidate", "review").dispatch("click");
+  assert.deepEqual(
+    editor.state.model.edges.map((edge) => `${edge.from}->${edge.to}:${edge.when || ""}`),
+    ["d->write:", "d->plan:"],
+  );
+  assert.equal(findByData(dom.inspector, "data-candidate", "review"), null);
+  assert.ok(findByData(dom.inspector, "data-candidate", "plan"));
+  // 移除之后 review 又回到「可添加」的下拉框里。
+  assert.ok(
+    findByField(dom.inspector, "dispatchCandidate").children.some(
+      (option) => option.value === "review",
+    ),
+  );
+});
+
+test("V4.35 用例 65：副标题报候选条数，画布上拉新线后检查器的候选列表跟着刷新", () => {
+  const { dom, editor } = boot(dispatcherWithCandidates());
+
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
+    "总调度 · 候选 ×2",
+  );
+
+  editor.select("node", "d");
+  assert.equal(findByData(dom.inspector, "data-candidate", "plan"), null);
+
+  // 还是可以在画布上从端口拉线（两条路是同一份数据）：拉完检查器要跟着变。
+  dragPort(dom, "d", "plan");
+  assert.ok(findByData(dom.inspector, "data-candidate", "plan"));
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
+    "总调度 · 候选 ×3",
+  );
+});
+
+test("V4.35 用例 66：只读用户看到候选列表，但加 / 移候选的按钮是禁用的", () => {
+  const { dom, editor } = boot({
+    ...dispatcherWithCandidates(),
+    canWrite: false,
+  });
+  editor.select("node", "d");
+
+  assert.ok(findByData(dom.inspector, "data-candidate", "write"));
+  assert.equal(
+    findByData(dom.inspector, "data-action", "add-dispatch-candidate").disabled,
+    true,
+  );
+  assert.equal(
+    findByData(dom.inspector, "data-remove-candidate", "write").disabled,
+    true,
+  );
+  assert.equal(findByField(dom.inspector, "dispatchCandidate").disabled, true);
+});

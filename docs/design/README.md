@@ -79,6 +79,7 @@
 | [V4.31：模拟 SSO 与未登录首屏修正](../../app/design/v4.31-mock-sso.md) | 固定账号（`user01` / `666666`）的模拟 SSO 登录、默认关闭的边界（`MOCK_SSO_ENABLED`）、client_ui 登录表单与未登录首屏修正 |
 | [V4.32：上下文裁剪不再挤掉当前输入](../../app/design/v4.32-trim-keeps-current-input.md) | 工具往返之后裁剪丢 user 输入（`## final_story` 不见了）；修法：当前输入与最近一轮无条件保留、其余按预算从新到旧补；按出事会话的真实数据重放验证 |
 | [V4.33：用户交互节点、审批驳回打回、调度智能体](../../app/design/v4.33-interact-dispatch-reject-loop.md) | 四种节点类型（agent / approval / interact / dispatcher）、`rejectTarget` 隐式回边、dispatcher 强制 JSON 决策、受控的环 + `maxLoops`、`run_user_input` 迁移 0032、画布与客户端卡片 |
+| [V4.35：调度节点的「候选下一步」](../../app/design/v4.35-dispatcher-candidate-picker.md) | 调度节点检查器的候选下一步区块（一行一个候选 + 下拉框加候选，加 / 移 = 加 / 删无条件出边）、画布副标题报候选数、调度指令里每个候选带一句「它负责：…」（节点 prompt 首行，agent 型候选退到 Agent 的 description） |
 | [V4.34：并行节点与循环到条件退出](../../app/design/v4.34-parallel-node-and-conditional-loop.md) | 第五种节点 `parallel`（分叉 / 汇聚网关）、入度 ≥2 节点 `defer=True` 让汇聚只跑一次、条件环放行（环上有 `when` 边）、回边不算汇聚入边、`when` 加 `visits.<节点id>` 计数、模板 `loop_until_pass` |
 | [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 
@@ -146,6 +147,7 @@
 | V4.31 | 模拟 SSO（测试 / 演示环境）+ 未登录首屏修正 | `MOCK_SSO_ENABLED=true` 时登录页出现「模拟 SSO」：固定账号 `user01` / `666666` 直接建立本地用户与服务端会话（只假身份来源，会话/Cookie/鉴权不动）；默认关闭、跨站 Origin 403；client_ui 未登录只探活 `/api/health`，不再误报「后端不可用：请先登录」 | 已完成 |
 | V4.32 | 上下文裁剪保留「当前输入」与最近一轮 | `_trim_to_budget` 旧算法只按「离现在最近」从后往前凑：节点调过一次工具后，user 输入排在工具往返之前反而被裁掉（短篇小说排版节点因此看不到 `## final_story`）。改为当前输入必留、最近一轮必留、其余历史按预算从新到旧补 | 已完成 |
 | V4.33 | 用户交互节点 / 审批驳回打回 / 调度智能体 | 新增节点类型 `interact`（选项 + 自由填写，挂起等回答）与 `dispatcher`（模型输出 `{"next": …}` 选下一站或 END，出边即候选）；`approval.rejectTarget` 把驳回意见打回指定节点而不是终止 run；环只放行「环上有回路控制节点」的受控回路，`maxLoops` 限同一节点执行次数（超限 `LoopLimitExceeded`）；迁移 0032 建 `run_user_input` 并放开 `run_approval` 的 `(run_id,node_id)` 唯一约束 | 已完成 |
+| V4.35 | 调度节点候选下一步更好选 | 调度节点检查器新增「候选下一步」区块：列出当前候选（可移除），下拉框把还没连的节点加成候选（等价于加一条无条件出边），检查器签名算上候选集合、画布副标题报候选数；`_dispatch_instruction` 给每个候选多带一句「它负责：…」（候选节点 prompt 首个有效行；agent 型候选没写 prompt 时退到 Agent 的 description；截断 60 字）并明确「从候选里选一个」；无数据库迁移 | 已完成 |
 | V4.34 | 并行节点 / 循环到条件退出 | 新增节点类型 `parallel`（并行分叉 / 汇聚网关，不调模型）；入度 ≥2 的节点 `add_node(..., defer=True)`，修复分支不等长时汇聚节点被触发两次；环放行判据加「环上有 `when` 条件边」，回边不再算汇聚入边；`when` 作用域加 `visits.<节点id>`；`parallel_review` 模板改显式并行节点，新增 `loop_until_pass` 模板；无数据库迁移 | 已完成 |
 
 ## 已移除、已替换或明确不做
@@ -241,6 +243,7 @@
 | 排查「上游输入里明明有、模型却说没有」的上下文裁剪问题，或修改 `_trim_to_budget` | [V4.32](../../app/design/v4.32-trim-keeps-current-input.md) |
 | 新增 / 修改用户交互节点（interact）、审批驳回打回（rejectTarget）、调度智能体（dispatcher）、环回上限 maxLoops 或 `run_user_input` 表 | [V4.33](../../app/design/v4.33-interact-dispatch-reject-loop.md) |
 | 新增 / 修改并行节点（parallel）、汇聚只跑一次（defer）、条件环或 `visits.<节点id>` 循环计数 | [V4.34](../../app/design/v4.34-parallel-node-and-conditional-loop.md) |
+| 配置调度节点（dispatcher）的候选下一步，或调整调度指令里的候选说明 | [V4.35](../../app/design/v4.35-dispatcher-candidate-picker.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |

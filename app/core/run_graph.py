@@ -75,6 +75,13 @@ recursion_limit 抛一个没头没尾的错误）。
   ``visits``（``visits.<节点id>`` = 该节点本次 run 已执行的次数），可以写
   「审核不通过且 ``visits.review < 3`` 才回炉」这类**带次数上限的条件退出**。
   条件永远不满足时仍由 ``maxLoops`` 兜底抛 :class:`LoopLimitExceeded`。
+
+## V4.35：调度节点的候选名单更好选
+
+调度节点「从下游多个节点里选一个」这条能力 V4.33 就有（出边即候选名单），
+V4.35 补的是**让模型选得准**的那一半：:func:`_dispatch_instruction` 给每个候选
+多带一句「这个节点负责什么」（取目标节点 prompt 的首个有效行，截断），而不是
+只有一个 id 与展示名——候选一多，光看名字模型很容易派错活。
 """
 
 from __future__ import annotations
@@ -568,7 +575,7 @@ class NodeRunner:
         )
         result = await self.ops.run_with_retry(
             run_id=self.run_id,
-            node=with_dispatcher_overrides(node, self.definition),
+            node=with_dispatcher_overrides(node, self.definition, self.agents),
             agent=agent,
             context=state["context"],
             rendered_input=rendered,
@@ -876,20 +883,80 @@ def _make_dispatch_router(node: WorkflowNode):
     return router
 
 
-def _dispatch_instruction(
-    node: WorkflowNode, definition: WorkflowDefinition, candidates: list[str]
-) -> str:
-    """拼调度节点的系统指令：候选节点名单 + 输出契约（V4.33）。
+#: 候选节点的「负责什么」最多带多少字（太长会把调度指令顶到上下文里没人看的地方）。
+_CANDIDATE_HINT_CHARS = 60
 
-    名单里带每个候选的展示名与角色（审批 / 交互 / 调度），模型才知道该把活
-    派给谁；``Node.prompt`` 有内容时作为「调度说明」附上，用来写策略
-    （例如「改稿优先交给 write，定稿才交给 format」）。
+
+def _first_line_hint(raw: str) -> str:
+    """把一段文本压成一句说明：取首个非空行、去掉标题 / 列表符号、超长截断。
+
+    Args:
+        raw: 原始文本（节点 prompt 或 Agent 的 description）。
+
+    Returns:
+        压平后的一句话；没有可用内容时返回空串。
+    """
+    for line in (raw or "").splitlines():
+        text = line.strip().lstrip("#").strip()
+        text = text.lstrip("-*· ").strip()
+        if not text:
+            continue
+        if len(text) > _CANDIDATE_HINT_CHARS:
+            text = text[: _CANDIDATE_HINT_CHARS - 1] + "…"
+        return text
+    return ""
+
+
+def _candidate_hint(target: WorkflowNode, agent: Any = None) -> str:
+    """摘一句「这个候选负责什么」（V4.35）。
+
+    调度模型要在一堆候选里挑一个，只有 id 与展示名时很容易派错活——尤其是
+    展示名写得含糊（「处理」「下一步」）的时候。两个来源，先到先得：
+
+    1. 候选节点的 ``prompt`` 首行——审批节点是审批说明、交互节点是提问、
+       调度节点是调度策略，agent 节点写了也是它的活计说明；
+    2. agent 型候选的 ``prompt`` 通常是空的（指令在 Agent 的 system prompt 上），
+       这时退到 Agent 行的 ``description``（管理端「智能体」页上的那行简介）。
+
+    Args:
+        target: 候选节点。
+        agent: 候选节点绑定的 Agent 行（没有就传 None / 空）。
+
+    Returns:
+        一句话说明；两个来源都没有内容时返回空串。
+    """
+    hint = _first_line_hint(target.prompt or "")
+    if hint:
+        return hint
+    return _first_line_hint(str(getattr(agent, "description", "") or ""))
+
+
+def _dispatch_instruction(
+    node: WorkflowNode,
+    definition: WorkflowDefinition,
+    candidates: list[str],
+    agents: dict[str, Any] | None = None,
+) -> str:
+    """拼调度节点的系统指令：候选节点名单 + 输出契约（V4.33，V4.35 补候选说明）。
+
+    名单里带每个候选的展示名与角色（审批 / 交互 / 调度），V4.35 起再带一句
+    「它负责什么」（:func:`_candidate_hint`，候选节点 prompt 首行，agent 型
+    候选没写 prompt 时退到 Agent 行的 description），模型才知道该把活派给谁；
+    ``Node.prompt`` 有内容时作为「调度说明」附上，用来写策略（例如「改稿优先
+    交给 write，定稿才交给 format」）。
+
+    Args:
+        node: 调度节点。
+        definition: 所属工作流定义（要读候选节点与目标节点的展示名）。
+        candidates: 候选节点 id 列表（= 调度节点的出边目标）。
+        agents: 本次 run 加载的 Agent 行（agentCode → Agent），用来给 agent
+            型候选补一句 description；只做提示用，缺了不影响路由。
     """
     lines = [
         "【工作流调度】你是这条工作流的调度器：不要自己完成任务，"
         "只判断下一步应该交给哪个节点处理，或者直接结束流程。",
         "",
-        "可选的下游节点（next 只能填下面某个 id，或 END 表示结束）：",
+        "可选的下游节点（next 只能从下面这些候选里选**一个**，或填 END 表示结束）：",
     ]
     for candidate in candidates:
         target = definition.node_by_id(candidate)
@@ -903,19 +970,24 @@ def _dispatch_instruction(
         else:
             role = "：智能体节点"
         lines.append(f"- {candidate}（{label}）{role}")
+        hint = _candidate_hint(target, (agents or {}).get(target.agentCode))
+        if hint:
+            lines.append(f"    它负责：{hint}")
     lines.append("- END：任务已经完成，或没有值得继续的节点")
     if node.prompt:
         lines.append("")
         lines.append(f"调度说明：{node.prompt}")
     lines.append("")
     lines.append(
-        '只输出 JSON 对象：{"next": "<节点 id 或 END>", "reason": "<一句话说明理由>"}'
+        '只输出 JSON 对象：{"next": "<候选节点 id 或 END>", "reason": "<一句话说明理由>"}'
     )
     return "\n".join(lines)
 
 
 def with_dispatcher_overrides(
-    node: WorkflowNode, definition: WorkflowDefinition
+    node: WorkflowNode,
+    definition: WorkflowDefinition,
+    agents: dict[str, Any] | None = None,
 ) -> WorkflowNode:
     """给调度节点合成一份「强制 JSON + 候选名单」的节点拷贝（V4.33）。
 
@@ -927,13 +999,15 @@ def with_dispatcher_overrides(
     Args:
         node: 调度节点。
         definition: 所属工作流定义（要读候选节点与目标节点的展示名）。
+        agents: 本次 run 加载的 Agent 行（agentCode → Agent）；V4.35 起用来给
+            agent 型候选的「它负责」补一句 description。
 
     Returns:
         带合成 ``agentOverrides`` 的节点拷贝。
     """
     candidates = [edge.to for edge in definition.edges if edge.from_ == node.id]
     base = node.agentOverrides or AgentOverrides()
-    instruction = _dispatch_instruction(node, definition, candidates)
+    instruction = _dispatch_instruction(node, definition, candidates, agents)
     merged_prompt = (
         f"{base.systemPrompt}\n\n{instruction}" if base.systemPrompt else instruction
     )
