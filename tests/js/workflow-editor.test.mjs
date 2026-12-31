@@ -616,9 +616,8 @@ test("用例 15：变量按钮插到光标处并补上分隔空格", () => {
   // user_input 始终有按钮。
   assert.ok(findByData(host, "data-variable", "user_input"));
 
-  // 变量按钮点完不立刻提交，失焦（change）才提交。
-  assert.equal(editor.state.model.edges[0].when, "");
-  when.dispatch("change");
+  // 点完当场就写回 model：浏览器不会为「代码改 textarea.value」补发 change，
+  // 靠失焦提交的话，插进去的变量在保存时会被丢掉。
   assert.equal(
     editor.state.model.edges[0].when,
     "user_input and upstream.plan",
@@ -1829,7 +1828,7 @@ test("V4.34 用例 60：边检查器给 visits.<节点id> 变量按钮，点一�
   button.dispatch("click");
   // 左边是完整操作数（3），插入时补 ` and `，插在光标处。
   assert.equal(when.value, "visits.b < 3 and visits.b");
-  when.dispatch("change");
+  // 不需要再等一次 change：点按钮就写进 model，保存不会丢。
   assert.equal(editor.state.model.edges[0].when, "visits.b < 3 and visits.b");
 });
 

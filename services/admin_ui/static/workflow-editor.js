@@ -1759,6 +1759,13 @@
     const whenInput = textArea(edge.when, 3, (value) =>
       updateEdgeWhen(from, to, value),
     );
+    // 点变量按钮：把 token 插到光标处，并**当场写回 model**。
+    // 不能指望失焦时的 change 事件——代码里改 textarea.value 之后浏览器不会
+    // 触发 change（只有用户亲手改过才会），那样插进去的变量在保存时会被丢掉。
+    function insertWhenToken(token) {
+      insertAtCursor(whenInput, token);
+      updateEdgeWhen(from, to, whenInput.value);
+    }
     host.appendChild(
       field("when", tr("条件（when）", "Condition (when)"), whenInput),
     );
@@ -1776,7 +1783,7 @@
       const button = actionButton(
         token,
         "btn btn-secondary btn-small workflow-variable-button",
-        () => insertAtCursor(whenInput, token),
+        () => insertWhenToken(token),
       );
       button.setAttribute("data-variable", token);
       // 按下按钮时不让文本域失焦：光标位置要留住。
@@ -1792,7 +1799,7 @@
       const button = actionButton(
         token,
         "btn btn-secondary btn-small workflow-variable-button",
-        () => insertAtCursor(whenInput, token),
+        () => insertWhenToken(token),
       );
       button.setAttribute("data-variable", token);
       button.addEventListener("mousedown", (event) => {
