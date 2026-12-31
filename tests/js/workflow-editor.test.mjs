@@ -1990,7 +1990,7 @@ test("V4.35 用例 65：副标题报候选条数，画布上拉新线后检查�
 
   assert.equal(
     findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
-    "总调度 · 候选 ×2",
+    "候选下一步 ×2",
   );
 
   editor.select("node", "d");
@@ -2001,7 +2001,7 @@ test("V4.35 用例 65：副标题报候选条数，画布上拉新线后检查�
   assert.ok(findByData(dom.inspector, "data-candidate", "plan"));
   assert.equal(
     findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
-    "总调度 · 候选 ×3",
+    "候选下一步 ×3",
   );
 });
 

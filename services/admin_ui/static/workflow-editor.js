@@ -552,16 +552,18 @@
         ? node.prompt.split("\n")[0]
         : tr("（未填写提问）", "(No question yet)");
     }
+    if (node.type === "dispatcher") {
+      // V4.35：副标题改成报候选下一步的条数——画布上一眼看出这个调度节点有几种
+      // 走法。不再拼 Agent 名：副标题只有 15em 的宽度，拼上去英文里数字会被截掉。
+      const count = dispatchCandidates(node.id).length;
+      return count > 0
+        ? tr(`候选下一步 ×${count}`, `${count} candidates`)
+        : tr("（尚未配置候选）", "(no candidates yet)");
+    }
     const agent = state.agents.find((item) => item.code === node.agentCode);
-    const agentLabel = agent
+    return agent
       ? agent.name
       : node.agentCode || tr("（未选择 Agent）", "(No Agent selected)");
-    if (node.type === "dispatcher") {
-      // V4.35：副标题报出候选下一步的条数——画布上一眼看出这个调度节点有几种走法。
-      const count = dispatchCandidates(node.id).length;
-      return `${agentLabel} · ${tr(`候选 ×${count}`, `candidates x${count}`)}`;
-    }
-    return agentLabel;
   }
 
   /**
