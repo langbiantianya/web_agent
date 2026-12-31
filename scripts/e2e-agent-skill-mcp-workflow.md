@@ -179,8 +179,9 @@ studio 跑脚本。所以「工具真的被调了」反过来证明「技能真�
 ## 5. 怎么跑
 
 ```bash
-# 1) 部署（改了 app/ scripts/ 要重建 web-client；前端改动重建 client-ui；
-#    管理端前端 admin-ui 是 SSG，已打进 admin-web 镜像：重建 admin-web 即可）
+# 1) 部署（改了 app/ scripts/ 要重建 web-client；客户端前端 client-ui 是 SSG，
+#    也打进 web-client 镜像：重建它即可；管理端前端 admin-ui 是 SSG，已打进
+#    admin-web 镜像：重建 admin-web 即可）
 cd /docker/web-agent-stack
 docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build web-client
 

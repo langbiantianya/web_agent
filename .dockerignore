@@ -17,3 +17,6 @@ node_modules
 services/admin_ui/node_modules
 services/admin_ui/.svelte-kit
 services/admin_ui/build
+services/client_ui/node_modules
+services/client_ui/.svelte-kit
+services/client_ui/build

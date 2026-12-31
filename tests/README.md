@@ -100,6 +100,7 @@ Redis 用例；其余测试使用真实 Docker socket 启动 sibling sandbox。�
 | 多实例 | `test_redis.py`、`test_orchestrator_resilience.py` | Pub/Sub、Stream、租约、取消和降级 |
 | API 端到端 | `test_api_e2e.py`、`test_approval_e2e.py` | 真实 uvicorn、假模型、SSE 和审批恢复 |
 | 独立后台 | `test_admin_web.py`、`test_api_admin_auth.py` | OAuth/平台 Session、Casbin、页面组件权限、管理面 JSON API 和旧 API Key 退役 |
+| 静态站点 / SSO | `test_admin_static_ui.py`、`test_client_static_ui.py`、`test_sso_idp.py` | admin-ui / client-ui 的 SSG 静态分发契约（回退页、缓存、后端前缀、目录穿越）与测试用 SSO IdP 的 OIDC 授权码 + PKCE 全链路 |
 | Skill/MCP | `test_skill_*.py`、`test_mcp_*.py` | 技能注入、资源读取、MCP 传输和工具调用 |
 | studio | `test_studio_*.py` | gRPC、超时、OOM、指标、启动检查和故障注入 |
 | 沙箱 | `test_sandbox_*.py`、`test_dispatcher*.py` | 控制帧、固定模板、HTTP 调度和隔离档 |
@@ -128,8 +129,9 @@ npm test          # vitest：paths / i18n / llm 模型与预设 / 路由处理�
 npm run check     # svelte-check
 
 # services/client_ui
-npm test          # vitest：origin 策略 / 网关钩子
+npm test          # vitest（SSG 后 Node 侧无单测，passWithNoTests）
 npm run check
+npm run build     # adapter-static → build/（index.html / 200.html / _app）
 
 # 根目录：画布脚本
 node --test tests/js/workflow-editor.test.mjs tests/js/workflow-editor-core.test.mjs

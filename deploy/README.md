@@ -31,9 +31,20 @@ dispatcher 提供 `/health` Docker healthcheck，studio 会等待它 healthy 后
 studio 自身也会在 isolated 启动预算内重试，覆盖慢启动竞态。
 
 完整栈（[`docker-compose.stack.yml`](docker-compose.stack.yml)）里宿主 `8000`
-端口归 `client-ui`（SvelteKit 客户端验证台）：页面由它渲染，`/api/*`、`/auth/*`
-与 SSE 流由它在服务端反代给 `web-client`。Python 客户端不再返回任何页面，
-也不再占用宿主端口（只在 compose 网络内 `expose: 8000`）。
+端口归 `web-client`：V4.38 起 client-ui 是 SvelteKit SSG 静态站点（`adapter-static`
+预渲染的 HTML 壳 + 带哈希的 `_app` 资源 + `200.html` 回退页），打进 web-client
+镜像的 `/app/client_static`，由 `app/api/routes/client_ui.py` 在根路径同源分发；
+`/api/*`、`/auth/*` 与 SSE 流同样由这个进程提供。没有独立的 client-ui 容器、
+没有 Node 网关，也没有 `ORIGIN` / `CLIENT_ALLOWED_ORIGINS` / `CLIENT_API_BASE_URL`
+这类网关配置（详见 [V4.38](../app/design/v4.38-client-ui-ssg-and-sso-idp.md)）。
+
+完整栈还包含一个**只用于测试**的 SSO IdP 容器 `sso-idp`（宿主 `8007`）：OIDC
+授权码 + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令均为 `666666`，
+用来验证 admin 与 client 的 SSO 登录。它需要后端侧 `.env` 配好
+`OAUTH_PUBLIC_BASE_URL`、`ADMIN_PUBLIC_BASE_URL`（带 `/admin`）、
+`OAUTH_ALLOW_PRIVATE_NETWORKS=true`（内网 HTTP IdP）与 HTTP 测试环境的
+`*_SESSION_COOKIE_SECURE=false`，并用 `scripts/install_sso_idp_provider.py`
+幂等写入 provider 与 `groups=admin → admin` 映射。生产环境不要部署该服务。
 
 如需在容器内运行 isolated 档，先构建 sandbox 镜像，再启动实验栈。具体环境变量和构建顺序见 compose 文件头部说明。
 
@@ -139,11 +150,10 @@ docker compose -f deploy/docker-compose.admin.yml up -d --build
   （`{"mode": "allowlist" | "host", "origins": [...]}`，无需登录、不含用户数据）。
   V4.10 时 admin-ui 网关读它来决定转发哪个 Origin；V4.12 网关没了，只剩排查用途。
 
-客户端验证台（`client-ui`）仍是独立的 SvelteKit 网关，读自己的策略端点
-`GET /api/auth/origin-policy`（客户端服务 `app/api/routes/auth.py`）决定转发哪个
-Origin，所以 compose 也**不要**把 `AUTH_ALLOWED_ORIGINS` 传给 `client-ui` 容器；
-它另有浏览器侧白名单 `CLIENT_ALLOWED_ORIGINS` 用于额外放行跨源写请求。
-管理端不再有 `ADMIN_ALLOWED_ORIGINS` / `ORIGIN` / `ADMIN_API_BASE_URL` 这类网关配置。
+客户端验证台同理（V4.38 起 client-ui 也是 SSG、由 web-client 同源托管）：浏览器
+直接同源调 `/api/*`，没有网关，`GET /api/auth/origin-policy` 只留作排查用途。
+`CLIENT_ALLOWED_ORIGINS` / `CLIENT_API_BASE_URL` / `ORIGIN` 已随网关一起删除，
+跨源写请求统一看 `AUTH_ALLOWED_ORIGINS`。
 
 ## 生产拓扑：PostgreSQL 单一数据源 + 双账号
 

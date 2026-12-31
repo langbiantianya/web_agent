@@ -14,12 +14,12 @@ class AuthProviderOut(BaseModel):
 
 
 class OriginPolicyOut(BaseModel):
-    """客户端服务的同源校验策略（给 client-ui 网关用）。
+    """客户端服务当前生效的同源校验策略（排查用，V4.38 起没有网关）。
 
-    ``mode=allowlist`` 时 Python 按 ``AUTH_ALLOWED_ORIGINS`` 白名单比对，
-    网关必须原样转发浏览器的 Origin；``mode=host`` 时按请求自身的
-    ``scheme://Host`` 比对，网关要把 Origin 改写成客户端服务自己的地址。
-    白名单里都是公开地址，不含任何用户数据。
+    ``mode=allowlist`` 时 Python 按 ``AUTH_ALLOWED_ORIGINS`` 白名单比对浏览器
+    发来的 Origin；``mode=host`` 时按请求自身的 ``scheme://Host`` 比对。
+    V4.38 起 client-ui 是 SSG 静态站点、与客户端服务同源，浏览器直接调
+    ``/api/*``，这个端点只用于部署排查。白名单里都是公开地址，不含用户数据。
     """
 
     mode: str

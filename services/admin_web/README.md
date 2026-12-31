@@ -14,8 +14,8 @@ flowchart LR
     Browser["浏览器"]
     AdminUI["admin-ui<br/>SvelteKit SSG 静态壳 + _app 资源"]
     Admin["admin-web:8001<br/>JSON API + 认证动作 + 静态分发"]
-    ClientUI["client-ui:3000<br/>SvelteKit 验证台"]
-    Client["web_agent:8000<br/>客户端 API"]
+    ClientUI["client-ui<br/>SvelteKit SSG 静态站点"]
+    Client["web_agent:8000<br/>客户端 API + client-ui 静态分发"]
 
     OAuth["OAuth 管理员<br/>role claim"]
     Password["平台超级管理员<br/>随机 8 位密码"]
@@ -26,8 +26,8 @@ flowchart LR
 
     Browser -->|"/admin/* 同源请求"| Admin
     Admin -->|"分发 build/ 里的静态文件"| AdminUI
-    Browser --> ClientUI
-    ClientUI -->|"/api/* /auth/* 转发"| Client
+    Browser -->|"/ 与 /api/*"| Client
+    Client -->|"分发 build/ 静态文件"| ClientUI
     Browser --> OAuth --> Admin
     Browser --> Password --> Admin
     Admin --> Casbin

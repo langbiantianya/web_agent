@@ -19,6 +19,7 @@ from redis.exceptions import RedisError
 from app import __version__
 from app.api.error_handlers import register_error_handlers
 from app.api.router import client_router
+from app.api.routes import client_ui
 from app.config.db import dispose_engine
 from app.config.settings import settings
 from app.core.body_limit import BodySizeLimitMiddleware
@@ -264,15 +265,25 @@ async def _close_resources() -> None:
             logger.exception("关闭%s失败（继续关闭其余资源）", name)
 
 
+#: 非 HTML 响应（JSON / SSE / 文档）使用的安全响应头；HTML 由页面自带的
+#: SvelteKit CSP meta 管完整策略，响应头只补 ``frame-ancestors``。
+_CSP_BASE = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+    "script-src 'self'; connect-src 'self'; "
+)
+
+
 def create_app() -> FastAPI:
     """应用工厂：装配 CORS、路由与统一异常处理器。
 
     抽成工厂而非在模块顶层堆配置，是为了让测试能造多个互不干扰的实例。工厂
     只做装配，不含业务逻辑。
 
-    **不提供任何前端页面**：客户端验证台由独立的 SvelteKit 服务
-    （``services/client_ui``）渲染，管理端页面由 ``services/admin_ui`` 渲染；
-    本进程只提供 ``/api/*``、``/auth/*`` 与文档端点。``GET /`` 因此是 404。
+    **Python 不渲染任何前端页面**：客户端验证台（``services/client_ui``）
+    构建成纯静态站点（SSG），由 :mod:`app.api.routes.client_ui` 在站点根
+    路径下同源分发构建产物里的静态文件；管理端页面同样由 admin-web 同源
+    分发 ``services/admin_ui`` 的静态产物。本进程只提供这些文件、
+    ``/api/*`` 与文档端点。
     """
     app = FastAPI(
         title="多 Agent 协作服务",
@@ -328,8 +339,32 @@ def create_app() -> FastAPI:
         finally:
             reset_traceparent(token)
 
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        """给静态页面与 JSON 响应补防嵌入与安全响应头（与 admin-web 对齐）。
+
+        客户端验证台是 SvelteKit 预渲染的静态 HTML 壳，页面自带 CSP ``<meta>``
+        （用 hash 放行内联启动脚本）。响应头里再叠一份 ``script-src 'self'`` 会把
+        启动脚本拦掉，所以 HTML 只补 meta 里写不了的 ``frame-ancestors``；完整
+        策略以页面里的 meta 为准。
+        """
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        if response.headers.get("content-type", "").startswith("text/html"):
+            policy = "frame-ancestors 'none'"
+        else:
+            policy = _CSP_BASE + "frame-ancestors 'none'"
+        response.headers.setdefault("Content-Security-Policy", policy)
+        return response
+
     # ------------------------------------------------------ 统一异常处理
     register_error_handlers(app)
+
+    # client-ui 的静态站点最后注册：``/{path:path}`` 是兜底路由，注册早了
+    # 会把上面的 API 路由与 FastAPI 文档端点全部吃掉。
+    client_ui.register(app)
 
     return app
 

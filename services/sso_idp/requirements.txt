@@ -1,0 +1,5 @@
+# 测试用 SSO IdP 只依赖 Web 框架与 JWT 签名，不装 web_agent 的编排/数据库依赖。
+fastapi>=0.115
+uvicorn[standard]>=0.30
+# RS256 签名 + JWKS 公钥导出（[crypto] 会带上 cryptography）。
+PyJWT[crypto]>=2.9

@@ -163,13 +163,14 @@ async def list_login_providers(db: DbSession) -> list[AuthProviderOut]:
 
 @router.get("/origin-policy", response_model=OriginPolicyOut)
 async def origin_policy() -> OriginPolicyOut:
-    """告诉网关（client-ui）该按哪种模式转发 Origin。
+    """回显客户端服务当前生效的同源校验模式（排查用）。
 
-    与 admin-web 的 ``GET /admin/api/origin-policy`` 同义，只是这套属于
-    客户端服务：配了 ``AUTH_ALLOWED_ORIGINS`` 时按白名单比对，网关必须
-    原样转发浏览器 Origin；没配时按请求自身 ``scheme://Host`` 比对，网关
-    要把 Origin 改写成客户端服务自己的地址。方向搞反，两种模式下都会把
-    写请求全部拒掉。白名单里都是公开地址，所以不需要登录。
+    与 admin-web 的 ``GET /admin/api/origin-policy`` 同义。V4.38 起 client-ui
+    是 SSG 静态站点、与客户端服务同源同端口，浏览器直接带浏览器 Origin 调
+    ``/api/*``，中间没有网关；这个端点保留下来只用于部署排查：配了
+    ``AUTH_ALLOWED_ORIGINS`` 时是白名单模式（``allowlist``），没配时按请求
+    自身 ``scheme://Host`` 比对（``host``）。白名单里都是公开地址，所以
+    不需要登录。
     """
     allowed = [item.rstrip("/") for item in settings.auth_allowed_origins]
     return OriginPolicyOut(

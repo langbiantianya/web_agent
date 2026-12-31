@@ -173,13 +173,13 @@ python -m scripts.seed
 uvicorn app.main:app --reload
 ```
 
-服务启动后可以访问（**Python 进程不返回任何前端页面**，`GET /` 是 404；
-客户端页面由 `client-ui`（SvelteKit）渲染，管理页面是 admin-ui 的 SSG 静态站点、
+服务启动后可以访问（**Python 不渲染页面**：`GET /` 返回 `services/client_ui/build`
+里预渲染好的 SSG 静态壳，没构建过前端时是 404；管理页面是 admin-ui 的 SSG 静态站点、
 由 admin-web 同源分发，完整栈见 `deploy/docker-compose.stack.yml`）：
 
 - OpenAPI：<http://127.0.0.1:8000/docs>
 - 健康检查：<http://127.0.0.1:8000/api/health>
-- 客户端验证台（client-ui，宿主 8000 归它）：<http://127.0.0.1:8000/>
+- 客户端验证台（client-ui 的 SSG 静态站点，由 web-client 在根路径同源托管）：<http://127.0.0.1:8000/>
 - 后台管理（admin-web 托管 admin-ui SSG 静态站点，宿主 8001）：<http://127.0.0.1:8001/admin/>
 
 ## 数据库与密钥

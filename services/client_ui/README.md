@@ -1,9 +1,18 @@
-# client_ui —— 客户端功能验证台（SvelteKit）
+# client_ui —— 客户端功能验证台（SvelteKit SSG，V4.38）
 
 客户端功能验证台的前端：原 `web/index.html` 的单文件页面迁到这里。
-**浏览器只访问本服务**——`/api/*`、`/auth/*` 与 SSE 流由
-`src/hooks.server.ts` 在服务端反向代理给 Python 客户端服务（`web_agent`）。
-Python 侧不再返回任何页面（`GET /` 是 404）。
+
+**SvelteKit SSG 纯静态站点**：`npm run build` 产出 `build/`（预渲染的 HTML 壳
+`index.html`、带哈希的 `_app/` 资源与 `200.html` 回退页），由 Python 客户端
+服务（`web_agent`）在**站点根路径** `/` 同源分发——**没有独立的 Node 服务、
+没有第二个容器或端口，也没有服务端代理网关**。浏览器直接同源调用
+`/api/*`、`/auth/*` 与 SSE 流（与生产同一套路径）。
+
+分发规则在 [`app/api/routes/client_ui.py`](../../app/api/routes/client_ui.py)：
+`/` → `index.html`；无扩展名路径 → 预渲染页或 `200.html`；带扩展名的资源找不到
+就是 404（绝不回退 HTML 壳）；`/api/**`、`/auth/**`、`/docs/**` 等后端前缀
+没命中路由时回 JSON 404。产物目录由 `CLIENT_UI_DIST_DIR` 指定（容器里是
+`/app/client_static`，本地默认 `services/client_ui/build`）。
 
 ## 页面能力
 
@@ -12,6 +21,10 @@ Python 侧不再返回任何页面（`GET /` 是 404）。
   多出一个 `kind="mock"` 的合成项，顶栏显示「模拟 SSO」账号口令表单（默认固定
   账号 `user01` / `666666`），提交走 `POST /api/auth/mock/login`。后端关闭时
   这个表单不出现。
+- **真实 OIDC（测试用 SSO IdP，V4.38）**：`/api/auth/providers` 里的 `sso-idp`
+  来自数据库里的 OAuth 供应商（`scripts/install_sso_idp_provider.py` 写入），
+  登录会跳转到 `services/sso_idp`（独立服务，端口 8007），用 `user01` / `666666`
+  走完授权码 + PKCE 再回跳 `/api/auth/oauth/sso-idp/callback`。
 - 未登录时首屏只探活 `GET /api/health`，不会去打需要登录态的 `/api/catalog`
   ——所以未登录看到的是登录提示，而不是「后端不可用：请先登录」。
 - 创建会话、恢复历史会话和进行中的 run。
@@ -24,56 +37,55 @@ Python 侧不再返回任何页面（`GET /` 是 404）。
 **返回卸载清理函数**（关 EventSource、清重连定时器、摘键盘监听与按钮回调），
 由 `src/routes/+page.svelte` 的 `onMount` 在组件卸载时调用。
 
-## 本地运行
+## SSG 是怎么搭的
 
-```bash
-npm install
-CLIENT_API_BASE_URL=http://127.0.0.1:8000 npm run dev
-```
-
-默认端口 5173；生产镜像监听 3000，compose 把宿主 `8000` 映射到它。
+- `vite.config.ts`：
+  - `adapter-static`：`pages: 'build'`、`assets: 'build'`、`fallback: '200.html'`、
+    `strict: false`；
+  - **没有 `paths.base`**：挂在根路径 `/`（admin-ui 是 `/admin`）；
+  - `paths: { relative: false }`：资源引用写成绝对路径 `/_app/...`——`200.html`
+    可能被任意深度的未预渲染路径命中，相对路径会解析到不存在的子目录；
+  - `csp.mode: 'auto'`：预渲染页自带 `<meta http-equiv="content-security-policy">`
+    （hash 放行内联启动脚本；`style-src` 含 `'unsafe-inline'`，因为模板里用了内联
+    `style=` 属性，hash 管不到属性）；
+  - `server.proxy` 只用于 `npm run dev`：把 `/api`、`/auth` 代理到
+    `CLIENT_API_BASE_URL`（默认 `http://127.0.0.1:8000`），让开发时的路径与生产一致。
+- `src/routes/+layout.ts`：`ssr = false` + `prerender = true`——壳在构建期生成，
+  登录、数据加载与流式渲染都在浏览器完成。
+- Python 侧安全头（`app/main.py`）：HTML 响应只补 `frame-ancestors 'none'`
+  （完整 CSP 以页面里的 meta 为准，不能叠 `script-src 'self'`，否则启动脚本被拦），
+  非 HTML 补基础 `default-src 'self'` 策略与 `X-Frame-Options: DENY` 等。
 
 ## 环境变量
 
 | 变量 | 作用 | 默认 |
 | --- | --- | --- |
-| `CLIENT_API_BASE_URL` | Python 客户端服务的**容器内**地址 | `http://127.0.0.1:8000` |
-| `ORIGIN` | 对外公开地址（adapter-node 推导 origin 用） | — |
-| `CLIENT_ALLOWED_ORIGINS` | 允许向本服务发跨源写请求的额外浏览器 Origin（逗号分隔）；同源永远放行 | 空 |
+| `CLIENT_API_BASE_URL` | **仅 `npm run dev`**：dev server 把 `/api`、`/auth` 代理到哪 | `http://127.0.0.1:8000` |
+| `CLIENT_UI_DIST_DIR` | Python 侧读取的静态产物目录（不是本包的运行时配置） | `services/client_ui/build` |
 
-`AUTH_ALLOWED_ORIGINS` **不是**这个服务的配置：它是 Python 侧的同源校验策略。
-本服务通过 `GET /api/auth/origin-policy` 读取它实际生效的模式（见下节），
-不需要、也不应该在 client-ui 的容器里再配一份。
+V4.38 起没有 `ORIGIN` / `CLIENT_ALLOWED_ORIGINS` 这类网关配置：浏览器与 API
+同源同端口，Origin 校验由 Python 侧按 `AUTH_ALLOWED_ORIGINS`（空 = Host 模式）
+统一处理（与 admin-web 相同）。
 
-## 转发规则
+## 本地运行
 
-`src/hooks.server.ts` 代理 `/api/*`、`/api` 与 `/auth/*`，其余路径由 SvelteKit 渲染。
+```bash
+# 只跑前端 dev server（把同源 API 代理到本机 Python 服务 8000）
+npm install
+npm run dev
 
-- **请求头**：透传 Cookie、Content-Type、Accept、`X-CSRF-Token` 与
-  `Last-Event-ID`（SSE 续传靠它，漏了每次重连都会从头再来）。
-- **Origin 分层校验**：
-  1. 浏览器 → SvelteKit：`Origin` 必须等于 `event.url.origin`，或落在
-     `CLIENT_ALLOWED_ORIGINS` 里；不通过直接 **403**，不碰上游。
-  2. SvelteKit → Python：按 `GET /api/auth/origin-policy` 返回的
-     `{"mode": "allowlist" | "host", "origins": [...]}`（缓存 5 分钟，读不到
-     时退回 `host`）决定转发哪个 `Origin`——
-     - `allowlist` 模式（Python 配了 `AUTH_ALLOWED_ORIGINS`）：**原样转发**浏览器 Origin；
-     - `host` 模式（没配）：**改写成** Python 自己的 origin（内部地址）。
-
-     两种模式的改写方向相反，见 `src/lib/server/origin.ts` 的注释。
-- **超时**：普通 API 30 秒；SSE（`/stream` 或 `Accept: text/event-stream`）
-  不设超时——它是长连接，加超时会被硬生生切断。策略请求本身 5 秒。
-- **响应**：透传正文流（SSE 直接透传 `upstream.body`）、Content-Type、
-  Cache-Control、Location、`X-Accel-Buffering`、Content-Disposition 与逐条
-  `Set-Cookie`。
+# 或者构建静态产物后直接用 Python 服务托管（生产形态）
+npm run build
+# 然后启动 web_agent：GET / → build/index.html
+```
 
 ## 校验与构建
 
 ```bash
-npm test        # vitest：origin 策略 / 转发 / 网关钩子
 npm run check   # svelte-check
-npm run build   # adapter-node，产出 build/
+npm test        # vitest（SSG 后 Node 侧无单测，passWithNoTests）
+npm run build   # adapter-static，产出 build/：index.html、200.html、_app/**
 ```
 
-`npm run build` 产出 `build/`（adapter-node），容器入口为
-`node build/index.js`。构建产物把运行期代码都打进去了，运行段只需要生产依赖。
+静态分发（根页 / 回退 / 缓存 / 后端前缀 / 目录穿越 / 安全头）的 Python 侧契约
+在 [`tests/test_client_static_ui.py`](../../tests/test_client_static_ui.py)。

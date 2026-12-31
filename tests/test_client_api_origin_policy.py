@@ -1,14 +1,13 @@
-"""客户端服务 —— 同源校验策略端点（给 client-ui 网关）。
+"""客户端服务 —— 同源校验策略端点。
 
-client-ui 转发 ``/api/*``、``/auth/*`` 时会带浏览器发来的 ``Origin``。客户端
-服务有两种同源校验模式（``app/api/deps.py`` 的 ``validate_origin``）：
+V4.38 起 client-ui 是 SSG 静态站点、由客户端服务同源托管，浏览器直接带浏览器
+Origin 调 ``/api/*``，中间不再有网关。这个端点保留为**排查用途**：回显客户端
+服务当前生效的同源校验模式（``app/api/deps.py`` 的 ``validate_origin``）：
 
-- 配了 ``AUTH_ALLOWED_ORIGINS``：白名单比对，网关必须**原样转发**浏览器 Origin；
-- 没配：按请求自身 ``scheme://Host`` 比对，网关要把 Origin **改写**成客户端
-  服务自己的地址。
+- 配了 ``AUTH_ALLOWED_ORIGINS``：白名单比对（``mode=allowlist``）；
+- 没配：按请求自身 ``scheme://Host`` 比对（``mode=host``）。
 
-方向搞反就会把所有写请求全部拒掉。所以网关不能自己读一份环境变量去猜，
-而是问这个端点要「当前真实生效的是哪种模式」。
+V4.10–V4.37 的 client-ui 网关会读它来决定转发哪个 Origin；网关已随 V4.38 删除。
 """
 
 from __future__ import annotations

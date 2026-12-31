@@ -1,9 +1,9 @@
 # 多 Agent 协作 Web 服务
 
 基于 Python、FastAPI 和 LangGraph 的多 Agent 协作服务。Agent 与 Workflow 以数据库配置
-驱动，多个节点按 DAG 并行或串行执行，通过 SSE 输出实时事件并支持断线续传；客户端
-验证台是独立的 SvelteKit 前端，管理后台是 SvelteKit 预渲染的静态站点（SSG，
-由 admin-web 同源托管），**Python 不再渲染任何前端页面**。
+驱动，多个节点按 DAG 并行或串行执行，通过 SSE 输出实时事件并支持断线续传。客户端
+验证台（client-ui）与管理后台（admin-ui）都是 SvelteKit 预渲染的静态站点（SSG），
+分别由 `web_agent` 与 `admin-web` 同源托管，**Python 不再渲染任何前端页面**。
 
 > **文档入口：[docs/README.md](docs/README.md)**。模块说明放在对应代码目录的 README 里；
 > 本页只保留简介、最小启动与系统边界图。
@@ -13,17 +13,19 @@
 ```mermaid
 flowchart LR
     Client["浏览器 / API 客户端"]
-    ClientUI["client-ui<br/>SvelteKit 客户端验证台"]
 
-    subgraph Main["web_agent"]
+    subgraph Main["web_agent（宿主 8000）"]
+        UI["client-ui<br/>SvelteKit SSG 静态壳 + 静态分发"]
         API["FastAPI + SSE<br/>（不渲染页面）"]
         Runtime["LangGraph + AgentRunner"]
     end
 
-    subgraph Admin["独立管理面"]
+    subgraph Admin["独立管理面（宿主 8001）"]
         AdminUI["admin-ui<br/>SvelteKit SSG 静态站点"]
         AdminWeb["admin-web<br/>JSON API · 认证 · Casbin · 静态分发"]
     end
+
+    IdP["sso-idp（测试用，宿主 8007）<br/>OIDC 授权码 + PKCE"]
 
     DB[("数据库")]
     Redis[("Redis（可选）")]
@@ -35,11 +37,11 @@ flowchart LR
         Sandbox["一次性 sandbox"]
     end
 
-    Client --> ClientUI
-    ClientUI -->|"/api/* /auth/* 服务端转发"| API
+    Client -->|"/ 与 /api/*（同源）"| Main
     Client -->|"/admin/*（同源）"| AdminWeb
     AdminWeb -->|"分发 build/ 静态文件"| AdminUI
-    AdminWeb --> DB
+    Client -.->|"OIDC"| IdP
+    AdminWeb -.->|"OIDC"| IdP
     API --> Runtime
     Runtime --> DB
     Runtime <--> Redis
@@ -58,8 +60,9 @@ copy .env.example .env
 python run.py
 ```
 
-`python run.py` 只起 Python 客户端 API——**它不返回任何前端页面**（`GET /` 是 404）。
-客户端页面由 `client-ui`（SvelteKit）渲染，管理页面是 admin-ui 的 SSG 静态站点
+`python run.py` 起 Python 客户端服务：**Python 不渲染页面**——`GET /` 返回的是
+`services/client_ui/build` 里预渲染好的静态 HTML 壳（没构建过前端时是 404，先
+`cd services/client_ui && npm run build`）。管理页面同样是 admin-ui 的 SSG 静态站点
 （由 admin-web 同源分发）。用完整栈启动：
 
 ```bash
@@ -68,13 +71,16 @@ docker compose -f deploy/docker-compose.stack.yml --env-file .env up -d --build
 
 启动后访问：
 
-- 客户端验证台（client-ui，SvelteKit）：<http://127.0.0.1:8000/>
+- 客户端验证台（client-ui 的 SSG 静态站点，由 web-client 在根路径同源托管）：<http://127.0.0.1:8000/>
 - 后台管理（admin-web 托管 admin-ui 的 SSG 静态站点）：<http://127.0.0.1:8001/admin/>
 - OpenAPI（Python 客户端 API）：<http://127.0.0.1:8000/docs>
+- 测试用 SSO IdP（仅测试 / 演示栈，固定账户 `user01` / `admin`，口令 `666666`）：<http://127.0.0.1:8007/>
 
 独立后台首次启动会自动创建 `superAdmin`，随机密码只在首次创建时的启动日志中输出；
 后续重启不会重复生成或打印。客户端和管理端的 OIDC Provider 都在
-`/admin/oauth-providers` 动态配置。
+`/admin/oauth-providers` 动态配置。测试环境可用独立的 `services/sso_idp`
+容器（端口 8007，账户 `user01` / `admin`，口令 `666666`）走真实的 OIDC 授权码 +
+PKCE 流程验证两边的 SSO，详见 [V4.38](app/design/v4.38-client-ui-ssg-and-sso-idp.md)。
 
 ## 文档去哪看
 

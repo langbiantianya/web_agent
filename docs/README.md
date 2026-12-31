@@ -16,7 +16,8 @@
 | 主服务 | [app/README.md](../app/README.md) | 架构图、快速开始、配置、模块地图 |
 | API | [app/api/README.md](../app/api/README.md) | REST 接口、SSE ticket、事件协议、恢复策略 |
 | 核心运行时 | [app/core/README.md](../app/core/README.md) | Workflow、LangGraph、审批、工具、Redis 和敏感内容过滤 |
-| 客户端验证台 | [services/client_ui/README.md](../services/client_ui/README.md) | SvelteKit 页面渲染；`/api/*`、`/auth/*` 与 SSE 的服务端转发、Origin 策略 |
+| 客户端验证台 | [services/client_ui/README.md](../services/client_ui/README.md) | 客户端功能验证台（SvelteKit **SSG**）：静态壳由 web-client 在根路径同源分发，浏览器直连 `/api/*`；没有 Node 网关 |
+| 测试用 SSO IdP | [services/sso_idp/README.md](../services/sso_idp/README.md) | 独立 OIDC 测试 IdP（`user01` / `admin`，口令 `666666`）：discovery / authorize / token / jwks，验证 admin 与 client 的 SSO |
 | 独立服务拓扑 | [services/README.md](../services/README.md) | studio、dispatcher、sandbox 的拓扑与信任边界 |
 | admin-web | [services/admin_web/README.md](../services/admin_web/README.md) | 管理面 JSON API、认证动作、Casbin 与平台超级管理员，以及 admin-ui 静态站点的同源分发（**不渲染页面**） |
 | admin-web 路由 | [services/admin_web/routes/README.md](../services/admin_web/routes/README.md) | `routes/` 下每个模块负责哪些端点 |
@@ -78,7 +79,8 @@
 | 第一次启动项目 | [app/README.md](../app/README.md#快速开始) |
 | 调接口或接入 SSE | [app/api/README.md](../app/api/README.md) |
 | 配置 Workflow 或排查 run | [app/core/README.md](../app/core/README.md) |
-| 修改客户端验证台 / 排查网关 Origin 转发 | [services/client_ui/README.md](../services/client_ui/README.md) |
+| 修改客户端验证台（SSG 静态站点 / 同源 API） | [services/client_ui/README.md](../services/client_ui/README.md) |
+| 验证 admin 与 client 的 SSO 登录（测试用 SSO IdP） | [V4.38](../app/design/v4.38-client-ui-ssg-and-sso-idp.md) 与 [services/sso_idp/README.md](../services/sso_idp/README.md) |
 | 修改管理后台页面或画布 | [services/admin_ui/README.md](../services/admin_ui/README.md) |
 | 改管理面 JSON API | [services/admin_web/README.md](../services/admin_web/README.md) 与 [routes/README.md](../services/admin_web/routes/README.md) |
 | 配置用户 OAuth 或排查登录态 | [V4.6 用户 OAuth](../app/design/v4.6-user-oauth-conversation.md) |

@@ -60,6 +60,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.35 | [调度节点的「候选下一步」：在下游多个节点里选一个](v4.35-dispatcher-candidate-picker.md) | 调度节点检查器新增「候选下一步」区块：一行一个候选（带移除）+ 下拉框把别的节点加成候选（加 / 移 = 加 / 删无条件出边），画布副标题报候选数；调度指令里每个候选多带一句「它负责：…」（候选节点 prompt 首行；agent 型候选没写 prompt 时退到 Agent 的 description；截断 60 字） |
 | V4.36 | [又一批常用工作流模板](v4.36-more-workflow-templates.md) | 再加 5 个模板（共 13 个）：`parallel_debate`（正反方辩论 → 裁判汇总）、`translate_review`（翻译 → 校对 → 定稿）、`meeting_minutes`（要点 → 待办 → 成稿）、`approval_rework`（审批驳回打回重做）、`triage_dispatch`（调度三选一分拣）；只加模板数据与测试，无新节点类型 / 无迁移 |
 | V4.37 | [短篇小说流程优化：审校报告 + 写作/审校条件环 + 定稿清理](v4.37-short-story-review-loop.md) | `short_story` 模板与安装脚本升级：审校只输出「结论：通过 / 不通过」+ 修改意见，不通过且 `visits.review < 3` 时打回 `write` 重写；通过或到 3 轮上限进入 `finalize` 产出干净 `final_story` → `format`；四智能体实例不变（`finalize` 复用审校 Agent + 节点级 prompt 覆盖）；无运行时改动 / 无迁移 |
+| V4.38 | [client-ui 改为 SSG + 独立测试用 SSO IdP](v4.38-client-ui-ssg-and-sso-idp.md) | client-ui 改 `adapter-static` 预渲染（根路径、`paths.relative=false`、`200.html` 回退、CSP meta），由客户端服务 `app/api/routes/client_ui.py` 同源分发，删掉 Node 网关与 `client-ui` 容器（web-client 直接占宿主 8000）；新增独立 `services/sso_idp`（OIDC authorization code + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令均为 `666666`），compose 端口 8007，脚本幂等写入 provider 与 `groups=admin → admin` 映射 | 已完成 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -99,5 +100,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 配置调度节点（dispatcher）的「候选下一步」、或调整调度指令里给模型看的候选说明：读 V4.35。
 - 挑选 / 新增内置工作流模板（辩论、翻译校对、会议纪要、审批打回、工单分拣）：读 V4.36（上一批见 V4.16、V4.33、V4.34）。
 - 调整短篇小说「审校不通过打回重写」的回环、定稿提示词或 `short_story` 安装脚本：读 V4.37。
+- 修改 client-ui 的 SSG 构建 / 静态分发，或接入 / 排查测试用 SSO IdP（`user01` / `admin`，口令 `666666`）：读 V4.38。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

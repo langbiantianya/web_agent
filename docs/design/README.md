@@ -26,9 +26,10 @@
 | 客户端模拟 SSO（测试 / 演示） | V4.31 | **已完成**：`MOCK_SSO_ENABLED=true` 时 `/api/auth/providers` 多出 `kind=mock` 合成项，`POST /api/auth/mock/login` 用固定账号口令（`MOCK_SSO_USERNAME` / `MOCK_SSO_PASSWORD`，默认 `user01` / `666666`）直接建本地用户与服务端会话（同一套 `user_session` + `wa_session`/`wa_csrf` Cookie）；默认关闭、跨站 Origin 403；未登录首屏只探活 `/api/health`，不再把 401「请先登录」误报成「后端不可用」 |
 | 上下文裁剪保留当前输入 | V4.32 | **已完成**：`AgentRunner._trim_to_budget` 在工具轮次之后不再把 user 输入（节点输入）挤掉——最后一条 user 消息所在的轮与最后一轮无条件保留，其余历史从新到旧补到预算；修复短篇小说排版节点第 2 轮丢失 `## final_story`、回复「输入里没有定稿正文」的问题（`skill_read` 之后输入被裁） |
 | 工作流编排：用户交互 / 驳回打回 / 调度智能体 | V4.33 | **已完成**：节点类型加 `interact`（挂起给选项 + 可选自由填写，`run_user_input` 表 + `interact_required` / `interact_answered` 事件 + `GET/POST /api/runs/{id}/interaction`）与 `dispatcher`（强制 JSON `{"next": id\|END}`，出边即候选名单）；`approval.rejectTarget` 把驳回意见打回指定节点重做（不再一律终止）；环放行判据 = 环上有回路控制节点，`maxLoops`（默认 3）限同节点执行次数，超限抛 `LoopLimitExceeded`；画布与客户端卡片同步支持，短篇小说模板 confirm 驳回打回设定节点 |
+| 客户端验证台 SSG + 独立 SSO IdP | V4.38 | **已完成**：`services/client_ui` 改 `adapter-static` 预渲染（根路径、`paths.relative=false`、`200.html` 回退、CSP meta），由 `app/api/routes/client_ui.py` 同源分发；删除 `client-ui` Node 网关容器与 `ORIGIN` / `CLIENT_ALLOWED_ORIGINS` / `CLIENT_API_BASE_URL`，`web-client` 直接占宿主 8000；新增独立 `services/sso_idp`（OIDC 授权码 + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令 `666666`）与 `scripts/install_sso_idp_provider.py` |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
-| 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
+| 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；V4.38 起有独立测试用 SSO IdP 验证真实 OIDC 授权码 + PKCE 链路（生产 IdP 仍按环境配置） |
 | Workflow 可视化编排 | V4.8 | 拖拽画布、属性检查器、实时校验端点、撤销重做与自动布局已落地 |
 | 独立 admin-web 与管理员体系 | V4.7 | 独立 admin-web 容器、两种管理员 Session、Casbin、平台超级管理员、UI 权限、三主题、通知、审计、六类业务管理页、动态 OAuth Provider 配置和首次安装 owner 日志初始化已落地；旧管理员 API Key 管理栈已退役。V4.7 的 Ludic 渲染层已在 V4.10 收尾时迁到 `services/admin_ui` |
 | 生产恢复与沙箱治理 | V4.5 | 已实现并完成真 PostgreSQL / Docker 验证 |
@@ -84,6 +85,8 @@
 | [V4.35：调度节点的「候选下一步」](../../app/design/v4.35-dispatcher-candidate-picker.md) | 调度节点检查器的候选下一步区块（一行一个候选 + 下拉框加候选，加 / 移 = 加 / 删无条件出边）、画布副标题报候选数、调度指令里每个候选带一句「它负责：…」（节点 prompt 首行，agent 型候选退到 Agent 的 description） |
 | [V4.36：又一批常用工作流模板](../../app/design/v4.36-more-workflow-templates.md) | 再加 5 个模板（共 13 个）：`parallel_debate` 辩论、`translate_review` 翻译校对、`meeting_minutes` 会议纪要、`approval_rework` 审批驳回打回、`triage_dispatch` 工单分拣 |
 | [V4.37：短篇小说流程优化](../../app/design/v4.37-short-story-review-loop.md) | 审校只输出「结论：通过 / 不通过」+ 修改意见；不通过且 `visits.review < 3` 打回 `write` 重写，通过或到 3 轮上限进 `finalize` 产出干净 `final_story` → `format`；无新原语 / 无迁移 |
+
+| [V4.38：client-ui 改为 SSG + 独立测试用 SSO IdP](../../app/design/v4.38-client-ui-ssg-and-sso-idp.md) | client-ui 改 SvelteKit SSG（`adapter-static`，根路径 + `200.html` 回退），由客户端服务同源分发、删掉 Node 网关容器；新增独立 `services/sso_idp` 测试 IdP（`user01` / `admin`，口令 `666666`，OIDC + PKCE + RS256/JWKS）验证 admin 与 client 的 SSO |
 
 ### studio 服务
 
@@ -153,6 +156,7 @@
 | V4.35 | 调度节点候选下一步更好选 | 调度节点检查器新增「候选下一步」区块：列出当前候选（可移除），下拉框把还没连的节点加成候选（等价于加一条无条件出边），检查器签名算上候选集合、画布副标题报候选数；`_dispatch_instruction` 给每个候选多带一句「它负责：…」（候选节点 prompt 首个有效行；agent 型候选没写 prompt 时退到 Agent 的 description；截断 60 字）并明确「从候选里选一个」；无数据库迁移 | 已完成 |
 | V4.36 | 又一批常用工作流模板 | 模板 8 → 13：`parallel_debate`（显式 parallel 分叉 / 汇聚 + 裁判）、`translate_review`（翻译 → 校对 → 定稿）、`meeting_minutes`（要点 → 待办 → 纪要成稿）、`approval_rework`（审批节点 `rejectTarget: draft` 驳回打回重做，最多 3 轮）、`triage_dispatch`（dispatcher 三选一：退款 / 技术支持 / 其他）；只加模板数据与测试，无新节点类型、无迁移 | 已完成 |
 | V4.37 | 短篇小说流程优化 | `short_story` 模板 / 安装脚本：设定 → 人工确认 → 写作 ↔ 审校 → 定稿 → 排版；审校只出「结论：通过 / 不通过」+ 修改意见（不重写全文），不通过且 `visits.review < 3` 走条件边打回 `write` 重写，通过或 3 轮上限进 `finalize` 产出干净 `final_story` 再 `format`；`finalize` 复用审校 Agent + 节点级 replace prompt；仍为 4 个专用智能体，无运行时改动、无迁移 | 已完成 |
+| V4.38 | client-ui 改为 SSG + 独立测试用 SSO IdP | `services/client_ui` 从 adapter-node 换成 adapter-static（根路径、`paths.relative=false` 让 `200.html` 回退页也能用绝对资源路径、CSP meta、`ssr=false` + `prerender=true`），删 `hooks.server.ts` / `lib/server` / 网关测试 / 独立 Dockerfile；`app/api/routes/client_ui.py` 最后注册兜底路由：`/` → `index.html`、无扩展名 → `200.html`、带扩展名 miss → 404、后端前缀 → JSON 404、目录穿越拒绝、`_app/immutable` 长缓存；`app/main.py` 加安全头中间件（HTML 只补 `frame-ancestors`）；compose 删 `client-ui`、`web-client` 直接暴露 8000。新增 `services/sso_idp` 独立 FastAPI 服务（8007，固定账户 `user01` / `admin`，口令 `666666`，`groups` claim 给管理端映射），discovery / authorize / token / jwks，授权码一次性 + PKCE S256 + RS256 ID Token；`scripts/install_sso_idp_provider.py` 幂等写 provider 与映射 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -252,6 +256,7 @@
 | 调整短篇小说「审校不通过打回重写」的回环、定稿提示词或 `short_story` 安装脚本 | [V4.37](../../app/design/v4.37-short-story-review-loop.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
+| 改造 client-ui 的 SSG 静态分发、删网关配置，或接入 / 排查测试用 SSO IdP（`user01` / `admin`，口令 `666666`） | [V4.38](../../app/design/v4.38-client-ui-ssg-and-sso-idp.md) |
 | 下一步开发 | [TODO](TODO.md) |
 
 ## 维护规则

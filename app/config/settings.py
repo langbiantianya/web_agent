@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     # services/admin_ui/build（本地开发）；容器里拷到 /app/admin_static 后
     # 用 ADMIN_UI_DIST_DIR 指过去。
     admin_ui_dist_dir: str = ""
+    # 客户端验证台（SvelteKit SSG，V4.38）静态构建产物目录，由客户端服务在
+    # 站点根路径下同源托管（见 app/api/routes/client_ui.py）。留空 = 仓库内的
+    # services/client_ui/build（本地开发）；容器里拷到 /app/client_static 后
+    # 用 CLIENT_UI_DIST_DIR 指过去。
+    client_ui_dist_dir: str = ""
     super_admin_rotation_days: int = 30
     super_admin_rotation_grace_hours: int = 24
     super_admin_reset_cooldown_seconds: int = 600

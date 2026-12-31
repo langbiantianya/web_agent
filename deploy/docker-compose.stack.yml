@@ -1,4 +1,4 @@
-# 单机完整栈：客户端 8000 + 管理端 8001 + studio 9000。
+# 单机完整栈：客户端 8000 + 管理端 8001 + studio 9000 + 测试用 SSO IdP 8007。
 #
 # 数据服务（MySQL / Redis / Postgres）**不在**本文件里——它们是独立的 compose
 # 项目，生命周期长于应用：重建应用不该连带重启数据库。
@@ -55,9 +55,11 @@ services:
     image: webagent/app:0.2.0
     container_name: webagent-client
     restart: unless-stopped
-    # 对外端口交给 client-ui；Python 客户端只保留 compose 内网地址。
-    expose:
-      - "8000"
+    # V4.38 起 client-ui 是 SSG 静态站点，由本容器在站点根路径同源托管
+    # （/ 是 index.html，/api/* 仍是 JSON API）；宿主 8000 直接归它，
+    # 不再有独立的 client-ui 容器与 Node 网关。
+    ports:
+      - "0.0.0.0:8000:8000"
     env_file:
       - ../.env
     environment:
@@ -78,43 +80,6 @@ services:
         condition: service_healthy
     mem_limit: 2g
     pids_limit: 512
-
-  # ---------------------------------------------------------------- 客户端前端
-  #
-  # SvelteKit 实现的功能验证台。宿主 8000 归它，/api、/auth 与 SSE 流由它
-  # 在服务端反代到 web-client；Python 客户端不再返回任何页面。
-  client-ui:
-    build:
-      context: ..
-      dockerfile: services/client_ui/Dockerfile
-    image: webagent/client-ui:0.1.0
-    container_name: webagent-client-ui
-    restart: unless-stopped
-    ports:
-      - "0.0.0.0:8000:3000"
-    environment:
-      CLIENT_API_BASE_URL: "http://web-client:8000"
-      ORIGIN: ${CLIENT_PUBLIC_BASE_URL:-http://127.0.0.1:8000}
-      # 浏览器侧额外放行的跨源 Origin（逗号分隔）；同源永远放行，留空即可。
-      # **不要**把 `AUTH_ALLOWED_ORIGINS` 传进来：那是 Python 侧的校验策略，
-      # client-ui 通过 `GET /api/auth/origin-policy` 读实际生效的模式，
-      # 自己再根据模式决定转发哪个 Origin（见 services/client_ui/README.md）。
-      CLIENT_ALLOWED_ORIGINS: ${CLIENT_ALLOWED_ORIGINS:-}
-      PORT: "3000"
-      HOST: "0.0.0.0"
-    depends_on:
-      web-client:
-        condition: service_healthy
-    mem_limit: 256m
-    cpus: 0.5
-    pids_limit: 128
-    read_only: true
-    tmpfs:
-      - /tmp:size=16m
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
 
   # ---------------------------------------------------------------- 管理端
   #
@@ -164,3 +129,40 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  # ---------------------------------------------------------------- 测试用 SSO IdP
+  #
+  # 独立的 OIDC 身份提供方（V4.38），只用于验证 admin 与 client 的 SSO 登录：
+  # 固定两个账户 user01 / admin，口令均为 666666，ID Token 用 RS256 签名。
+  # 它不是生产 IdP——生产环境不要部署，或至少不要暴露到不可信网络。
+  #
+  # 地址分两个：后端容器走 compose 服务名（issuer = http://sso-idp:8007），
+  # 浏览器走宿主机公开地址（authorization_endpoint 用 SSO_IDP_PUBLIC_BASE_URL）。
+  # 两个回调地址必须与 client / admin 的公开地址一致（见 SSO_IDP_ALLOWED_REDIRECT_URIS）。
+  sso-idp:
+    build:
+      context: ..
+      dockerfile: services/sso_idp/Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    image: webagent/sso-idp:0.1.0
+    container_name: webagent-sso-idp
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8007:8007"
+    environment:
+      SSO_IDP_ISSUER: "http://sso-idp:8007"
+      SSO_IDP_PUBLIC_BASE_URL: ${SSO_IDP_PUBLIC_BASE_URL:-http://192.168.5.24:8007}
+      SSO_IDP_CLIENT_ID: ${SSO_IDP_CLIENT_ID:-web-agent}
+      SSO_IDP_CLIENT_SECRET: ${SSO_IDP_CLIENT_SECRET:-sso-secret}
+      # client 的回调（web-client 8000）与 admin 的回调（admin-web 8001），逗号分隔、精确匹配。
+      SSO_IDP_ALLOWED_REDIRECT_URIS: ${SSO_IDP_ALLOWED_REDIRECT_URIS:-http://192.168.5.24:8000/api/auth/oauth/sso-idp/callback,http://192.168.5.24:8001/admin/auth/oauth/sso-idp/callback}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 128
