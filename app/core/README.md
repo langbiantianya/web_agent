@@ -152,7 +152,7 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 | `agent_runtime.py` | Agent 有效工具表/轮次预算、工作流节点级 `agentOverrides` 合并 |
 | `context_compaction.py` | 长会话滚动摘要：触发阈值、保留窗口、摘要调用与水位持久化 |
 | `json_shape.py` | 请求 Schema 与工作流覆盖共用的 JSON 深度/规模守卫 |
-| `workflow_templates.py` | 常用 Agent 工作流模板注册与图定义展开（V4.16） |
+| `workflow_templates.py` | 常用 Agent 工作流模板注册与图定义展开（V4.16 起，V4.36 共 13 个） |
 | `tool_policy.py` | 工具启用、并发和超时策略 |
 | `tool_gates.py` | 按 `tool_name` 索引的进程级工具并发闸门 |
 | `llm_endpoints.py` | 数据库 LLM 接口优先级与兼容回退 |

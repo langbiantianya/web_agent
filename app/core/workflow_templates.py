@@ -104,6 +104,70 @@ TEMPLATES: tuple[WorkflowTemplate, ...] = (
             "then a dispatcher agent routes the task to the right node."
         ),
     ),
+    WorkflowTemplate(
+        id="parallel_debate",
+        name="正反方辩论 → 裁判汇总",
+        name_en="Debate (pro / con) → judge",
+        description=(
+            "并行节点分出正方与反方两条支线各自论证，汇聚后由裁判权衡双方给出结论。"
+        ),
+        description_en=(
+            "Fork into a pro and a con branch in parallel, then a judge weighs "
+            "both and gives a verdict."
+        ),
+    ),
+    WorkflowTemplate(
+        id="translate_review",
+        name="翻译 → 校对 → 定稿",
+        name_en="Translate → proofread → finalize",
+        description=(
+            "先翻译，再对照原文校对润色（漏译、误译、语气、术语），最后终审定稿并"
+            "附一份术语对照。"
+        ),
+        description_en=(
+            "Translate, proofread against the source (omissions, tone, terms), "
+            "then finalize with a short glossary."
+        ),
+    ),
+    WorkflowTemplate(
+        id="meeting_minutes",
+        name="会议纪要（要点 → 待办 → 成稿）",
+        name_en="Meeting minutes (points → actions → write-up)",
+        description=(
+            "从会议记录里先提要点、再提待办（负责人 / 截止时间），最后整理成一份"
+            "可以直接发出的会议纪要。"
+        ),
+        description_en=(
+            "Extract key points, then action items (owner / due date), then write "
+            "the final minutes."
+        ),
+    ),
+    WorkflowTemplate(
+        id="approval_rework",
+        name="生成 → 人工审核（驳回打回重做）→ 定稿",
+        name_en="Generate → human review (rework on reject) → finalize",
+        description=(
+            "初稿必须人工审核：批准后进入定稿；驳回则带着修改意见打回「生成初稿」"
+            "重做（最多 3 轮，超过即终止）。"
+        ),
+        description_en=(
+            "A human gate: approve to finalize; a rejection sends the draft back "
+            "with the review comments for a rework (max 3 rounds)."
+        ),
+    ),
+    WorkflowTemplate(
+        id="triage_dispatch",
+        name="工单分拣（调度三选一：退款 / 技术支持 / 其他）",
+        name_en="Ticket triage (dispatcher picks one of three)",
+        description=(
+            "调度智能体按用户问题在三个下游处理节点里选一个（退款处理 / 技术支持 / "
+            "其他咨询），选中的那个处理完即结束。"
+        ),
+        description_en=(
+            "A dispatcher agent picks one of three downstream handlers "
+            "(refund / tech support / other) and the run ends after that handler."
+        ),
+    ),
 )
 
 _TEMPLATE_IDS = {spec.id for spec in TEMPLATES}
@@ -150,6 +214,11 @@ def build_template_definition(template_id: str, agent_code: str) -> dict[str, An
         "short_story": _short_story,
         "loop_until_pass": _loop_until_pass,
         "interact_router": _interact_router,
+        "parallel_debate": _parallel_debate,
+        "translate_review": _translate_review,
+        "meeting_minutes": _meeting_minutes,
+        "approval_rework": _approval_rework,
+        "triage_dispatch": _triage_dispatch,
     }
     builder = builders.get(template_id)
     if builder is None:
@@ -626,6 +695,317 @@ def _interact_router(agent_code: str) -> dict[str, Any]:
             {"from": "ask", "to": "dispatch"},
             {"from": "dispatch", "to": "story"},
             {"from": "dispatch", "to": "plan"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _parallel_debate(agent_code: str) -> dict[str, Any]:
+    """正反方辩论 → 裁判汇总模板（V4.36：显式并行节点，没有初稿）。
+
+    ``fork`` 并行分叉成正方 / 反方两路，``join`` 等两路都写完再交给裁判汇总。
+    和 ``parallel_review`` 的区别是：那边先有初稿、两路做核查；这边连初稿都
+    没有，两路是从零开始的正反论证。
+    """
+    return {
+        "entry": "fork",
+        "nodes": [
+            {"id": "fork", "type": "parallel", "label": "并行分叉"},
+            {
+                "id": "pro",
+                "type": "agent",
+                "label": "正方",
+                "agentCode": agent_code,
+                "outputKey": "pro",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是正方辩手。针对用户的议题，只写支持它的最有说服力的理由"
+                        "（3-5 条，每条一两句话，尽量举例子）；不要写反对意见，也不要"
+                        "下中立结论。只输出理由清单。"
+                    ),
+                },
+            },
+            {
+                "id": "con",
+                "type": "agent",
+                "label": "反方",
+                "agentCode": agent_code,
+                "outputKey": "con",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是反方辩手。针对用户的议题，只写反对它的最强理由"
+                        "（3-5 条，每条一两句话，尽量举例子）；不要写支持意见，也不要"
+                        "下中立结论。只输出理由清单。"
+                    ),
+                },
+            },
+            {"id": "join", "type": "parallel", "label": "并行汇聚"},
+            {
+                "id": "judge",
+                "type": "agent",
+                "label": "裁判汇总",
+                "agentCode": agent_code,
+                "outputKey": "verdict",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是中立的裁判。上游 ## pro 是正方理由、## con 是反方理由。"
+                        "请权衡双方：第一行给出一句话结论（支持 / 反对 / 有条件支持），"
+                        "下面列出决定结论的关键论据，最后说明什么条件下结论会改变。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "fork", "to": "pro"},
+            {"from": "fork", "to": "con"},
+            {"from": "pro", "to": "join"},
+            {"from": "con", "to": "join"},
+            {"from": "join", "to": "judge"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _translate_review(agent_code: str) -> dict[str, Any]:
+    """翻译 → 校对 → 定稿模板（V4.36）：三步各有独立角色。"""
+    return {
+        "entry": "translate",
+        "nodes": [
+            {
+                "id": "translate",
+                "type": "agent",
+                "label": "翻译",
+                "agentCode": agent_code,
+                "outputKey": "translation",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是专业译者。把用户给出的内容翻译成目标语言——用户没指定时"
+                        "中英互译（中文译英文、其他语言译中文）。只输出译文，不要解释。"
+                    ),
+                },
+            },
+            {
+                "id": "proofread",
+                "type": "agent",
+                "label": "校对润色",
+                "agentCode": agent_code,
+                "outputKey": "proofread",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是资深审校。对照用户原文与上游译文（## translation）逐句检查："
+                        "漏译、误译、语气是否一致、术语是否统一、表达是否自然；"
+                        "直接改出修改后的完整译文，只输出译文正文，不要说明改了什么。"
+                    ),
+                },
+            },
+            {
+                "id": "finalize",
+                "type": "agent",
+                "label": "定稿",
+                "agentCode": agent_code,
+                "outputKey": "final",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是终审。基于上游校对稿（## proofread）做最后一遍检查，"
+                        "输出最终译文；然后在最后单起一节「术语对照」，列出本文用到的"
+                        "关键术语（最多 10 条，源语 → 译语）。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "translate", "to": "proofread"},
+            {"from": "proofread", "to": "finalize"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _meeting_minutes(agent_code: str) -> dict[str, Any]:
+    """会议纪要模板（V4.36）：要点 → 待办 → 纪要成稿。"""
+    return {
+        "entry": "points",
+        "nodes": [
+            {
+                "id": "points",
+                "type": "agent",
+                "label": "提取要点",
+                "agentCode": agent_code,
+                "outputKey": "points",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是会议记录员。从用户提供的会议记录或转写稿里提取要点："
+                        "按议题分组，每条一句话写清结论或分歧，不要编造原文没有的内容。"
+                    ),
+                },
+            },
+            {
+                "id": "actions",
+                "type": "agent",
+                "label": "提取待办",
+                "agentCode": agent_code,
+                "outputKey": "actions",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是会议助理。结合用户提供的原始记录与上游要点（## points），"
+                        "提取待办事项：每条写成「负责人｜截止时间｜事项」，原文没写负责人"
+                        "或时间的填「待定」；没有待办就写「无」。"
+                    ),
+                },
+            },
+            {
+                "id": "minutes",
+                "type": "agent",
+                "label": "纪要成稿",
+                "agentCode": agent_code,
+                "outputKey": "minutes",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "你是会议纪要撰写人。把上游要点（## points）与待办（## actions）"
+                        "整理成一份可以直接发出的会议纪要（Markdown）：会议主题、要点、"
+                        "待办事项、待确认问题。只输出纪要正文。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "points", "to": "actions"},
+            {"from": "actions", "to": "minutes"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _approval_rework(agent_code: str) -> dict[str, Any]:
+    """生成 → 人工审核（驳回打回重做）→ 定稿模板（V4.36：带 rejectTarget 的审批）。
+
+    和 ``approval_flow`` 的区别：那个模板驳回即终止；这个模板配了
+    ``rejectTarget``，驳回会带着审批意见把初稿打回「生成初稿」重做，最多 3 轮
+    （``maxLoops`` 兜底）。
+    """
+    return {
+        "entry": "draft",
+        "nodes": [
+            {
+                "id": "draft",
+                "type": "agent",
+                "label": "生成初稿",
+                "agentCode": agent_code,
+                "outputKey": "draft",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "按用户要求写出完整初稿。若上游 ## review 带回了「驳回意见」，"
+                        "必须逐条落实后重新输出完整初稿。只输出稿件正文。"
+                    ),
+                },
+            },
+            {
+                "id": "review",
+                "type": "approval",
+                "label": "人工审核",
+                "prompt": (
+                    "请审阅上游初稿：批准后进入定稿；驳回请写明修改意见，会带着意见"
+                    "打回「生成初稿」重做（最多重做 3 轮，超过即终止）。"
+                ),
+                "outputKey": "review",
+                "rejectTarget": "draft",
+            },
+            {
+                "id": "finalize",
+                "type": "agent",
+                "label": "定稿",
+                "agentCode": agent_code,
+                "outputKey": "final",
+                "agentOverrides": {
+                    "systemPrompt": (
+                        "根据上游初稿与审批意见输出最终版本；审批意见里要求修改的"
+                        "必须逐条落实。只输出最终正文。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "draft", "to": "review"},
+            {"from": "review", "to": "finalize"},
+        ],
+        "maxLoops": 3,
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _triage_dispatch(agent_code: str) -> dict[str, Any]:
+    """工单分拣模板（V4.36：调度智能体在三个下游处理节点里选一个）。
+
+    调度节点的出边就是候选名单（V4.33），V4.35 起检查器里可以直接看到 / 增删
+    这些候选。三个候选节点的展示名本身写清了各自管什么；具体策略写在调度节点
+    的 prompt（调度说明）里。选中哪个就只跑哪个，跑完即结束。
+    """
+    return {
+        "entry": "route",
+        "nodes": [
+            {
+                "id": "route",
+                "type": "dispatcher",
+                "label": "分拣调度",
+                "agentCode": agent_code,
+                "outputKey": "route",
+                "prompt": (
+                    "你是分拣台：按用户的问题把它派给最合适的下游节点——退款、退货、"
+                    "发票问题派给 refund；技术故障、报错、账号问题派给 tech；其它咨询"
+                    "派给 other。已经处理完或没有合适的下游就选 END。"
+                ),
+            },
+            {
+                "id": "refund",
+                "type": "agent",
+                "label": "退款处理",
+                "agentCode": agent_code,
+                "outputKey": "refund_reply",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是售后专员，负责退款、退货与发票类问题。按用户的描述给出"
+                        "可以直接发给用户的处理步骤与所需材料；不能确认的信息标注"
+                        "「需核实」。只输出给用户的答复。"
+                    ),
+                },
+            },
+            {
+                "id": "tech",
+                "type": "agent",
+                "label": "技术支持",
+                "agentCode": agent_code,
+                "outputKey": "tech_reply",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是技术支持工程师。按用户的描述定位问题，给出分步骤的排查"
+                        "步骤与解决方案，最后列出还需要用户提供的信息。只输出给用户的答复。"
+                    ),
+                },
+            },
+            {
+                "id": "other",
+                "type": "agent",
+                "label": "其他咨询",
+                "agentCode": agent_code,
+                "outputKey": "other_reply",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是通用客服。回答用户的其它咨询；不确定的信息要明确说明，"
+                        "并给出下一步该怎么做。只输出给用户的答复。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "route", "to": "refund"},
+            {"from": "route", "to": "tech"},
+            {"from": "route", "to": "other"},
         ],
         "inputTemplate": _INPUT_TEMPLATE,
     }
