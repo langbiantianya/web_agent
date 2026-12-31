@@ -121,11 +121,12 @@ def register(app: Any) -> None:
                 )
             if role_code == "admin" and not {
                 ("admin_ui", "manage"),
+                ("casbin", "role_manage"),
                 ("casbin", "mapping_manage"),
             }.issubset(permissions):
                 raise ApiError(
                     "invalid_input",
-                    "管理员角色必须保留界面管理与映射管理权限",
+                    "管理员角色必须保留界面管理、角色管理与映射管理权限",
                     status_code=400,
                 )
             current = list(

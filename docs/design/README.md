@@ -29,6 +29,7 @@
 | 客户端验证台 SSG + 独立 SSO IdP | V4.38 | **已完成**：`services/client_ui` 改 `adapter-static` 预渲染（根路径、`paths.relative=false`、`200.html` 回退、CSP meta），由 `app/api/routes/client_ui.py` 同源分发；删除 `client-ui` Node 网关容器与 `ORIGIN` / `CLIENT_ALLOWED_ORIGINS` / `CLIENT_API_BASE_URL`，`web-client` 直接占宿主 8000；新增独立 `services/sso_idp`（OIDC 授权码 + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令 `666666`）与 `scripts/install_sso_idp_provider.py` |
 | 管理端「外观偏好」下拉即保存 | V4.39 | **已完成**：`services/admin_ui` 的外观偏好页删掉「保存变更」按钮——三个下拉框一改就立即预览并自动 `PUT /admin/api/preferences`（串行保存 + 在途改动合并 + 失败回滚到最近落库值），后端白名单校验、`version+1` 与审计不变 |
 | 管理端外壳独立滚动 | V4.40 | **已完成**：`services/admin_ui` 根布局外壳 `min-h-screen` → `h-screen overflow-hidden`；内容 `<main>` 加 `min-h-0 flex-1 overflow-y-auto overscroll-contain` 成为唯一纵向滚动容器（顶栏在它外面常驻），`Sidebar` 的 `<aside>` 加 `overflow-y-auto overscroll-contain` 自己滚；文档本身不再滚动 |
+| 内置 admin 角色可管理角色权限 | V4.41 | **已完成**：`DEFAULT_POLICIES` 给 `role:admin` 补 `casbin.role_read` / `casbin.role_manage`（权限管理页组件 `permission_tree` / `role_list` 的所需权限）；迁移 `0033` 给存量库按需补写并 `authz_policy_version + 1`；`role:admin` 的必须保留守卫加上 `casbin.role_manage` |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；V4.38 起有独立测试用 SSO IdP 验证真实 OIDC 授权码 + PKCE 链路（生产 IdP 仍按环境配置） |
@@ -161,6 +162,7 @@
 | V4.38 | client-ui 改为 SSG + 独立测试用 SSO IdP | `services/client_ui` 从 adapter-node 换成 adapter-static（根路径、`paths.relative=false` 让 `200.html` 回退页也能用绝对资源路径、CSP meta、`ssr=false` + `prerender=true`），删 `hooks.server.ts` / `lib/server` / 网关测试 / 独立 Dockerfile；`app/api/routes/client_ui.py` 最后注册兜底路由：`/` → `index.html`、无扩展名 → `200.html`、带扩展名 miss → 404、后端前缀 → JSON 404、目录穿越拒绝、`_app/immutable` 长缓存；`app/main.py` 加安全头中间件（HTML 只补 `frame-ancestors`）；compose 删 `client-ui`、`web-client` 直接暴露 8000。新增 `services/sso_idp` 独立 FastAPI 服务（8007，固定账户 `user01` / `admin`，口令 `666666`，`groups` claim 给管理端映射），discovery / authorize / token / jwks，授权码一次性 + PKCE S256 + RS256 ID Token；`scripts/install_sso_idp_provider.py` 幂等写 provider 与映射 | 已完成 |
 | V4.39 | 管理端外观偏好改为下拉即保存 | `services/admin_ui/src/routes/preferences/+page.svelte`：去掉「保存变更」按钮与 `onSubmit`；`<select>` 的 `onchange` 直接写 dataset 预览 + `PUT /admin/api/preferences`，同一时刻只发一个 PUT（在途改动记 `pending`，回来后接着存最新一份），队列清空才弹 `toast.saved`，失败用 `formFailure` 报错并回滚到最近落库值；不再 `goto(..., invalidateAll: true)` 整页重刷，移除 `trackFormDirty` 草稿追踪；`i18n.ts` 改 `preferences.previewHint` 文案并新增 `preferences.saving`；后端、权限、CSS 不变，无迁移 | 已完成 |
 | V4.40 | 管理端外壳：侧栏与内容独立滚动 | `services/admin_ui/src/routes/+layout.svelte`：非 `bare` 分支外壳 `flex min-h-screen` → `flex h-screen overflow-hidden`，右侧列加 `min-h-0`，`<main>` `flex-1 p-6` → `min-h-0 flex-1 overflow-y-auto overscroll-contain p-6`（内容区成为唯一纵向滚动容器，Topbar 在其外所以常驻）；`services/admin_ui/src/lib/components/Sidebar.svelte`：`<aside>` 加 `overflow-y-auto overscroll-contain`。登录页（`bare` 分支）不动；主题令牌、fixed 的 toast/确认框/未保存徽标、画布页固定 620px 高度都不受影响 | 已完成 |
+| V4.41 | 内置 admin 角色补 casbin 角色管理权限 | `app/core/admin_authz.py::DEFAULT_POLICIES` 给 `role:admin` 加 `casbin.role_read` + `casbin.role_manage`（`registry` 里 `access` 页的 `role_list` / `permission_tree` 组件要它们，缺了 SSO 的 admin 保存角色权限 `PUT /admin/api/access/roles/*` 被 `can_show_component` 判 404）；迁移 `alembic/versions/0033_admin_role_casbin_permissions.py` 给存量库幂等补写这两条并 `authz_policy_version + 1`；`api_access_roles_write.py` 里 `role:admin` 的必须保留集合加上 `casbin.role_manage`（防自锁）；新增 `tests/test_admin_role_manage_access.py`，`test_migrations.py` 的 `HEAD_REVISION` / 版本递增断言随之更新 |
 
 ## 已移除、已替换或明确不做
 
@@ -263,6 +265,7 @@
 | 改造 client-ui 的 SSG 静态分发、删网关配置，或接入 / 排查测试用 SSO IdP（`user01` / `admin`，口令 `666666`） | [V4.38](../../app/design/v4.38-client-ui-ssg-and-sso-idp.md) |
 | 改管理端「外观偏好」页的自动保存（去掉保存按钮后的串行 PUT、在途合并与失败回滚） | [V4.39](../../app/design/v4.39-preferences-autosave.md) |
 | 改管理端外壳的滚动（侧栏独立滚动、内容区滚动、顶栏常驻）或排查「整页一起滚」 | [V4.40](../../app/design/v4.40-independent-shell-scroll.md) |
+| 排查 SSO 的 `admin` 在「权限管理」保存失败（404 not_found）、改内置角色默认权限 `DEFAULT_POLICIES` | [V4.41](../../app/design/v4.41-admin-role-casbin-permissions.md) |
 | 下一步开发 | [TODO](TODO.md) |
 
 ## 维护规则

@@ -289,7 +289,7 @@ MIGRATION_0031_REVISION = "d1f0a7c93b52"
 
 #: 当前 head（最后一个迁移）。跑 ``upgrade head`` 之后 alembic_version 停在这里；
 #: 每加一个迁移要顺手更新这个常量。
-HEAD_REVISION = "e2b7c4d91a03"
+HEAD_REVISION = "f4a2c8d91b07"
 
 
 def _unique_column_sets(db_path: Path, table: str) -> set[tuple[str, ...]]:
@@ -446,16 +446,30 @@ def test_migration_0031_transforms_existing_data(pre_migration_copy: Path) -> No
 
     # p 行折成 (v0=sub, v1=obj, v2=act)；g 行折成 (v0=sub, v1=role)。
     # id=103 与 id=102 折叠后完全相同，去重只留 id 最小的那条。
+    # 0033 会给 role:admin 补写两条 casbin 权限（v1='casbin'），这里先排除，
+    # 单独在下面断言。
     rules = _query(
         pre_migration_copy,
         "SELECT id, ptype, v0, v1, v2, v3, v4, v5 FROM casbin_rule"
-        " WHERE id >= 100 ORDER BY id",
+        " WHERE id >= 100 AND v1 <> 'casbin' ORDER BY id",
     )
     assert rules == [
         (100, "p", "role:admin", "llm", "write", None, None, None),
         (101, "g", "user:u1", "role:admin", None, None, None, None),
         (102, "p", "role:viewer", "agent", "read", None, None, None),
     ], "Casbin 的折叠 / 改名 / 去重结果不对"
+
+    # 0033：内置 role:admin 补写 casbin.role_manage / casbin.role_read
+    # （存量库原来没有这两条，SSO 的 admin 因此保存不了角色权限）。
+    admin_casbin = _query(
+        pre_migration_copy,
+        "SELECT ptype, v0, v1, v2 FROM casbin_rule"
+        " WHERE ptype = 'p' AND v0 = 'role:admin' AND v1 = 'casbin' ORDER BY v2",
+    )
+    assert admin_casbin == [
+        ("p", "role:admin", "casbin", "role_manage"),
+        ("p", "role:admin", "casbin", "role_read"),
+    ], "0033 没有给 role:admin 补上 casbin 角色管理权限"
 
     # 0029 补写的内置继承规则里也有 role:tenant_admin，同样要改名。
     inherited = _query(
@@ -472,11 +486,12 @@ def test_migration_0031_transforms_existing_data(pre_migration_copy: Path) -> No
     mappings = _query(pre_migration_copy, "SELECT role_code FROM oauth_role_mapping")
     assert mappings == [("admin",)], "oauth_role_mapping 的角色没改成 admin"
 
-    # 策略版本递增（0014 建表时是 1，0026 / 0029 各加过一次）。
+    # 策略版本递增两次：0031 折叠 Casbin 域时 +1；0033 给 role:admin 补写
+    # casbin.role_read / casbin.role_manage（存量库里两条都不在）+1。
     versions = _query(
         pre_migration_copy, "SELECT version FROM authz_policy_version WHERE id = 1"
     )
-    assert versions == [(version_before + 1,)], "authz_policy_version 没有递增"
+    assert versions == [(version_before + 2,)], "authz_policy_version 没有递增"
 
     # 租户范围的权限绑定被删掉，全局绑定留下。
     page_bindings = _query(

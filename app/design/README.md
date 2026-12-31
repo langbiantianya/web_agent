@@ -63,6 +63,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.38 | [client-ui 改为 SSG + 独立测试用 SSO IdP](v4.38-client-ui-ssg-and-sso-idp.md) | client-ui 改 `adapter-static` 预渲染（根路径、`paths.relative=false`、`200.html` 回退、CSP meta），由客户端服务 `app/api/routes/client_ui.py` 同源分发，删掉 Node 网关与 `client-ui` 容器（web-client 直接占宿主 8000）；新增独立 `services/sso_idp`（OIDC authorization code + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令均为 `666666`），compose 端口 8007，脚本幂等写入 provider 与 `groups=admin → admin` 映射 | 已完成 |
 | V4.39 | [admin「外观偏好」改为下拉即保存](v4.39-preferences-autosave.md) | 外观偏好页删掉「保存变更」按钮：三个 `<select>` 一改就立即预览（写 `<html>` 的 dataset）并自动 `PUT /admin/api/preferences`；同一时刻只发一个请求、在途改动合并到下一轮再存最新值，成功清空队列后才弹一次 `toast.saved`，失败回滚到最近一次落库的取值；移除页面草稿追踪（不再有未保存草稿），新增 `preferences.saving` 文案；后端校验 / 审计 / 权限不变，无迁移 | 已完成 |
 | V4.40 | [管理端外壳独立滚动（侧栏 / 内容各自滚）](v4.40-independent-shell-scroll.md) | 根布局非登录分支的外壳从 `min-h-screen` 改成 `h-screen overflow-hidden`，右侧列加 `min-h-0`，内容 `<main>` 加 `min-h-0 flex-1 overflow-y-auto overscroll-contain`——内容区是唯一纵向滚动容器、顶栏（在 `<main>` 外）常驻；`Sidebar` 的 `<aside>` 加 `overflow-y-auto overscroll-contain`，菜单超高时自己滚。纯 Tailwind 工具类改动，无后端 / 无迁移 | 已完成 |
+| V4.41 | [内置 admin 角色补上 casbin.role_read / casbin.role_manage](v4.41-admin-role-casbin-permissions.md) | SSO 登录的 `admin`（内置 `role:admin`）进得去「权限管理」却保存不了：写端点要组件 `permission_tree` 的 `casbin.role_manage`，而默认策略没给。`DEFAULT_POLICIES` 补 `casbin.role_read` + `casbin.role_manage`；迁移 0033 给存量库按需补写并 bump `authz_policy_version`；`role:admin` 的必须保留集合也加上 `casbin.role_manage`（防自锁） | 已完成 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -105,5 +106,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 修改 client-ui 的 SSG 构建 / 静态分发，或接入 / 排查测试用 SSO IdP（`user01` / `admin`，口令 `666666`）：读 V4.38。
 - 改管理端「外观偏好」页的保存方式（下拉即保存 / 自动保存的并发与回滚）：读 V4.39。
 - 改管理端外壳的滚动方式（侧栏独立滚动 / 内容区滚动 / 顶栏常驻），或「为什么整页不再一起滚」：读 V4.40。
+- 排查 SSO 的 `admin` 在「权限管理」保存不了、内置角色默认权限（`DEFAULT_POLICIES`）或权限树组件权限：读 V4.41。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

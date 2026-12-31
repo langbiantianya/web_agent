@@ -50,6 +50,12 @@ DEFAULT_POLICIES: tuple[tuple[str, str, str], ...] = (
     ("role:admin", "admin_user", "read"),
     ("role:admin", "admin_ui", "read"),
     ("role:admin", "admin_ui", "manage"),
+    # 权限管理页里「角色列表」组件（role_list）与「角色权限树」组件
+    # （permission_tree）分别要 casbin.role_read / casbin.role_manage。
+    # 内置 admin 少了这两条时，SSO 登录的 admin 进得去「权限管理」，
+    # 但保存角色权限 / 建删角色 / 改继承全被组件可见性判成 404（V4.41）。
+    ("role:admin", "casbin", "role_read"),
+    ("role:admin", "casbin", "role_manage"),
     ("role:admin", "casbin", "mapping_manage"),
 )
 
