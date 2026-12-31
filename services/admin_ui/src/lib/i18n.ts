@@ -473,6 +473,7 @@ export type MessageKey =
 	| 'preferences.density.comfortable'
 	| 'preferences.density.compact'
 	| 'preferences.previewHint'
+	| 'preferences.saving'
 	| 'preferences.themeHint.fluent'
 	| 'preferences.themeHint.cloudscape'
 	| 'preferences.themeHint.material'
@@ -1074,7 +1075,8 @@ const EN: Record<MessageKey, string> = {
 	'preferences.colorMode.system': 'Follow system',
 	'preferences.density.comfortable': 'Comfortable',
 	'preferences.density.compact': 'Compact',
-	'preferences.previewHint': 'Changes preview immediately; press Save to keep them.',
+	'preferences.previewHint': 'Changes preview and save automatically; no need to press Save.',
+	'preferences.saving': 'Saving…',
 	'preferences.themeHint.fluent': 'Fluent — Windows 11 look: cool blue-grey, soft corners.',
 	'preferences.themeHint.cloudscape': 'Cloudscape — AWS console look: neutral grey, crisp corners.',
 	'preferences.themeHint.material': 'Material — Material 3 look: lavender tint, round corners.',
@@ -1674,7 +1676,8 @@ const ZH_CN: Record<MessageKey, string> = {
 	'preferences.colorMode.system': '跟随系统',
 	'preferences.density.comfortable': '宽松',
 	'preferences.density.compact': '紧凑',
-	'preferences.previewHint': '选择后立即预览，点「保存」才会记住。',
+	'preferences.previewHint': '更改会立即预览并自动保存，无需手动保存。',
+	'preferences.saving': '保存中…',
 	'preferences.themeHint.fluent': 'Fluent — Windows 11 风格：冷蓝灰底，中等圆角。',
 	'preferences.themeHint.cloudscape': 'Cloudscape — AWS 控制台风格：中性灰底，小圆角。',
 	'preferences.themeHint.material': 'Material — Material 3 风格：淡紫底，大圆角。',

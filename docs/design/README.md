@@ -27,6 +27,7 @@
 | 上下文裁剪保留当前输入 | V4.32 | **已完成**：`AgentRunner._trim_to_budget` 在工具轮次之后不再把 user 输入（节点输入）挤掉——最后一条 user 消息所在的轮与最后一轮无条件保留，其余历史从新到旧补到预算；修复短篇小说排版节点第 2 轮丢失 `## final_story`、回复「输入里没有定稿正文」的问题（`skill_read` 之后输入被裁） |
 | 工作流编排：用户交互 / 驳回打回 / 调度智能体 | V4.33 | **已完成**：节点类型加 `interact`（挂起给选项 + 可选自由填写，`run_user_input` 表 + `interact_required` / `interact_answered` 事件 + `GET/POST /api/runs/{id}/interaction`）与 `dispatcher`（强制 JSON `{"next": id\|END}`，出边即候选名单）；`approval.rejectTarget` 把驳回意见打回指定节点重做（不再一律终止）；环放行判据 = 环上有回路控制节点，`maxLoops`（默认 3）限同节点执行次数，超限抛 `LoopLimitExceeded`；画布与客户端卡片同步支持，短篇小说模板 confirm 驳回打回设定节点 |
 | 客户端验证台 SSG + 独立 SSO IdP | V4.38 | **已完成**：`services/client_ui` 改 `adapter-static` 预渲染（根路径、`paths.relative=false`、`200.html` 回退、CSP meta），由 `app/api/routes/client_ui.py` 同源分发；删除 `client-ui` Node 网关容器与 `ORIGIN` / `CLIENT_ALLOWED_ORIGINS` / `CLIENT_API_BASE_URL`，`web-client` 直接占宿主 8000；新增独立 `services/sso_idp`（OIDC 授权码 + PKCE S256 + RS256/JWKS，固定账户 `user01` / `admin`，口令 `666666`）与 `scripts/install_sso_idp_provider.py` |
+| 管理端「外观偏好」下拉即保存 | V4.39 | **已完成**：`services/admin_ui` 的外观偏好页删掉「保存变更」按钮——三个下拉框一改就立即预览并自动 `PUT /admin/api/preferences`（串行保存 + 在途改动合并 + 失败回滚到最近落库值），后端白名单校验、`version+1` 与审计不变 |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；V4.38 起有独立测试用 SSO IdP 验证真实 OIDC 授权码 + PKCE 链路（生产 IdP 仍按环境配置） |
@@ -157,6 +158,7 @@
 | V4.36 | 又一批常用工作流模板 | 模板 8 → 13：`parallel_debate`（显式 parallel 分叉 / 汇聚 + 裁判）、`translate_review`（翻译 → 校对 → 定稿）、`meeting_minutes`（要点 → 待办 → 纪要成稿）、`approval_rework`（审批节点 `rejectTarget: draft` 驳回打回重做，最多 3 轮）、`triage_dispatch`（dispatcher 三选一：退款 / 技术支持 / 其他）；只加模板数据与测试，无新节点类型、无迁移 | 已完成 |
 | V4.37 | 短篇小说流程优化 | `short_story` 模板 / 安装脚本：设定 → 人工确认 → 写作 ↔ 审校 → 定稿 → 排版；审校只出「结论：通过 / 不通过」+ 修改意见（不重写全文），不通过且 `visits.review < 3` 走条件边打回 `write` 重写，通过或 3 轮上限进 `finalize` 产出干净 `final_story` 再 `format`；`finalize` 复用审校 Agent + 节点级 replace prompt；仍为 4 个专用智能体，无运行时改动、无迁移 | 已完成 |
 | V4.38 | client-ui 改为 SSG + 独立测试用 SSO IdP | `services/client_ui` 从 adapter-node 换成 adapter-static（根路径、`paths.relative=false` 让 `200.html` 回退页也能用绝对资源路径、CSP meta、`ssr=false` + `prerender=true`），删 `hooks.server.ts` / `lib/server` / 网关测试 / 独立 Dockerfile；`app/api/routes/client_ui.py` 最后注册兜底路由：`/` → `index.html`、无扩展名 → `200.html`、带扩展名 miss → 404、后端前缀 → JSON 404、目录穿越拒绝、`_app/immutable` 长缓存；`app/main.py` 加安全头中间件（HTML 只补 `frame-ancestors`）；compose 删 `client-ui`、`web-client` 直接暴露 8000。新增 `services/sso_idp` 独立 FastAPI 服务（8007，固定账户 `user01` / `admin`，口令 `666666`，`groups` claim 给管理端映射），discovery / authorize / token / jwks，授权码一次性 + PKCE S256 + RS256 ID Token；`scripts/install_sso_idp_provider.py` 幂等写 provider 与映射 | 已完成 |
+| V4.39 | 管理端外观偏好改为下拉即保存 | `services/admin_ui/src/routes/preferences/+page.svelte`：去掉「保存变更」按钮与 `onSubmit`；`<select>` 的 `onchange` 直接写 dataset 预览 + `PUT /admin/api/preferences`，同一时刻只发一个 PUT（在途改动记 `pending`，回来后接着存最新一份），队列清空才弹 `toast.saved`，失败用 `formFailure` 报错并回滚到最近落库值；不再 `goto(..., invalidateAll: true)` 整页重刷，移除 `trackFormDirty` 草稿追踪；`i18n.ts` 改 `preferences.previewHint` 文案并新增 `preferences.saving`；后端、权限、CSS 不变，无迁移 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -257,6 +259,7 @@
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 改造 client-ui 的 SSG 静态分发、删网关配置，或接入 / 排查测试用 SSO IdP（`user01` / `admin`，口令 `666666`） | [V4.38](../../app/design/v4.38-client-ui-ssg-and-sso-idp.md) |
+| 改管理端「外观偏好」页的自动保存（去掉保存按钮后的串行 PUT、在途合并与失败回滚） | [V4.39](../../app/design/v4.39-preferences-autosave.md) |
 | 下一步开发 | [TODO](TODO.md) |
 
 ## 维护规则
