@@ -24,6 +24,7 @@
 | 短篇小说多智能体工作流 | V4.29 | **已完成**：工作流模板 `short_story`（设定 → 人工确认 → 写作 → 审校 → 排版）与管理端模板下拉入口；安装脚本 `scripts/install_short_story_workflow.py` 幂等装入四个专用智能体 + 审批节点的工作流 `short_story` 并绑定入口智能体；排版技能 `short-story-typesetter` 是标准 Agent Skills 目录包（`SKILL.md` + `scripts/format_markdown.py`），排版智能体 `skill_read` → `skill_exec` 生成带 YAML frontmatter 的 Markdown 文件；并给 §20 敏感词过滤补上 studio 执行类工具（`skill_exec` / `run_code`）的例外——模型自产内容经沙箱脚本回传不再重筛，MCP 工具结果仍照旧筛查 |
 | 工具停用开关对客户端只读 | V4.30 | **已完成**：`tool_setting` 从管理域挪到客户端域（`CLIENT_DOMAIN_TABLES`）并列入 `CLIENT_READONLY_TABLES`——运行期 `app/core/tools.py::_disabled_tool_names` 用客户端账号读得到停用开关，写仍只在管理端「工具配置」页；客户端授权只有 `SELECT`，不再出现 `permission denied for table tool_setting` 的兜底失效与告警刷屏 |
 | 客户端模拟 SSO（测试 / 演示） | V4.31 | **已完成**：`MOCK_SSO_ENABLED=true` 时 `/api/auth/providers` 多出 `kind=mock` 合成项，`POST /api/auth/mock/login` 用固定账号口令（`MOCK_SSO_USERNAME` / `MOCK_SSO_PASSWORD`，默认 `user01` / `666666`）直接建本地用户与服务端会话（同一套 `user_session` + `wa_session`/`wa_csrf` Cookie）；默认关闭、跨站 Origin 403；未登录首屏只探活 `/api/health`，不再把 401「请先登录」误报成「后端不可用」 |
+| 上下文裁剪保留当前输入 | V4.32 | **已完成**：`AgentRunner._trim_to_budget` 在工具轮次之后不再把 user 输入（节点输入）挤掉——最后一条 user 消息所在的轮与最后一轮无条件保留，其余历史从新到旧补到预算；修复短篇小说排版节点第 2 轮丢失 `## final_story`、回复「输入里没有定稿正文」的问题（`skill_read` 之后输入被裁） |
 | 管理端 P0 安全网 | 阶段 1（随 V4.24，2026-12-28） | **已完成**：破坏性操作二次确认（`askConfirm`）、提交按钮 busy 与成功 toast（`toast.*`）、离开脏表单/脏画布确认（`DirtyGuard` + `trackFormDirty`/`setDirtyProbe`）、撤销条改常驻撤销 toast（去 `?undo=`）、权限页草稿隔离、结构守卫 `tests/test_admin_ui_safety_guards.py`；用法见 [admin-ui README「安全网」](../../services/admin_ui/README.md)，规格归档在 [archive/specs](../archive/specs/2026-12-27-admin-ui-usability-and-tenant-removal-design.md)；遗留见 [TODO](TODO.md) |
 | Agent JSON 输出契约 | V4.9 | 输出格式配置、Schema 语法/实例校验、提示词层约束、上游 JSON 字段寻址已落地 |
 | 用户 OAuth 与会话历史归属 | V4.6 | OIDC、会话与所有权隔离已通过真 PostgreSQL 验证；真实 IdP/存量迁移待完成 |
@@ -75,6 +76,7 @@
 | [V4.29：短篇小说多智能体工作流](../../app/design/v4.29-short-story-workflow.md) | 模板 `short_story`、审批确认闸门、四智能体实例安装脚本、标准排版技能（`scripts/format_markdown.py`）与 Markdown 产物 |
 | [V4.30：工具停用开关对客户端只读](../../app/design/v4.30-tool-setting-client-readonly.md) | `tool_setting` 划回客户端域并只读（`CLIENT_READONLY_TABLES`）、运行期停用兜底恢复、升级后由管理容器启动时的权限域分离自动补 `SELECT` |
 | [V4.31：模拟 SSO 与未登录首屏修正](../../app/design/v4.31-mock-sso.md) | 固定账号（`user01` / `666666`）的模拟 SSO 登录、默认关闭的边界（`MOCK_SSO_ENABLED`）、client_ui 登录表单与未登录首屏修正 |
+| [V4.32：上下文裁剪不再挤掉当前输入](../../app/design/v4.32-trim-keeps-current-input.md) | 工具往返之后裁剪丢 user 输入（`## final_story` 不见了）；修法：当前输入与最近一轮无条件保留、其余按预算从新到旧补；按出事会话的真实数据重放验证 |
 | [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 
 ### studio 服务
@@ -139,6 +141,7 @@
 | V4.29 | 短篇小说多智能体工作流 | 模板 `short_story` + 安装脚本装入四智能体实例：设定 → 用户确认（审批节点）→ 写作 → 审校 → 排版；排版智能体调 `skill_read` / `skill_exec` 跑标准技能输出 Markdown 文件 | 已完成 |
 | V4.30 | 工具停用开关 `tool_setting` 对客户端只读 | `tool_setting` 从管理域挪到客户端域（`CLIENT_DOMAIN_TABLES` + `CLIENT_READONLY_TABLES`）：运行期 `_disabled_tool_names` 的「停用工具」兜底恢复生效，客户端只有 `SELECT`，写仍只在管理端 | 已完成 |
 | V4.31 | 模拟 SSO（测试 / 演示环境）+ 未登录首屏修正 | `MOCK_SSO_ENABLED=true` 时登录页出现「模拟 SSO」：固定账号 `user01` / `666666` 直接建立本地用户与服务端会话（只假身份来源，会话/Cookie/鉴权不动）；默认关闭、跨站 Origin 403；client_ui 未登录只探活 `/api/health`，不再误报「后端不可用：请先登录」 | 已完成 |
+| V4.32 | 上下文裁剪保留「当前输入」与最近一轮 | `_trim_to_budget` 旧算法只按「离现在最近」从后往前凑：节点调过一次工具后，user 输入排在工具往返之前反而被裁掉（短篇小说排版节点因此看不到 `## final_story`）。改为当前输入必留、最近一轮必留、其余历史按预算从新到旧补 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -230,6 +233,7 @@
 | 新增 / 修改短篇小说工作流、它的审批确认闸门或排版技能 | [V4.29](../../app/design/v4.29-short-story-workflow.md) |
 | 修改 / 排查工具停用开关（`tool_setting`）的权限或运行期停用兜底 | [V4.30](../../app/design/v4.30-tool-setting-client-readonly.md) |
 | 配置客户端模拟 SSO 登录（固定账号 `user01` / `666666`），或修未登录首屏的「后端不可用」误报 | [V4.31](../../app/design/v4.31-mock-sso.md) |
+| 排查「上游输入里明明有、模型却说没有」的上下文裁剪问题，或修改 `_trim_to_budget` | [V4.32](../../app/design/v4.32-trim-keeps-current-input.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |

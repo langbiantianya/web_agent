@@ -82,7 +82,10 @@ Workflow 的 `definition` 包含 `entry`、`nodes`、`edges` 和可选 `inputTem
 它排在技能正文之后、JSON 输出指令之前；`GET /api/agents/{code}/prompt-preview`
 走同一个构造函数，预览与运行时逐字一致。
 
-上下文超预算时 `_trim_to_budget()` 只裁历史、**不裁**开头任何一条 system 指令。
+上下文超预算时 `_trim_to_budget()` 只裁历史、**不裁**开头任何一条 system 指令；
+并且**当前输入（最后一条 user 消息）与最后一轮（本轮工具往返）无条件保留**，
+其余历史从新到旧补到预算为止（V4.32：否则节点调过一次工具后 user 输入会被
+工具往返挤掉）。
 工具轮次预算的最后一轮用 `tool_choice="none"` 把工具收走，让模型基于已有结果作答
 （端点不认该取值仍返回工具调用时，才以 `ToolLoopExceeded` 收口）。
 

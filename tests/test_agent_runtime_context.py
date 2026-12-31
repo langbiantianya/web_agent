@@ -136,3 +136,77 @@ def test_trim_still_keeps_latest_turn_when_system_alone_exceeds_budget(monkeypat
     contents = [m["content"] for m in trimmed]
     assert contents[:2] == [messages[0]["content"], messages[1]["content"]]
     assert contents[-1] == "现在的问题"
+
+def _tool_turn() -> list[dict]:
+    """一轮工具往返：assistant(tool_calls) + 它后面的 tool 结果。"""
+    return [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "skill_read", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "name": "skill_read",
+            "content": "工具结果",
+        },
+    ]
+
+
+def test_trim_keeps_current_input_after_tool_rounds(monkeypatch):
+    """工具往返追加在输入之后：裁剪不能把当前输入挤掉（V4.32）。
+
+    短篇小说排版节点踩到过：节点输入（含 ``## final_story`` 定稿）本身很大，
+    模型先调 ``skill_read``；第二轮只按「离现在最近」留 → 留下的是 system 指令
+    与工具往返，user 输入被挤掉，模型回复「输入里没有 final_story」。
+    """
+    from app.config.settings import settings
+
+    big_input = "上游结果：\n## final_story\n定稿正文" * 40
+    messages = [
+        {"role": "system", "content": "你是排版智能体"},
+        {"role": "system", "content": "【运行时上下文】当前时间…"},
+        {"role": "assistant", "content": "很长的上游历史" * 30},
+        {"role": "user", "content": big_input},
+        *_tool_turn(),
+    ]
+    monkeypatch.setattr(settings, "context_max_tokens", 120)
+
+    trimmed = _runner()._trim_to_budget(messages)
+
+    contents = [m.get("content") or "" for m in trimmed]
+    assert big_input in contents, "当前输入被裁掉了"
+    assert all("很长的上游历史" not in c for c in contents)
+    # 本轮的工具往返要整轮保留（tool 必须跟在带 tool_calls 的 assistant 后面）
+    assert trimmed[-2]["role"] == "assistant" and trimmed[-2].get("tool_calls")
+    assert trimmed[-1]["role"] == "tool"
+    assert trimmed[-1]["name"] == "skill_read"
+
+
+def test_trim_keeps_older_history_when_budget_allows(monkeypatch):
+    """预算宽裕时，当前输入之前的历史仍按「从新到旧」补回来。"""
+    from app.config.settings import settings
+
+    messages = [
+        {"role": "system", "content": "你是助手"},
+        {"role": "assistant", "content": "更早的回答" * 5},
+        {"role": "assistant", "content": "上一步的回答" * 5},
+        {"role": "user", "content": "现在的问题"},
+        *_tool_turn(),
+    ]
+    monkeypatch.setattr(settings, "context_max_tokens", 50)
+
+    trimmed = _runner()._trim_to_budget(messages)
+    contents = [m.get("content") or "" for m in trimmed]
+
+    assert "现在的问题" in contents
+    assert any("上一步的回答" in c for c in contents)
+    assert all("更早的回答" not in c for c in contents)
+    assert trimmed[-1]["role"] == "tool"

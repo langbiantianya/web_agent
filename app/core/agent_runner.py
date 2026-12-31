@@ -825,6 +825,17 @@ class AgentRunner:
         契约。旧代码只保 ``turns[0]``（system_prompt 那一条），于是上下文一紧，
         技能与「必须输出 JSON」就会被当成普通历史从头裁掉——模型掉头就忘了
         硬约束。指令比历史重要：预算再紧也是先裁历史，不是先裁指令。
+
+        ## 「当前输入」永远保留（V4.32）
+
+        最后一条 user 消息（渲染后的节点输入）是这次要干的活，**无论预算多紧都
+        不裁**。旧算法只按「离现在最近」从后往前凑：节点先调一次工具之后，工具
+        往返（assistant tool_calls + tool）追加在 user 输入**之后**，于是第二轮
+        裁剪留下的会是工具往返，把 user 输入挤掉——模型只剩指令与工具结果。
+        短篇小说排版节点踩到过：定稿正文在输入里，第二轮（skill_read 之后）输入
+        被挤掉，模型回复「输入里没有 ``## final_story``」。所以：当前输入必留、
+        最近一轮必留（工具刚返回的结果是下一步的唯一依据），其余历史再从新到旧
+        补到预算为止。
         """
         budget = settings.context_max_tokens
         if budget <= 0:
@@ -848,24 +859,53 @@ class AgentRunner:
         if total <= budget:
             return messages
 
-        # 开头连续的 system 轮全部保留（指令不裁）；剩下的历史从最近往回凑。
+        # 开头连续的 system 轮全部保留（指令不裁）。
         head_count = 0
         while head_count < len(turns) and all(
             isinstance(m, dict) and m.get("role") == "system"
             for m in turns[head_count]
         ):
             head_count += 1
-        head = turns[:head_count]
-        used = sum(_cost(t) for t in head)
-        kept: list[list[dict]] = []
-        for turn in reversed(turns[head_count:]):
-            cost = _cost(turn)
-            if kept and used + cost > budget:
+        used = sum(_cost(t) for t in turns[:head_count])
+
+        # 「当前输入」= 最后一条 user 消息所在的轮（渲染后的节点输入）：无论
+        # 预算多紧都必须保留——工具往返是追加在它**之后**的，只按「离现在最近」
+        # 去留会在第二轮把输入挤掉（见 docstring 的 V4.32）。
+        input_index = next(
+            (
+                index
+                for index in range(len(turns) - 1, head_count - 1, -1)
+                if any(
+                    isinstance(m, dict) and m.get("role") == "user"
+                    for m in turns[index]
+                )
+            ),
+            None,
+        )
+        chosen: set[int] = set()
+        if input_index is not None:
+            chosen.add(input_index)
+            used += _cost(turns[input_index])
+
+        # 其余按「从新到旧」补：本轮的工具往返先补，再补更早的历史，预算装不下
+        # 就停。**最后一轮无条件保留**——工具刚返回的结果是模型下一步的唯一
+        # 依据，丢了它模型只会原地重调同一个工具。
+        last_index = len(turns) - 1
+        for index in range(last_index, head_count - 1, -1):
+            if index in chosen:
+                continue
+            cost = _cost(turns[index])
+            if index != last_index and used + cost > budget:
                 break
-            kept.append(turn)
+            chosen.add(index)
             used += cost
-        kept.reverse()
-        return [m for turn in [*head, *kept] for m in turn]
+
+        return [
+            m
+            for index, turn in enumerate(turns)
+            if index < head_count or index in chosen
+            for m in turn
+        ]
 
     async def _build_kwargs(
         self,
