@@ -265,6 +265,16 @@
   font-size: 10px;
 }
 
+/* 边的透明命中线：加宽可点范围，本身不可见。放在这些描边规则之后，
+   靠同等优先级 + 后出现压过它们的 stroke / stroke-width。 */
+.workflow-edge path.workflow-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
 /* 边上的箭头头部 */
 .workflow-arrow-head {
   fill: var(--color-text-secondary);

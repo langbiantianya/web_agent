@@ -290,6 +290,7 @@
       const x2 = to.x;
       const y2 = to.y + core.NODE_HEIGHT / 2;
       const group = el("g", { class: "workflow-edge" });
+      group.setAttribute("data-edge-key", edgeKey(edge));
       if (edge.when) {
         group.classList.add("is-conditional");
       }
@@ -303,14 +304,19 @@
       if (hasEdgeIssue(edge)) {
         group.classList.add("is-error");
       }
-      const path = el("path", {
-        d: `M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2 - 60} ${y2}, ${x2} ${y2}`,
-        "marker-end": "url(#workflow-arrow)",
-      });
+      const d = `M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2 - 60} ${y2}, ${x2} ${y2}`;
+      const path = el("path", { d, "marker-end": "url(#workflow-arrow)" });
       group.appendChild(path);
+      // 透明加宽的命中线：2px 的可见线太细，指针很难点中；它不画任何东西，
+      // 只把可点范围撑到 16px，样式见 workflow-editor.css 的 .workflow-edge-hit。
+      group.appendChild(el("path", { d, class: "workflow-edge-hit" }));
       if (edge.when) {
         group.appendChild(
-          el("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6 }, edge.when),
+          el(
+            "text",
+            { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6, class: "workflow-edge-label" },
+            edge.when,
+          ),
         );
       }
       group.addEventListener("click", () => {
@@ -732,6 +738,18 @@
         canvas.setPointerCapture(event.pointerId);
         select("node", nodeId);
         event.preventDefault();
+        return;
+      }
+      // 边：pointerdown 比 click 先到画布。这里必须当场选中这条边 ——
+      // 否则会掉进下面的「点空白」分支，重建画布把边元素换掉，click 就再也收不到了。
+      const edgeGroup = event.target.closest
+        ? event.target.closest(".workflow-edge")
+        : null;
+      if (edgeGroup) {
+        const key = edgeGroup.getAttribute("data-edge-key");
+        if (key) {
+          select("edge", key);
+        }
         return;
       }
       // 空白处：中键，或按住空格，才平移。左键空白不做任何事。

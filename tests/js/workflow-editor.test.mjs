@@ -1832,3 +1832,54 @@ test("V4.34 用例 60：边检查器给 visits.<节点id> 变量按钮，点一�
   when.dispatch("change");
   assert.equal(editor.state.model.edges[0].when, "visits.b < 3 and visits.b");
 });
+
+test("V4.34 用例 61：真实浏览器里点边（pointerdown 先冒泡到画布）也要能选中这条边", () => {
+  const { dom, editor } = boot({
+    definition: {
+      entry: "a",
+      nodes: [
+        { id: "a", type: "agent", agentCode: "planner", outputKey: "draft" },
+        { id: "b", type: "agent", agentCode: "planner", outputKey: "review" },
+      ],
+      edges: [{ from: "a", to: "b", when: "visits.b < 3" }],
+    },
+    agents: [{ code: "planner", name: "规划器" }],
+  });
+
+  const group = findByClass(dom, "workflow-edge")[0];
+  const hit = findInGroup(group, "workflow-edge-hit");
+  assert.ok(hit, "边上应当铺一条透明的加宽命中线，2px 的细线太难点中");
+
+  // 浏览器里事件顺序是 pointerdown（冒泡到画布）→ pointerup → click。
+  // 画布的 pointerdown 不能把这次点击当「点空白」清掉选中并重建画布，
+  // 否则边元素在 click 到达前就被换掉，边永远选不中。
+  dom.canvas.dispatch("pointerdown", { target: hit });
+  dom.canvas.dispatch("pointerup", { target: dom.canvas });
+  assert.equal(editor.state.selection.kind, "edge");
+  assert.ok(findByField(dom.inspector, "when"), "选中边后检查器应当显示 when 输入框");
+  assert.ok(findByData(dom.inspector, "data-variable", "visits.b"));
+
+  // 空白处左键仍然清空选中。
+  dom.canvas.dispatch("pointerdown", { target: dom.canvas });
+  assert.equal(editor.state.selection, null);
+});
+
+test("V4.34 用例 62：点边上的条件文字同样选中边，不当成点空白", () => {
+  const { dom, editor } = boot({
+    definition: {
+      entry: "a",
+      nodes: [
+        { id: "a", type: "agent", agentCode: "planner", outputKey: "draft" },
+        { id: "b", type: "agent", agentCode: "planner", outputKey: "review" },
+      ],
+      edges: [{ from: "a", to: "b", when: "visits.b < 3" }],
+    },
+    agents: [{ code: "planner", name: "规划器" }],
+  });
+
+  const group = findByClass(dom, "workflow-edge")[0];
+  const label = findInGroup(group, "workflow-edge-label");
+  assert.ok(label, "条件边上应当有 when 的文字标注");
+  dom.canvas.dispatch("pointerdown", { target: label });
+  assert.equal(editor.state.selection.kind, "edge");
+});
