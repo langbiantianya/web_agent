@@ -19,6 +19,12 @@
 图状态存进 checkpointer（见 :mod:`app.core.checkpoint`），run 置为 ``waiting``；
 人来决策后由 :meth:`Orchestrator.resume` 用 ``Command(resume=...)`` 接着跑。
 事件流仍是客户端的唯一真相——checkpointer 只管「暂停在哪」。
+
+**V4.33 变化**：``interrupt()`` 的载荷多了 ``kind`` 字段。``kind=interact`` 是
+用户交互节点（选项 / 自由填写），停在它上面时开的是 ``run_user_input`` 记录、
+发的是 ``interact_required`` 事件，回答接口是 ``POST /api/runs/{id}/interaction``；
+恢复走的是同一条 :meth:`Orchestrator.resume`——``Command(resume=...)`` 不关心
+恢复载荷是审批决策还是交互回答。
 """
 
 from __future__ import annotations
@@ -81,6 +87,7 @@ from app.repo.conversation_repo import conversation_repo
 from app.repo.message_repo import message_repo
 from app.repo.run_approval_repo import run_approval_repo
 from app.repo.run_repo import run_repo
+from app.repo.run_user_input_repo import run_user_input_repo
 from app.repo.skill_repo import skill_repo
 from app.repo.workflow_repo import workflow_repo
 
@@ -347,21 +354,30 @@ class Orchestrator:
     # ------------------------------------------------------------- 审批（V3.1）
 
     async def _pause(self, run_id: int, payload: dict) -> None:
-        """把一次 run 停在审批节点上，等人给决策。
+        """把一次 run 停在「等人」的节点上：审批节点或用户交互节点。
 
-        做的事按顺序是：
+        两条路的骨架一致：
 
-        1. 开一条待审批记录（``run_approval``）——审计与前端展示都要它；
+        1. 开一条待办记录（审批 → ``run_approval``；交互 → ``run_user_input``）；
         2. 记一条 ``run_step``，状态 running，让人一眼看出卡在哪个节点；
-        3. emit ``approval_required``——**客户端据此显示审批卡片**；
+        3. emit 对应事件——**客户端据此显示卡片**；
         4. 冲刷事件 + 释放租约 + 把 run 置为 ``waiting``。
 
         第 4 步里的 ``last_seq`` 必须写准：恢复执行时（新实例）要靠它把 seq
         计数器接上，写错了会与 ``run_event`` 的 ``uk_run_seq`` 撞车。
 
-        **这里不 emit done**：run 还没结束，事件流要继续开着，批准后同一条流上
+        **这里不 emit done**：run 还没结束，事件流要继续开着，决策后同一条流上
         接着吐字。
+
+        Args:
+            run_id: 停在哪个 run。
+            payload: 节点 ``interrupt()`` 时给的载荷。带 ``kind=interact`` 的是
+                用户交互节点（V4.33）；其余按审批处理（老 definition 的载荷
+                没有 kind，保持兼容）。
         """
+        if str(payload.get("kind") or "") == "interact":
+            await self._pause_interact(run_id, payload)
+            return
         node_id = str(payload.get("node") or "")
         prompt = str(payload.get("prompt") or "")
         required_approvals = max(
@@ -405,6 +421,7 @@ class Orchestrator:
                 "requiredApprovals": required_approvals,
                 "deadlineAt": deadline.isoformat() if deadline else None,
                 "timeoutAction": timeout_action,
+                "rejectTarget": str(payload.get("rejectTarget") or ""),
             },
         )
 
@@ -420,6 +437,66 @@ class Orchestrator:
                 logger.info("run %s 已是终态，放弃停在审批节点", run_id)
                 return
         logger.info("run %s 暂停在审批节点 %s，等待人工决策", run_id, node_id)
+
+    async def _pause_interact(self, run_id: int, payload: dict) -> None:
+        """把一次 run 停在用户交互节点上，等人选一个选项或自己填（V4.33）。
+
+        与审批路径同构：建待答记录 → 记 run_step → emit ``interact_required``
+        （客户端据此画选项卡片）→ 冲刷事件并把 run 置为 ``waiting``。
+
+        Args:
+            run_id: 停在哪个 run。
+            payload: 交互节点 ``interrupt()`` 的载荷（prompt / options /
+                allowFreeText）。
+        """
+        node_id = str(payload.get("node") or "")
+        prompt = str(payload.get("prompt") or "")
+        raw_options = payload.get("options")
+        options = (
+            [dict(item) for item in raw_options if isinstance(item, dict)]
+            if isinstance(raw_options, list)
+            else []
+        )
+        allow_free_text = bool(payload.get("allowFreeText", True))
+
+        async with SessionLocal() as db:
+            await run_user_input_repo.create(
+                db,
+                run_id,
+                node_id,
+                prompt,
+                options=options,
+                allow_free_text=allow_free_text,
+            )
+            await run_repo.start_step(
+                db,
+                run_id,
+                node_id,
+                node_id,
+                {"type": "interact", "prompt": prompt, "options": options},
+            )
+            await db.commit()
+
+        await self.hub.emit(
+            run_id,
+            EventType.INTERACT_REQUIRED,
+            {
+                "node": node_id,
+                "prompt": prompt,
+                "options": options,
+                "allowFreeText": allow_free_text,
+            },
+        )
+
+        last_seq = await self.hub.finalize(run_id)
+        async with SessionLocal() as db:
+            paused = await run_repo.pause(db, run_id, last_seq, node_id)
+            if not paused:
+                # run 已是终态（多半被取消了）：别留一条永远等不到回答的记录。
+                await run_user_input_repo.cancel_pending(db, run_id)
+                logger.info("run %s 已是终态，放弃停在交互节点", run_id)
+                return
+        logger.info("run %s 暂停在交互节点 %s，等待用户回答", run_id, node_id)
 
     async def resume(self, run_id: int, decision: dict) -> None:
         """审批之后接着跑：从暂停点恢复执行。
@@ -576,6 +653,20 @@ class Orchestrator:
                 StepStatus.DONE if approved else StepStatus.ERROR,
                 {"approved": approved, "comment": comment},
                 None if approved else comment,
+            )
+
+    async def finish_interact_step(
+        self, run_id: int, node_id: str, value: str, label: str, answered_by: str
+    ) -> None:
+        """给交互节点收尾：写 run_step 的终态与用户的回答（V4.33）。"""
+        async with SessionLocal() as db:
+            await run_repo.finish_step(
+                db,
+                run_id,
+                node_id,
+                StepStatus.DONE,
+                {"value": value, "label": label, "answeredBy": answered_by},
+                None,
             )
 
     async def run_with_retry(
@@ -852,8 +943,9 @@ class Orchestrator:
                 return None
 
             definition = WorkflowDefinition.model_validate(wf.definition)
-            # 审批节点不调模型，没有 agentCode——不能混进要加载的 agent 列表里
-            codes = [n.agentCode for n in definition.nodes if not n.is_approval]
+            # 审批 / 交互节点不调模型，没有 agentCode——不能混进要加载的 agent 列表里；
+            # 调度节点（dispatcher）要调模型，和 agent 一样需要加载。
+            codes = [n.agentCode for n in definition.nodes if n.needs_agent]
             agents = await agent_repo.get_by_codes(db, codes)
 
             missing = [c for c in codes if c not in agents or not agents[c].enabled]

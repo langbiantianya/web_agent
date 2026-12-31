@@ -55,6 +55,7 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 | V4.30 | [工具停用开关对客户端只读](v4.30-tool-setting-client-readonly.md) | `tool_setting` 从管理域挪到客户端域并列入 `CLIENT_READONLY_TABLES`：运行期「停用工具」兜底（`_disabled_tool_names`）用客户端账号读得到，写只走管理端 |
 | V4.31 | [模拟 SSO 与未登录首屏修正](v4.31-mock-sso.md) | 测试 / 演示环境用固定账号（`user01` / `666666`）的模拟 SSO 登录：`MOCK_SSO_ENABLED=true` 时 `/api/auth/providers` 多出 `kind=mock`、`POST /api/auth/mock/login` 直接建服务端会话；未登录首屏不再误报「后端不可用」 |
 | V4.32 | [上下文裁剪不再挤掉当前输入](v4.32-trim-keeps-current-input.md) | `_trim_to_budget` 在工具轮次之后把 user 输入（节点输入，含上游正文）裁掉：短篇小说排版节点第 2 轮看不到 `## final_story`；修复为「当前输入与最近一轮无条件保留，其余从新到旧补到预算」 |
+| V4.33 | [工作流编排三件新能力：用户交互节点、审批驳回打回、调度智能体](v4.33-interact-dispatch-reject-loop.md) | 节点类型 `interact`（选项 + 自由填写，`run_user_input` + 两个新事件）与 `dispatcher`（模型输出 `{"next": …}` 选下一站或 END）；`approval.rejectTarget` 把驳回意见打回指定节点；受控的环 + `maxLoops` 次数上限；短篇小说模板驳回打回设定节点 |
 
 跨项目版本历史、已移除方案和任务导航见 [设计总目录](../../docs/design/README.md)。未完成事项只在 [TODO](../../docs/design/TODO.md) 中维护。
 
@@ -89,5 +90,6 @@ Agent 流模板；V4.17 补上 JSON Schema 服务端实例校验与上游 JSON �
 - 排查工具停用开关的权限、或 `tool_setting` 为什么客户端只读：读 V4.30。
 - 配置客户端「模拟 SSO」登录（固定账号 `user01` / `666666`），或排查未登录首屏报「后端不可用」：读 V4.31。
 - 排查「上游输入里明明有、模型却说没有」的上下文裁剪问题，或修改 `_trim_to_budget`：读 V4.32。
+- 新增 / 修改用户交互节点（interact）、审批驳回打回（rejectTarget）、调度智能体（dispatcher）或环回上限 maxLoops：读 V4.33。
 - 涉及租户口径（`tenant_id`、`X-Tenant-ID`、权限绑定作用域）的历史阅读：先读 [V4.24 发布说明](../../docs/design/README.md#发布说明单租户收敛v424)——多租户已整体删除。
 - 修改 studio 契约：同时读 [V4 调用侧](v4-tools-skills.md) 和 [studio 服务侧](../../services/studio/design/v4-current.md)。

@@ -421,9 +421,7 @@
         el(
           "text",
           { class: "badge", x: 18, y: 22 },
-          node.type === "approval"
-            ? tr("审批", "Approval")
-            : tr("智能体", "Agent"),
+          nodeTypeLabel(node.type),
         ),
       );
       group.appendChild(
@@ -480,12 +478,31 @@
     });
   }
 
-  /** 节点的副标题：审批节点显示说明首行，agent 节点显示绑定的 agent 名。 */
+  /** 节点类型 → 画布徽标文案（V4.33 起有四种节点）。 */
+  function nodeTypeLabel(type) {
+    if (type === "approval") {
+      return tr("审批", "Approval");
+    }
+    if (type === "interact") {
+      return tr("交互", "Interact");
+    }
+    if (type === "dispatcher") {
+      return tr("调度", "Dispatch");
+    }
+    return tr("智能体", "Agent");
+  }
+
+  /** 节点的副标题：审批/交互节点显示说明首行，agent/调度节点显示绑定的 agent 名。 */
   function nodeSubtitle(node) {
     if (node.type === "approval") {
       return node.prompt
         ? node.prompt.split("\n")[0]
         : tr("（未填写审批说明）", "(No approval instructions)");
+    }
+    if (node.type === "interact") {
+      return node.prompt
+        ? node.prompt.split("\n")[0]
+        : tr("（未填写提问）", "(No question yet)");
     }
     const agent = state.agents.find((item) => item.code === node.agentCode);
     return agent
@@ -928,10 +945,8 @@
         if (!state.canWrite) {
           return;
         }
-        const type =
-          button.getAttribute("data-node-type") === "approval"
-            ? "approval"
-            : "agent";
+        const rawType = button.getAttribute("data-node-type");
+        const type = core.NODE_TYPES.includes(rawType) ? rawType : "agent";
         const next = core.cloneModel(state.model);
         // nextNodeId 是纯函数：它不改 model，返回一个不与现有 id 冲突的新 id。
         const id = core.nextNodeId(next, type);
@@ -945,6 +960,9 @@
           requiredApprovals: 1,
           approvalTimeoutSec: 0,
           approvalTimeoutAction: "reject",
+          options: [],
+          allowFreeText: true,
+          rejectTarget: "",
         });
         // 必须用安全的写入（defineProperty），不能用普通赋值：
         // 节点 id 用户可控，可能是 __proto__。
@@ -1299,6 +1317,78 @@
     return true;
   }
 
+  /* ------------------------------------------------------------------
+     V4.33：交互 / 调度节点的检查器辅助
+     ------------------------------------------------------------------ */
+
+  /** 审批节点「驳回打回」的候选：除自己以外的全部节点（空 = 驳回即终止）。 */
+  function rejectTargetOptions(currentId) {
+    return [
+      {
+        value: "",
+        label: tr(
+          "（不设置：驳回即终止本次 run）",
+          "(none: a rejection ends the run)",
+        ),
+      },
+    ].concat(
+      state.model.nodes
+        .filter((item) => item.id !== currentId)
+        .map((item) => ({
+          value: item.id,
+          label: item.label ? `${item.label}（${item.id}）` : item.id,
+        })),
+    );
+  }
+
+  /**
+   * 交互选项 → 文本域内容：每行 ``value|展示文案|说明``（尾部空段省略）。
+   *
+   * 用文本域而不是结构化列表：选项数量少、手写快，撤销/重做与检查器「值改动不
+   * 重建 DOM」的约定也沿用同一套（文本域内容变化不触发重建，光标不丢）。
+   */
+  function formatOptions(options) {
+    return (options || [])
+      .map((option) => {
+        const parts = [
+          option.value || "",
+          option.label || "",
+          option.description || "",
+        ];
+        while (parts.length > 1 && !parts[parts.length - 1]) {
+          parts.pop();
+        }
+        return parts.join("|");
+      })
+      .join("\n");
+  }
+
+  /** 文本域内容 → 交互选项；全空行忽略，缺段补空串。 */
+  function parseOptions(text) {
+    return String(text || "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const parts = line.split("|").map((part) => part.trim());
+        return {
+          value: parts[0] || "",
+          label: parts[1] || "",
+          description: parts[2] || "",
+        };
+      });
+  }
+
+  /** 布尔字段的复选框。 */
+  function checkboxInput(value, onChange) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = value !== false;
+    input.disabled = !state.canWrite;
+    input.addEventListener("change", () => onChange(Boolean(input.checked)));
+    return input;
+  }
+
   /** 节点检查器。 */
   function renderNodeInspector(host, node) {
     const nodeId = node.id;
@@ -1313,6 +1403,14 @@
             {
               value: "approval",
               label: tr("审批", "Approval"),
+            },
+            {
+              value: "interact",
+              label: tr("用户交互", "User interact"),
+            },
+            {
+              value: "dispatcher",
+              label: tr("调度智能体", "Dispatcher"),
             },
           ],
           (value) => {
@@ -1393,6 +1491,70 @@
           ),
         ),
       );
+      host.appendChild(
+        field(
+          "rejectTarget",
+          tr("驳回打回节点", "Reject target"),
+          selectInput(node.rejectTarget || "", rejectTargetOptions(nodeId), (value) =>
+            updateNodeField(nodeId, "rejectTarget", value),
+          ),
+        ),
+      );
+      const rejectHint = document.createElement("span");
+      rejectHint.className = "workflow-inspector-hint";
+      rejectHint.textContent = tr(
+        "选中一个节点：驳回时把驳回意见打回该节点重做（受 maxLoops 限制，默认最多 3 轮）；不选则驳回即终止本次 run。",
+        "Pick a node to send rejected runs back to it with the review comment (bounded by maxLoops, default 3 rounds). Leave empty to end the run on rejection.",
+      );
+      host.appendChild(rejectHint);
+    } else if (node.type === "interact") {
+      // V4.33：用户交互节点——问一句话，给几个选项，也可以让用户自己填。
+      host.appendChild(
+        field(
+          "prompt",
+          tr("提问文案", "Question"),
+          textArea(node.prompt, 4, (value) =>
+            updateNodeField(nodeId, "prompt", value),
+          ),
+        ),
+      );
+      host.appendChild(
+        field(
+          "options",
+          tr(
+            "选项（每行一个：value|展示文案|说明）",
+            "Options (one per line: value|label|description)",
+          ),
+          textArea(formatOptions(node.options), 5, (value) =>
+            updateNodeField(nodeId, "options", parseOptions(value)),
+          ),
+        ),
+      );
+      const optionHint = document.createElement("span");
+      optionHint.className = "workflow-inspector-hint";
+      optionHint.textContent = tr(
+        "第一段 value 是进上游产出的答案（条件边引用 upstream.<输出键> == \"value\"），后两段可省。最多 12 个选项。",
+        "The first field (value) is the answer stored upstream (conditions can compare upstream.<outputKey> == \"value\"); the other two are optional. Up to 12 options.",
+      );
+      host.appendChild(optionHint);
+      host.appendChild(
+        field(
+          "allowFreeText",
+          tr("允许用户自己填写", "Allow free text"),
+          checkboxInput(node.allowFreeText !== false, (checked) =>
+            updateNodeField(nodeId, "allowFreeText", checked),
+          ),
+        ),
+      );
+      host.appendChild(
+        field(
+          "outputKey",
+          tr("输出键", "Output key"),
+          textInput(node.outputKey, (value) =>
+            updateNodeField(nodeId, "outputKey", value),
+          ),
+        ),
+      );
     } else {
       const agentOptions = [
         {
@@ -1468,6 +1630,25 @@
       overrideField.appendChild(overrideHint);
       overrideField.appendChild(overrideError);
       host.appendChild(overrideField);
+      if (node.type === "dispatcher") {
+        // V4.33：调度智能体的可选题策略说明；候选下一步来自它的出边。
+        host.appendChild(
+          field(
+            "prompt",
+            tr("调度说明（可选）", "Dispatch guidance (optional)"),
+            textArea(node.prompt, 4, (value) =>
+              updateNodeField(nodeId, "prompt", value),
+            ),
+          ),
+        );
+        const dispatchHint = document.createElement("span");
+        dispatchHint.className = "workflow-inspector-hint";
+        dispatchHint.textContent = tr(
+          "模型会看到本节点的全部出边目标作为候选下一步，自己选择走哪个节点或结束（END）。调度说明用来写策略，例如「改稿优先交回 write，定稿才交给 format」。",
+          "The model sees every outgoing edge target as a candidate next step and picks one or END. Use the guidance to express policy, e.g. \"send revisions back to write, only hand to format when final\".",
+        );
+        host.appendChild(dispatchHint);
+      }
     }
     host.appendChild(
       actionButton(
@@ -1555,6 +1736,20 @@
           }
           const next = core.cloneModel(state.model);
           next.entry = value;
+          commit(next);
+        }),
+      ),
+    );
+    host.appendChild(
+      field(
+        "maxLoops",
+        tr("环回上限（同一节点最多执行几次）", "Loop limit (max visits per node)"),
+        numberInput(state.model.maxLoops, (value) => {
+          if (!state.canWrite) {
+            return;
+          }
+          const next = core.cloneModel(state.model);
+          next.maxLoops = Math.max(1, Math.floor(Number(value) || 1));
           commit(next);
         }),
       ),

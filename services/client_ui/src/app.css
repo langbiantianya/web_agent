@@ -126,6 +126,13 @@
   .approval.rejected > .hd { background: #3d1c1c; }
   .approval .done-note { font-size: 12px; color: var(--dim); }
 
+  /* 用户交互卡片（V4.33）：在审批卡片外壳上加一排选项按钮。
+     选项按纵向排列，点哪个就提交哪个；允许自由填写时下面还有输入框。 */
+  .approval .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .approval .opts .opt { cursor: pointer; text-align: left; }
+  .approval .opts .opt:hover:not(:disabled) { border-color: var(--accent); }
+  .approval.interaction { border-color: var(--accent); }
+
   .stats { display: flex; gap: 20px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .stats div { font-size: 12px; color: var(--dim); }
   .stats b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }

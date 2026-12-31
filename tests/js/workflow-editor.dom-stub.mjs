@@ -331,6 +331,23 @@ export function createDom({ state, definition = "", lang = "zh-CN" } = {}) {
   paletteApproval.setAttribute("data-node-type", "approval");
   root.appendChild(paletteApproval);
 
+  // V4.33：用户交互节点与调度智能体的调色板按钮。
+  const paletteInteract = new FakeElement("button");
+  paletteInteract.setAttribute(
+    "class",
+    "btn btn-secondary workflow-palette-item",
+  );
+  paletteInteract.setAttribute("data-node-type", "interact");
+  root.appendChild(paletteInteract);
+
+  const paletteDispatcher = new FakeElement("button");
+  paletteDispatcher.setAttribute(
+    "class",
+    "btn btn-secondary workflow-palette-item",
+  );
+  paletteDispatcher.setAttribute("data-node-type", "dispatcher");
+  root.appendChild(paletteDispatcher);
+
   const inspector = new FakeElement("div");
   inspector.setAttribute("id", "workflow-editor-inspector");
   inspector.setAttribute("class", "workflow-editor-inspector");

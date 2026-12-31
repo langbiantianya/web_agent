@@ -55,9 +55,10 @@ class RunApproval(Base):
     decided_at: Mapped[object | None] = mapped_column(DATETIME3, default=None)
 
     __table_args__ = (
-        # 一个 run 里同一个审批节点只会遇到一次（DAG 里节点最多跑一次），
-        # 所以 (run_id, node_id) 唯一。
-        sa.UniqueConstraint("run_id", "node_id", name="uk_run_approval_node"),
+        # V4.33 起**不再**在 (run_id, node_id) 上建唯一约束：驳回可以打回指定
+        # 节点重做（rejectTarget），同一条 run 里同一个审批节点会被走到多次，
+        # 每次都是独立的一轮审批。迁移 0032 把这个旧唯一约束从库里删掉。
+        sa.Index("idx_approval_run", "run_id", "id"),
         # 支撑「查某次 run 的待审批项」与后台巡检
         sa.Index("idx_approval_status", "status", "requested_at"),
     )

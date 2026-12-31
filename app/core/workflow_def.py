@@ -15,8 +15,16 @@ V3 起支持 **DAG + 条件边**：
 3. **入边里混了条件边的汇聚节点**——LangGraph 会等齐所有入边才触发汇聚节点，
    某个上游被条件跳过就会永远等不到。
 
-V3.1 起节点还有两种类型（见 :class:`NodeType`）：``agent``（默认，调模型）与
-``approval``（人工审批，不调模型等人决策）。
+V3.1 起节点有两种类型（见 :class:`NodeType`）：``agent``（默认，调模型）与
+``approval``（人工审批，不调模型等人决策）。V4.33 再加两种：
+
+- ``interact``：用户交互节点。挂起 run，给用户几个选项选或者让其自己填，答案
+  作为该节点的产出进入 ``upstream``；
+- ``dispatcher``：调度智能体。由模型自己判断下一步走哪个节点、或者直接结束。
+
+V4.33 起环不再一概拒绝：**环上只要有回路控制节点**（带 ``rejectTarget`` 的审批
+节点、或调度节点）就放行，由 ``WorkflowDefinition.maxLoops`` 兜底——同一节点在
+一次 run 里最多执行 ``maxLoops`` 次。
 """
 
 from __future__ import annotations
@@ -36,15 +44,22 @@ _VAR_RE = re.compile(r"\{\{\s*([\w-]+(?:\.[\w-]+)*)\s*\}\}")
 
 
 class NodeType(StrEnum):
-    """节点类型（V3.1 起有两种）。
+    """节点类型（V3.1 起两种，V4.33 起四种）。
 
     - ``AGENT``：调一个 Agent 产出文本。**默认值**，老 definition 不用改。
     - ``APPROVAL``：人工审批节点。不调模型，而是等人给决策；决策意见作为它的
-      产出进入 ``upstream``，下游节点照常读。
+      产出进入 ``upstream``，下游节点照常读。配了 ``rejectTarget`` 时，驳回不再
+      终止 run，而是把驳回意见打回该节点重新处理。
+    - ``INTERACT``：用户交互节点（V4.33）。挂起 run，向用户展示若干选项（也可
+      自由填写），回答作为它的产出进入 ``upstream``。
+    - ``DISPATCHER``：调度智能体（V4.33）。调一个 Agent 判断「下一步去哪个节点
+      或结束」，它的出边是候选名单。
     """
 
     AGENT = "agent"
     APPROVAL = "approval"
+    INTERACT = "interact"
+    DISPATCHER = "dispatcher"
 
 
 class AgentOverrides(BaseModel):
@@ -80,6 +95,33 @@ class AgentOverrides(BaseModel):
         return ensure_valid_json_schema(v)
 
 
+class NodeOption(BaseModel):
+    """交互节点的一个可选项（V4.33）。
+
+    ``value`` 是机器可读的答案（进 ``upstream``、被条件边引用），``label`` 是
+    展示给用户的文案（留空时退回 ``value``），``description`` 是选项下方的一行
+    补充说明。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=300)
+
+    @field_validator("value")
+    @classmethod
+    def _value_not_blank(cls, v: str) -> str:
+        """选项 value 不能只有空白：它是进 upstream 的答案，空白等于没选。
+
+        Raises:
+            ValueError: value 全是空白。
+        """
+        if not v.strip():
+            raise ValueError("选项的 value 不能为空")
+        return v
+
+
 class WorkflowNode(BaseModel):
     """一个工作流节点。
 
@@ -106,16 +148,29 @@ class WorkflowNode(BaseModel):
     # 0 表示不超时。超时动作默认驳回归属于 fail-closed。
     approvalTimeoutSec: int = Field(default=0, ge=0, le=30 * 24 * 3600)
     approvalTimeoutAction: str = Field(default="reject", max_length=16)
-    # 仅 agent 节点可用；审批节点不调模型，带覆盖位是配置错误。
+    # --- V4.33：interact 节点 ---
+    # 给用户看的选项（最多 12 个）。用户可以不选、自己填（见 allowFreeText）。
+    options: list[NodeOption] = Field(default_factory=list, max_length=12)
+    # 是否允许用户自己填答案；关掉后必须从 options 里挑一个。
+    allowFreeText: bool = True
+    # --- V4.33：approval 节点 ---
+    # 被驳回时把驳回意见打回哪个节点处理。为空 = 驳回即终止整个 run。
+    rejectTarget: str = Field(default="", max_length=64)
+    # 仅 agent / dispatcher 节点可用；审批与交互节点不调模型，带覆盖位是配置错误。
     agentOverrides: AgentOverrides | None = None
 
     @model_validator(mode="after")
     def _validate_node_shape(self) -> WorkflowNode:
         """按类型校验字段组合。
 
-        - ``agent`` 节点必须有 ``agentCode``——没有它就没法调模型；
+        - ``agent`` / ``dispatcher`` 节点必须有 ``agentCode``——没有它就没法调模型；
         - ``approval`` 节点必须有 ``prompt``（审批人要看什么？）且**不能**有
-          ``agentCode``：两套语义混在一个节点上，出问题时说不清是哪边生效。
+          ``agentCode``：两套语义混在一个节点上，出问题时说不清是哪边生效；
+        - ``interact`` 节点必须有 ``prompt``（问用户什么）、不能绑 Agent；关掉
+          自由输入时必须至少给一个选项；
+        - 专属字段只能出现在对应的类型上（审批会签 / 超时 → approval；
+          options / allowFreeText → interact；rejectTarget → approval）。乱填一律
+          拒绝，而不是保存成功却在运行期被静默忽略。
 
         Raises:
             ValueError: 字段组合不合法。由 pydantic 包装为 ValidationError 上抛。
@@ -125,48 +180,119 @@ class WorkflowNode(BaseModel):
                 f"未知的节点类型 {self.type}；可用："
                 f"{'、'.join(t.value for t in NodeType)}"
             )
-        if self.type == NodeType.AGENT.value:
+        approval_fields_touched = (
+            self.requiredApprovals != 1
+            or self.approvalTimeoutSec != 0
+            or self.approvalTimeoutAction != "reject"
+        )
+        if self.type in {NodeType.AGENT.value, NodeType.DISPATCHER.value}:
             if not self.agentCode:
-                raise ValueError(f"节点 {self.id} 是 agent 类型，必须指定 agentCode")
-            if (
-                self.requiredApprovals != 1
-                or self.approvalTimeoutSec != 0
-                or self.approvalTimeoutAction != "reject"
-            ):
+                raise ValueError(
+                    f"节点 {self.id} 是 {self.type} 类型，必须指定 agentCode"
+                )
+            if approval_fields_touched:
                 raise ValueError(
                     f"节点 {self.id} 不是 approval 类型，不能配置审批会签或超时"
                 )
+            self._reject_foreign_fields(("options", "allowFreeText", "rejectTarget"))
             return self
+        if self.type == NodeType.APPROVAL.value:
+            if not self.prompt:
+                raise ValueError(f"节点 {self.id} 是 approval 类型，必须写 prompt")
+            if self.agentCode:
+                raise ValueError(
+                    f"节点 {self.id} 是 approval 类型，不能同时指定 agentCode"
+                )
+            if self.agentOverrides is not None:
+                raise ValueError(
+                    f"节点 {self.id} 是 approval 类型，不能配置 agentOverrides"
+                )
+            if self.approvalTimeoutAction not in {"reject", "approve"}:
+                raise ValueError(
+                    f"节点 {self.id} 的 approvalTimeoutAction 只支持 reject / approve"
+                )
+            if self.requiredApprovals != 1:
+                # 会签在当前权限模型下**结构上不可达**：投票人只能是被授权会话的
+                # 唯一 owner，而 (approval_id, decided_by) 上有唯一约束——第二个
+                # 审批人不存在。允许配置会签，就是允许保存一条永远凑不齐票、run
+                # 永久停在 waiting 的流程（会话此后每次发消息都会 409）。
+                # 直接拒绝，不再承诺兑现不了的能力。
+                raise ValueError(
+                    f"节点 {self.id} 的 requiredApprovals 只支持 1："
+                    "每条审批只有会话所有者本人可以决策，无法凑齐多人会签"
+                )
+            self._reject_foreign_fields(("options", "allowFreeText"))
+            if self.rejectTarget and self.rejectTarget == self.id:
+                raise ValueError(
+                    f"节点 {self.id} 的 rejectTarget 不能指向自己：驳回会原地打转"
+                )
+            return self
+        # 走到这里只剩 interact。
         if not self.prompt:
-            raise ValueError(f"节点 {self.id} 是 approval 类型，必须写 prompt")
+            raise ValueError(f"节点 {self.id} 是 interact 类型，必须写 prompt")
         if self.agentCode:
             raise ValueError(
-                f"节点 {self.id} 是 approval 类型，不能同时指定 agentCode"
+                f"节点 {self.id} 是 interact 类型，不能同时指定 agentCode"
             )
         if self.agentOverrides is not None:
             raise ValueError(
-                f"节点 {self.id} 是 approval 类型，不能配置 agentOverrides"
+                f"节点 {self.id} 是 interact 类型，不能配置 agentOverrides"
             )
-        if self.approvalTimeoutAction not in {"reject", "approve"}:
+        if approval_fields_touched:
             raise ValueError(
-                f"节点 {self.id} 的 approvalTimeoutAction 只支持 reject / approve"
+                f"节点 {self.id} 不是 approval 类型，不能配置审批会签或超时"
             )
-        if self.requiredApprovals != 1:
-            # 会签在当前权限模型下**结构上不可达**：投票人只能是被授权会话的
-            # 唯一 owner，而 (approval_id, decided_by) 上有唯一约束——第二个
-            # 审批人不存在。允许配置会签，就是允许保存一条永远凑不齐票、run
-            # 永久停在 waiting 的流程（会话此后每次发消息都会 409）。
-            # 直接拒绝，不再承诺兑现不了的能力。
+        self._reject_foreign_fields(("rejectTarget",))
+        if not self.allowFreeText and not self.options:
             raise ValueError(
-                f"节点 {self.id} 的 requiredApprovals 只支持 1："
-                "每条审批只有会话所有者本人可以决策，无法凑齐多人会签"
+                f"节点 {self.id} 关闭了自由输入，至少要配置一个选项"
             )
+        values = [option.value for option in self.options]
+        if len(values) != len(set(values)):
+            raise ValueError(f"节点 {self.id} 的选项 value 有重复")
         return self
+
+    def _reject_foreign_fields(self, names: tuple[str, ...]) -> None:
+        """拒绝当前节点类型不该出现的专属字段。
+
+        Raises:
+            ValueError: 任一字段被填了。
+        """
+        messages = {
+            "options": f"节点 {self.id} 不是 interact 类型，不能配置 options",
+            "allowFreeText": (
+                f"节点 {self.id} 不是 interact 类型，不能关闭 allowFreeText"
+            ),
+            "rejectTarget": (
+                f"节点 {self.id} 不是 approval 类型，不能配置 rejectTarget"
+            ),
+        }
+        for name in names:
+            value = getattr(self, name)
+            # allowFreeText 的默认值是 True，所以「被动过」的判据是它被关掉了。
+            touched = value is not True if name == "allowFreeText" else bool(value)
+            if touched:
+                raise ValueError(messages[name])
 
     @property
     def is_approval(self) -> bool:
         """是否人工审批节点。"""
         return self.type == NodeType.APPROVAL.value
+
+    @property
+    def is_interact(self) -> bool:
+        """是否用户交互节点（V4.33）。"""
+        return self.type == NodeType.INTERACT.value
+
+    @property
+    def is_dispatcher(self) -> bool:
+        """是否调度智能体节点（V4.33）。"""
+        return self.type == NodeType.DISPATCHER.value
+
+    @property
+    def needs_agent(self) -> bool:
+        """该节点是否要绑定并调用一个 Agent（agent 与 dispatcher）。"""
+        return self.type in {NodeType.AGENT.value, NodeType.DISPATCHER.value}
 
     @property
     def key(self) -> str:
@@ -263,6 +389,8 @@ def collect_graph_issues(payload: dict) -> list[GraphIssue]:
     issues.extend(_detect_orphans(normalized))
     issues.extend(_detect_fanin_shape(normalized))
     issues.extend(_detect_outgoing_mixed(normalized))
+    issues.extend(_detect_control_node_edges(normalized))
+    issues.extend(_detect_reject_targets(normalized))
     issues.extend(_detect_condition_problems(normalized))
     issues.extend(_detect_template_problems(normalized))
     return issues
@@ -389,42 +517,91 @@ def _cycle_components(
     return components
 
 
+def _implicit_edges(payload: dict) -> list[tuple[str, str]]:
+    """definition 里没写在 ``edges`` 里、但运行期真实存在的边（V4.33）。
+
+    审批节点配了 ``rejectTarget`` 时，「驳回」这条路就是一条 审批节点 → 目标
+    节点 的边。它不需要用户再手工连一条线（配置 rejectTarget 就够了），但图
+    规则必须看见它：否则环检测要么把这条回路当成不存在的环，要么漏掉真正的环。
+
+    Returns:
+        ``(from, to)`` 列表；只含 ``type=approval`` 且 rejectTarget 非空的节点。
+    """
+    out: list[tuple[str, str]] = []
+    for node in payload.get("nodes") or []:
+        if str(node.get("type") or "agent") != NodeType.APPROVAL.value:
+            continue
+        target = str(node.get("rejectTarget") or "").strip()
+        if target:
+            out.append((str(node.get("id")), target))
+    return out
+
+
+def _loop_control_nodes(payload: dict) -> set[str]:
+    """能合法制造回路的节点 id 集合（V4.33）。
+
+    两种节点可以形成回路，且都有次数上限兜底（``WorkflowDefinition.maxLoops``）：
+
+    - ``dispatcher``：由模型挑下一步，天然是 hub-and-spoke 的回路中心；
+    - 带 ``rejectTarget`` 的 ``approval``：驳回把任务打回上游重做。
+    """
+    control: set[str] = set()
+    for node in payload.get("nodes") or []:
+        node_id = str(node.get("id"))
+        node_type = str(node.get("type") or "agent")
+        if node_type == NodeType.DISPATCHER.value:
+            control.add(node_id)
+        elif node_type == NodeType.APPROVAL.value and str(
+            node.get("rejectTarget") or ""
+        ).strip():
+            control.add(node_id)
+    return control
+
+
 def _detect_cycle(payload: dict) -> list[GraphIssue]:
-    """检测环。
+    """检测**不受控的**环（V4.33 起：经过回路控制节点的环放行）。
 
     拓扑排序必须能覆盖全部节点，否则执行顺序无法确定（还会触发
     ``recursion_limit``）。
 
+    V4.33 起有两种**有意为之**的回路——审批驳回打回（``rejectTarget``）与调度
+    智能体选下一步（``dispatcher``）。它们由 ``maxLoops`` 限制同一节点的执行
+    次数，运行期超限会明确报错并终止，所以是受控的环，保存时不该拒绝。
+
+    判据只有一条：**这个环上有没有回路控制节点**（:func:`_loop_control_nodes`）。
+    纯 agent 节点靠 ``when`` 条件拼出来的环仍然拒绝——它没有任何次数上限兜底，
+    模型只要一直输出对应内容就会无限循环烧 token。
+
     消息与改造前的 ``ValueError`` 文本逐字一致；定位信息（环上的节点与边）
     是 V4.8 新增的，画布靠它把红框画在环上，而不是整张图一起报错。
     """
-    # 节点 id 去重：adj/indeg 是按 id 建键的字典，重复 id 若留在 ids 里会让
-    # len(ids) 虚高，把无环的图误判成有环。改造前这里用的是 {n.id for n in nodes}。
+    # 节点 id 去重：adj 是按 id 建键的字典，重复 id 若留在 ids 里会让
+    # len(ids) 虚高。改造前这里用的是 {n.id for n in nodes}。
     ids = list(dict.fromkeys(str(n.get("id")) for n in payload.get("nodes") or []))
     adj: dict[str, list[str]] = {i: [] for i in ids}
-    indeg: dict[str, int] = {i: 0 for i in ids}
     for edge in payload.get("edges") or []:
         src = _edge_src(edge)
         dst = str(edge.get("to") or "")
         if src in adj and dst in adj:
             adj[src].append(dst)
-            indeg[dst] += 1
-    ready = [i for i in ids if indeg[i] == 0]
-    seen = 0
-    while ready:
-        cur = ready.pop(0)
-        seen += 1
-        for nxt in adj[cur]:
-            indeg[nxt] -= 1
-            if indeg[nxt] == 0:
-                ready.append(nxt)
-    if seen == len(ids):
-        return []
+    # V4.33：驳回打回是隐式边（不在 edges 里），环检测必须看见它。
+    for src, dst in _implicit_edges(payload):
+        if src in adj and dst in adj:
+            adj[src].append(dst)
 
     components = _cycle_components(ids, adj)
+    if not components:
+        return []
+    control = _loop_control_nodes(payload)
+    # 只留下「环上没有任何回路控制节点」的分量——那些才是配置错误。
+    uncontrolled = [
+        component for component in components if not (set(component) & control)
+    ]
+    if not uncontrolled:
+        return []
     component_of = {
         node: index
-        for index, component in enumerate(components)
+        for index, component in enumerate(uncontrolled)
         for node in component
     }
     node_ids = tuple(sorted(component_of))
@@ -567,6 +744,96 @@ def _detect_outgoing_mixed(payload: dict) -> list[GraphIssue]:
                     message=(
                         f"节点 {node_id} 的出边里条件边与无条件边混用："
                         f"请统一成「全无条件（并行）」或「全条件（分支）」。"
+                    ),
+                    node_ids=(node_id,),
+                )
+            )
+    return issues
+
+
+def _detect_control_node_edges(payload: dict) -> list[GraphIssue]:
+    """调度节点的出边形状（V4.33）。
+
+    调度节点「下一步去哪儿」由模型决定，它的出边只是**候选名单**：
+
+    - 一条出边都没有 → 这个节点只会结束流程，当作配置错误拦下；
+    - 出边上写 ``when`` → 与「模型自己判断」语义打架（条件成立也没用，轮到
+      谁走是模型说了算），提示改成无条件出边。
+    """
+    nodes = payload.get("nodes") or []
+    ids = {str(n.get("id")) for n in nodes}
+    outgoing: dict[str, list[dict]] = {}
+    for edge in payload.get("edges") or []:
+        outgoing.setdefault(_edge_src(edge), []).append(edge)
+    issues: list[GraphIssue] = []
+    for node in nodes:
+        if str(node.get("type") or "agent") != NodeType.DISPATCHER.value:
+            continue
+        node_id = str(node.get("id"))
+        edges = [
+            edge
+            for edge in outgoing.get(node_id, [])
+            if str(edge.get("to") or "") in ids
+        ]
+        if not edges:
+            issues.append(
+                GraphIssue(
+                    message=(
+                        f"调度节点 {node_id} 至少要有一条出边作为候选下一步："
+                        f"把模型可能派活给的节点都连出去，否则它只能结束流程。"
+                    ),
+                    node_ids=(node_id,),
+                )
+            )
+            continue
+        bad = [edge for edge in edges if edge.get("when")]
+        if bad:
+            issues.append(
+                GraphIssue(
+                    message=(
+                        f"调度节点 {node_id} 的出边不能写 when：下一步由模型自己判断，"
+                        f"请把所有候选节点连成无条件出边。"
+                    ),
+                    node_ids=(node_id,),
+                    edge_refs=tuple(
+                        f"{node_id}->{edge.get('to')}" for edge in bad
+                    ),
+                )
+            )
+    return issues
+
+
+def _detect_reject_targets(payload: dict) -> list[GraphIssue]:
+    """审批节点 ``rejectTarget`` 的引用校验（V4.33）。
+
+    指向不存在的节点等于驳回时找不到该回哪儿；指向自己则是原地打转。两条都
+    在保存时拦下，而不是等到真有人点了「驳回」才炸。
+    """
+    ids = {str(n.get("id")) for n in payload.get("nodes") or []}
+    issues: list[GraphIssue] = []
+    for node in payload.get("nodes") or []:
+        if str(node.get("type") or "") != NodeType.APPROVAL.value:
+            continue
+        node_id = str(node.get("id"))
+        target = str(node.get("rejectTarget") or "").strip()
+        if not target:
+            continue
+        if target == node_id:
+            issues.append(
+                GraphIssue(
+                    message=(
+                        f"节点 {node_id} 的 rejectTarget 不能指向自己："
+                        f"驳回会原地打转"
+                    ),
+                    node_ids=(node_id,),
+                )
+            )
+        elif target not in ids:
+            issues.append(
+                GraphIssue(
+                    message=(
+                        f"节点 {node_id} 的 rejectTarget 指向不存在的节点："
+                        f"{target}"
                     ),
                     node_ids=(node_id,),
                 )
@@ -721,6 +988,9 @@ class WorkflowDefinition(BaseModel):
     inputTemplate: str = Field(
         default="用户问题：{{user_input}}\n上游产出：{{upstream}}"
     )
+    # V4.33：环回上限。同一节点在一次 run 里最多执行几次——驳回打回重做、调度
+    # 智能体来回派活都靠它兜底。超限时 run 以 error 终止并说明卡在哪个节点。
+    maxLoops: int = Field(default=3, ge=1, le=20)
 
     @field_validator("nodes")
     @classmethod
@@ -810,6 +1080,12 @@ class WorkflowDefinition(BaseModel):
                 if indeg[nxt] == 0:
                     ready.append(nxt)
                     ready.sort(key=declared.get)
+        # V4.33：图里允许受控的回路（驳回打回 / 调度派活），此时 Kahn 排不进环上
+        # 的节点。把剩下的按声明顺序补在末尾，保证返回值覆盖全部节点——它只用于
+        # 日志与「最坏会经过哪些节点」的估算，不需要是同一条真实执行路径。
+        if len(out) < len(self.nodes):
+            placed = {node.id for node in out}
+            out.extend(node for node in self.nodes if node.id not in placed)
         return out
 
     def topo_order(self) -> list[WorkflowNode]:

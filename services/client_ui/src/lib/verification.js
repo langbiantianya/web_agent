@@ -12,6 +12,8 @@ const S = {
   pendingText: 0, nodeEls: new Map(), lastSeqSeen: 0,
   // 审批卡片（V3.1）：同一时刻只有一张待决策的卡片
   approvalEl: null,
+  // 用户交互卡片（V4.33）：同一时刻只有一张待回答的卡片
+  interactEl: null,
 };
 
 // 卸载清理：EventSource、重连定时器与键盘监听都挂在这个页面实例上。组件卸载后
@@ -394,6 +396,110 @@ function settleApprovalByNode(node, approved, comment) {
   if (el) settleApproval(el, approved, comment);
 }
 
+// ------------------------------------------------------------ 用户交互（V4.33）
+
+/** 渲染用户交互卡片：一句提问 + 若干选项按钮 + （可选）自定义输入框。
+
+    与审批卡片同构（同一个 ``.approval`` 外壳样式），卡片插在对话流末尾：
+    流程挂在哪就画在哪。回答走 ``POST /api/runs/{id}/interaction``——服务端
+    事实，本地自说自话会出现「页面显示已答、其实 run 还在等」。
+
+    同一个节点只保留一张卡：断线重连会把 ``interact_required`` 回放一遍。
+ */
+function showInteraction(node, prompt, options, allowFreeText) {
+  const chat = $('chat');
+  if (chat.querySelector('.muted')) chat.innerHTML = '';
+  if (S.interactEl && S.interactEl.dataset.node === node) return S.interactEl;
+
+  const el = document.createElement('div');
+  el.className = 'approval interaction';
+  el.dataset.node = node;
+  el.innerHTML =
+    `<div class="hd"><span class="nm">需要你的选择 · ${node}</span>` +
+    `<span class="tag warn">等待回答</span></div>` +
+    `<div class="bd"><div class="prompt"></div>` +
+    `<div class="opts"></div>` +
+    `<div class="acts"><input type="text" class="it-text" placeholder="也可以自己填一段话">` +
+    `<button class="primary it-send">提交</button></div></div>`;
+  el.querySelector('.prompt').textContent = prompt || '（该节点没有写提问）';
+  const opts = el.querySelector('.opts');
+  const list = Array.isArray(options) ? options : [];
+  list.forEach(opt => {
+    if (!opt || opt.value === undefined || opt.value === null) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'opt';
+    btn.dataset.value = String(opt.value);
+    btn.textContent = opt.label || opt.value;
+    if (opt.description) btn.title = opt.description;
+    btn.onclick = () => submitInteraction(el, String(opt.value), opt.label || String(opt.value));
+    opts.appendChild(btn);
+  });
+  if (!list.length) opts.remove();
+  const acts = el.querySelector('.acts');
+  if (allowFreeText === false && acts) acts.remove();
+  chat.appendChild(el);
+  chat.scrollTop = chat.scrollHeight;
+  S.interactEl = el;
+
+  const input = el.querySelector('.it-text');
+  const send = el.querySelector('.it-send');
+  if (input && send) {
+    send.onclick = () => submitInteraction(el, input.value.trim(), '');
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') submitInteraction(el, input.value.trim(), '');
+    });
+  }
+  return el;
+}
+
+/** 提交交互回答：走接口，成功后就地结算卡片。 */
+async function submitInteraction(el, value, label) {
+  if (!S.runId) return fail('还没有 run');
+  const text = String(value || '').trim();
+  if (!text) {
+    banner('请选择一个选项，或自己填一段话', 'warn');
+    return;
+  }
+  el.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    const r = await api(`/api/runs/${S.runId}/interaction`, 'POST', { value: text, label: label || '' });
+    settleInteraction(el, r.value || text, r.label || label || text);
+    banner('回答已提交，流程继续往下跑', 'ok');
+  } catch (e) {
+    // 失败就把按钮放开：人还能再试（比如刚在另一个窗口答过了，服务端会返回 409）
+    el.querySelectorAll('button').forEach(b => { b.disabled = false; });
+    fail(e);
+  }
+}
+
+/** 把交互卡片就地变成「已回答」（幂等：本地提交与服务端事件两处都会调）。 */
+function settleInteraction(el, value, label) {
+  if (!el) return;
+  el.classList.add('settled');
+  const tag = el.querySelector('.hd .tag');
+  if (tag) { tag.textContent = '已回答'; tag.className = 'tag ok'; }
+  const opts = el.querySelector('.opts');
+  if (opts) opts.remove();
+  const acts = el.querySelector('.acts');
+  if (acts) acts.remove();
+  let note = el.querySelector('.done-note');
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'done-note';
+    el.querySelector('.bd').appendChild(note);
+  }
+  note.textContent = label && label !== value
+    ? `你的回答：${label}（${value}）`
+    : `你的回答：${value}`;
+}
+
+/** 按节点结算交互卡片（服务端 interact_answered 事件回来时用）。 */
+function settleInteractionByNode(node, value, label) {
+  const el = document.querySelector(`.approval.interaction[data-node="${node}"]`);
+  if (el) settleInteraction(el, value, label || value);
+}
+
 function handle(ev, seq, data) {
   switch (ev) {
     case 'node_start':
@@ -434,7 +540,22 @@ function handle(ev, seq, data) {
       break;
     case 'rejected':
       settleApprovalByNode(data.node, false, data.comment);
-      banner('审批被驳回，本次 run 终止', 'warn');
+      banner(
+        data.rejectTarget
+          ? `审批被驳回，已打回节点「${data.rejectTarget}」重新处理`
+          : '审批被驳回，本次 run 终止',
+        'warn'
+      );
+      break;
+    case 'interact_required':
+      // 用户交互节点（V4.33）：run 挂着等你选一个选项或自己填，回答后同一条流继续
+      showInteraction(data.node, data.prompt, data.options, data.allowFreeText !== false);
+      setState('waiting');
+      banner('流程在等你回答一个问题：选一个选项，或自己填一段话', 'warn');
+      break;
+    case 'interact_answered':
+      settleInteractionByNode(data.node, data.value || '', data.label || '');
+      banner('回答已收到，流程继续', 'ok');
       break;
     case 'error':
       banner('服务端错误：' + (data.message || JSON.stringify(data)), 'warn');
@@ -497,6 +618,7 @@ async function connect() {
   // approval_* 也要订阅：审批是「人要做决定」的时刻，卡片靠这些事件亮起/结算
   for (const ev of ['node_start', 'node_end', 'token', 'reasoning', 'tool_call',
                     'tool_result', 'approval_required', 'approved', 'rejected',
+                    'interact_required', 'interact_answered',
                     'error', 'done', 'ticket_expired']) {
     es.addEventListener(ev, e => {
       let data = {};
@@ -537,7 +659,7 @@ async function newConversation() {
   $('convInfo').innerHTML = `session_id <code>${conv.session_id.slice(0, 12)}…</code><br>workflow_id ${conv.workflow_id}`;
   $('chat').innerHTML = '<div class="muted">会话已就绪，发送一条消息开始。</div>';
   S.nodeEls.clear();
-  S.approvalEl = null;
+  S.approvalEl = null; S.interactEl = null;
   banner('会话已创建 #' + conv.id, 'ok');
   await loadConversationList();
 }
@@ -551,7 +673,7 @@ async function send() {
   S.lastSeq = 0; S.lastSeqSeen = 0; S.count = 0; S.tokens = 0; S.nodes = 0;
   S.reconn = 0; S.seqOk = true; S.nodeEls.clear(); S.testMode = $('autoTest').checked;
   S.finished = false; autoFired = false;
-  S.approvalEl = null;
+  S.approvalEl = null; S.interactEl = null;
   addMsg('我', text, 'user');
   $('input').value = '';
 
@@ -593,7 +715,7 @@ async function pollRun() {
     if (run.status === 'waiting' && !announcedWaiting) {
       announcedWaiting = true;
       setState('waiting');
-      banner(`run #${run.id} 挂在审批节点「${run.current_node || '?'}」上，等人决策`, 'warn');
+      banner(`run #${run.id} 挂在节点「${run.current_node || '?'}」上，等人处理（审批 / 回答）`, 'warn');
     }
     await new Promise(r => setTimeout(r, 500));
   }
@@ -639,9 +761,10 @@ async function restore() {
     banner(`发现进行中的 run #${active.run_id}（node=${active.current_node}），重新订阅并回放`, 'ok');
     await connect();
     pollRun();
-    // 刷新页面不能让审批丢失：run 还挂着等决策，事件流里未必重放过
-    // approval_required，所以直接问服务端要一次待审批项。
+    // 刷新页面不能让审批 / 提问丢失：run 还挂着等人，事件流里未必重放过
+    // approval_required / interact_required，所以直接问服务端要一次待办。
     await loadPendingApproval(active.run_id);
+    await loadPendingInteraction(active.run_id);
   } else {
     banner('没有进行中的 run，会话历史已刷新', 'ok');
     enableRun(false);
@@ -658,8 +781,18 @@ async function loadPendingApproval(runId) {
   let a;
   try { a = await api(`/api/runs/${runId}/approval`); } catch { return; }
   if (!a) return;
-  S.approvalEl = null;
+  S.approvalEl = null; S.interactEl = null;
   showApproval(a.node_id, a.prompt);
+  setState('waiting');
+}
+
+/** 问服务端要当前 run 的待回答交互项；有就把卡片补上（V4.33）。 */
+async function loadPendingInteraction(runId) {
+  let q;
+  try { q = await api(`/api/runs/${runId}/interaction`); } catch { return; }
+  if (!q) return;
+  S.interactEl = null;
+  showInteraction(q.node_id, q.prompt, q.options, q.allow_free_text !== false);
   setState('waiting');
 }
 

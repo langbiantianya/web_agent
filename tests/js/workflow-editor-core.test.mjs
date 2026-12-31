@@ -376,3 +376,112 @@ test("L5 撤销栈丢弃的是最旧的记录", () => {
   assert.equal(stack.canUndo(), false);
   assert.equal(ids(stack.undo()), "n1");
 });
+
+/* ---------------------------------------------------------------- V4.33 */
+
+test("V4.33 toDefinition 保留 interact 选项、rejectTarget、agentOverrides 与 maxLoops", () => {
+  const model = core.toModel({
+    entry: "ask",
+    maxLoops: 5,
+    nodes: [
+      {
+        id: "ask",
+        type: "interact",
+        prompt: "选一个",
+        options: [{ value: "a", label: "A", description: "第一项" }],
+        allowFreeText: false,
+      },
+      {
+        id: "gate",
+        type: "approval",
+        prompt: "批？",
+        rejectTarget: "ask",
+      },
+      {
+        id: "w",
+        type: "agent",
+        agentCode: "p",
+        agentOverrides: { systemPrompt: "只写一句" },
+      },
+      { id: "d", type: "dispatcher", agentCode: "p", prompt: "先写再审" },
+    ],
+    edges: [],
+  });
+  assert.equal(model.maxLoops, 5);
+  assert.deepEqual(model.nodes[0].options, [
+    { value: "a", label: "A", description: "第一项" },
+  ]);
+  assert.equal(model.nodes[0].allowFreeText, false);
+  assert.equal(model.nodes[1].rejectTarget, "ask");
+  assert.equal(model.nodes[2].type, "agent");
+  assert.equal(model.nodes[3].type, "dispatcher");
+  assert.deepEqual(model.nodes[2].agentOverrides, { systemPrompt: "只写一句" });
+
+  const back = core.toDefinition(model);
+  assert.equal(back.maxLoops, 5);
+  assert.equal(back.nodes[0].type, "interact");
+  assert.deepEqual(back.nodes[0].options, [
+    { value: "a", label: "A", description: "第一项" },
+  ]);
+  assert.equal(back.nodes[0].allowFreeText, false);
+  assert.equal(back.nodes[1].rejectTarget, "ask");
+  assert.deepEqual(back.nodes[2].agentOverrides, { systemPrompt: "只写一句" });
+  assert.equal(back.nodes[3].type, "dispatcher");
+  assert.equal(back.nodes[3].prompt, "先写再审");
+  // 没写 agentOverrides 的节点不凭空多出该字段。
+  assert.equal("agentOverrides" in back.nodes[1], false);
+});
+
+test("V4.33 默认值：老 definition 没有新字段时取安全缺省", () => {
+  const model = core.toModel({
+    nodes: [{ id: "a", type: "agent", agentCode: "p" }],
+    edges: [],
+  });
+  assert.equal(model.maxLoops, 3);
+  assert.deepEqual(model.nodes[0].options, []);
+  assert.equal(model.nodes[0].allowFreeText, true);
+  assert.equal(model.nodes[0].rejectTarget, "");
+});
+
+test("V4.33 nextNodeId 给 interact / dispatcher 生成各自前缀", () => {
+  const model = core.toModel({
+    nodes: [{ id: "step1", type: "agent", agentCode: "p" }],
+    edges: [],
+  });
+  assert.equal(core.nextNodeId(model, "interact"), "interact1");
+  assert.equal(core.nextNodeId(model, "dispatcher"), "dispatch1");
+});
+
+test("V4.33 setNodeType 在四种类型之间清掉不属于新类型的字段", () => {
+  const model = core.toModel({
+    nodes: [
+      {
+        id: "a",
+        type: "agent",
+        agentCode: "p",
+        prompt: "旧说明",
+        options: [{ value: "x", label: "X", description: "" }],
+        allowFreeText: false,
+        rejectTarget: "b",
+      },
+      { id: "b", type: "agent", agentCode: "p" },
+    ],
+    edges: [],
+  });
+  // agent → interact：清掉 agentCode / rejectTarget，选项保留、自由输入复位。
+  const asInteract = core.setNodeType(model, "a", "interact");
+  assert.equal(asInteract.nodes[0].type, "interact");
+  assert.equal(asInteract.nodes[0].agentCode, "");
+  assert.equal(asInteract.nodes[0].rejectTarget, "");
+  assert.equal(asInteract.nodes[0].allowFreeText, true);
+  // interact → dispatcher：prompt 对交互是提问、对调度是说明，切类型后清掉。
+  const asDispatcher = core.setNodeType(asInteract, "a", "dispatcher");
+  assert.equal(asDispatcher.nodes[0].type, "dispatcher");
+  assert.equal(asDispatcher.nodes[0].prompt, "");
+  assert.deepEqual(asDispatcher.nodes[0].options, []);
+  // dispatcher → approval：清掉 agentCode 与覆盖。
+  const asApproval = core.setNodeType(asDispatcher, "a", "approval");
+  assert.equal(asApproval.nodes[0].type, "approval");
+  assert.equal(asApproval.nodes[0].agentCode, "");
+  assert.equal("agentOverrides" in asApproval.nodes[0], false);
+});

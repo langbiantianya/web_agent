@@ -45,6 +45,20 @@ V1 的编排是一个手写循环：``for node in definition.linear_order()``。
   :func:`_make_router` 里逐条求值。
 - **状态合并器**：并行分支的多个节点会在同一超步返回增量，
   :class:`RunState` 上的 reducer 是硬性要求，缺了会静默丢产出。
+
+## V4.33：三种新节点能力都落在这里与 workflow_def 里
+
+- **interact（用户交互）**：与审批同构——``interrupt()`` 挂起、等人回答、
+  恢复后把答案写进 ``upstream``；
+- **approval.rejectTarget（驳回打回）**：驳回不再一律抛 ``RunRejected``，而是
+  把意见写进 ``upstream``、置一个路由信号（``decisions``），由
+  :func:`_make_approval_router` 送回指定节点；
+- **dispatcher（调度智能体）**：LLM 输出 ``{"next": "<节点|END>"}`` 的 JSON，
+  :func:`_make_dispatch_router` 按它选下一站。
+
+后两者形成**受控的环**：每次节点执行都记一次 ``visits``，超过
+``definition.maxLoops`` 抛 :class:`LoopLimitExceeded`（而不是等 LangGraph 的
+recursion_limit 抛一个没头没尾的错误）。
 """
 
 from __future__ import annotations
@@ -57,7 +71,7 @@ from langgraph.types import interrupt
 
 from app.core.errors import RunCancelled
 from app.core.expr import evaluate
-from app.core.workflow_def import WorkflowDefinition, WorkflowNode
+from app.core.workflow_def import AgentOverrides, WorkflowDefinition, WorkflowNode
 from app.models.enums import EventType
 
 logger = logging.getLogger(__name__)
@@ -117,6 +131,12 @@ class RunState(TypedDict):
     upstream: Annotated[dict[str, Any], _merge_upstream]
     upstream_json: Annotated[dict[str, Any], _merge_upstream]
     usage: Annotated[dict[str, int], _merge_usage]
+    # V4.33：每个节点被执行的次数，环比 maxLoops 用（reducer 与 usage 同为
+    # 「逐 key 相加」）。
+    visits: Annotated[dict[str, int], _merge_usage]
+    # V4.33：回路控制节点留下的路由信号——审批节点记 approved / rejected，
+    # :func:`_make_approval_router` 据此决定走常规出边还是打回 rejectTarget。
+    decisions: Annotated[dict[str, str], _merge_upstream]
 
 
 class NodeOps(Protocol):
@@ -162,6 +182,12 @@ class NodeOps(Protocol):
         """给审批节点收尾：写 run_step 的终态。"""
         ...
 
+    async def finish_interact_step(
+        self, run_id: int, node_id: str, value: str, label: str, answered_by: str
+    ) -> None:
+        """给交互节点收尾：写 run_step 的终态与用户的回答（V4.33）。"""
+        ...
+
 
 class RunRejected(Exception):
     """审批被驳回——本次 run 就此终止。
@@ -175,6 +201,25 @@ class RunRejected(Exception):
         """记下驳回意见，它会成为 run 的 error_msg。"""
         super().__init__(comment or "审批被驳回")
         self.comment = comment
+
+
+class LoopLimitExceeded(Exception):
+    """同一节点执行次数超过 ``maxLoops``（V4.33）。
+
+    受控的环（驳回打回、调度派活）靠它兜底：没有这条上限，评审一直驳回、
+    调度一直派活就会无限循环烧 token。消息里点名是哪个节点、跑了几次、上限多少，
+    编排器把它写成 run 的 error_msg。
+    """
+
+    def __init__(self, node_id: str, count: int, max_loops: int) -> None:
+        """记下卡在哪个节点、这是第几次、上限是多少。"""
+        super().__init__(
+            f"节点 {node_id} 已执行 {count} 次，超过上限 maxLoops={max_loops}："
+            f"驳回或调度把它带回过多次，已终止本次 run"
+        )
+        self.node_id = node_id
+        self.count = count
+        self.max_loops = max_loops
 
 
 class NodeRunner:
@@ -278,6 +323,7 @@ class NodeRunner:
             "upstream": {output_key: result.text},
             "upstream_json": structured,
             "usage": dict(result.usage),
+            "visits": {node.id: 1},
         }
 
     async def execute_approval(self, node: WorkflowNode, state: RunState) -> dict:
@@ -302,6 +348,14 @@ class NodeRunner:
         ``approval_required`` 事件因此由编排器在收到 ``__interrupt__`` 时发，而不是
         在这里——在这里发会被执行两遍。
 
+        ## V4.33：驳回可以打回指定节点（``rejectTarget``）
+
+        没有 ``rejectTarget`` 时驳回仍然抛 :class:`RunRejected` 终止 run（老行为）。
+        配了 ``rejectTarget`` 时驳回**不终止**：驳回意见写进 ``upstream``（下游
+        重做时从 ``{{upstream}}`` 读得到），``decisions`` 里记一笔 rejected，
+        由 :func:`_make_approval_router` 把图送回目标节点。次数由
+        ``maxLoops`` 兜底（见 :meth:`_check_visits`）。
+
         Args:
             node: 审批节点（``type=approval``）。
             state: 图状态；审批节点不读它。
@@ -310,21 +364,25 @@ class NodeRunner:
             状态增量：审批意见进入 ``upstream``，并作为上下文里的一条备注。
 
         Raises:
-            RunRejected: 审批被驳回——本次 run 就此终止。
+            RunRejected: 驳回了且没配 ``rejectTarget``——本次 run 就此终止。
         """
         decision = interrupt(
             {
+                "kind": "approval",
                 "node": node.id,
                 "prompt": node.prompt,
                 "requiredApprovals": node.requiredApprovals,
                 "approvalTimeoutSec": node.approvalTimeoutSec,
                 "approvalTimeoutAction": node.approvalTimeoutAction,
+                "rejectTarget": node.rejectTarget or "",
             }
         )
 
         approved = bool((decision or {}).get("approved"))
         comment = str((decision or {}).get("comment") or "")
         decided_by = str((decision or {}).get("decidedBy") or "")
+        output_key = node.outputKey or node.id
+        visits = {"visits": {node.id: 1}}
 
         await self.ops.finish_approval_step(
             self.run_id, node.id, approved, comment or ("已通过" if approved else "已驳回")
@@ -334,9 +392,29 @@ class NodeRunner:
             await self.hub.emit(
                 self.run_id,
                 EventType.REJECTED,
-                {"node": node.id, "comment": comment, "decidedBy": decided_by},
+                {
+                    "node": node.id,
+                    "comment": comment,
+                    "decidedBy": decided_by,
+                    "rejectTarget": node.rejectTarget or "",
+                },
             )
-            raise RunRejected(comment)
+            if not node.rejectTarget:
+                raise RunRejected(comment)
+            # 驳回打回：run 不终止，图沿 rejectTarget 这条隐式回边继续走。
+            text = comment or "已驳回"
+            note = f"【审批驳回】{text}"
+            await self.ops.persist_message(
+                self.run_id, self.conversation_id, node.id, note
+            )
+            return {
+                "context": [{"role": "assistant", "content": note}],
+                "upstream": {output_key: f"驳回意见：{text}"},
+                "upstream_json": {},
+                "usage": {},
+                "decisions": {node.id: "rejected"},
+                **visits,
+            }
 
         text = comment or "已通过"
         await self.hub.emit(
@@ -348,21 +426,217 @@ class NodeRunner:
             self.run_id, self.conversation_id, node.id, f"【审批意见】{text}"
         )
 
-        output_key = node.outputKey or node.id
         return {
             "context": [{"role": "assistant", "content": f"【审批意见】{text}"}],
             "upstream": {output_key: text},
             "upstream_json": {},
             "usage": {},
+            "decisions": {node.id: "approved"},
+            **visits,
         }
+
+    async def execute_interact(self, node: WorkflowNode, state: RunState) -> dict:
+        """执行一个**用户交互**节点：给几个选项让用户选或自己填（V4.33）。
+
+        与审批节点同构：``interrupt()`` 之前不能有副作用（恢复时会被重跑），
+        事件与落库都放在之后。载荷里的 ``kind="interact"`` 让编排器知道这是
+        「等你回答」而不是「等你审批」，并把选项一起发给前端。
+
+        Args:
+            node: 交互节点（``type=interact``）。
+            state: 图状态；交互节点不读它。
+
+        Returns:
+            状态增量：用户答案进 ``upstream``（给人看的文本）与 ``upstream_json``
+            （``{value,label,freeText}`` 结构化结果）。
+
+        Raises:
+            ValueError: 回答为空——接口层已经挡住，走到这里说明恢复载荷不对。
+        """
+        answer = interrupt(
+            {
+                "kind": "interact",
+                "node": node.id,
+                "prompt": node.prompt,
+                "options": [option.model_dump() for option in node.options],
+                "allowFreeText": bool(node.allowFreeText),
+            }
+        )
+        payload = answer or {}
+        value = str(payload.get("value") or "").strip()
+        if not value:
+            raise ValueError(f"交互节点 {node.id} 没有收到有效回答")
+        label = str(payload.get("label") or "").strip() or value
+        free_text = bool(payload.get("freeText"))
+        answered_by = str(payload.get("answeredBy") or "")
+
+        await self.ops.finish_interact_step(
+            self.run_id, node.id, value, label, answered_by
+        )
+
+        if free_text:
+            text = value
+            note = f"【用户回答】{text}"
+        else:
+            text = label
+            note = (
+                f"【用户选择】{label}（{value}）"
+                if label != value
+                else f"【用户选择】{label}"
+            )
+        await self.hub.emit(
+            self.run_id,
+            EventType.INTERACT_ANSWERED,
+            {
+                "node": node.id,
+                "value": value,
+                "label": label,
+                "freeText": free_text,
+                "answeredBy": answered_by,
+            },
+        )
+        await self.ops.persist_message(
+            self.run_id, self.conversation_id, node.id, note
+        )
+
+        output_key = node.outputKey or node.id
+        return {
+            "context": [{"role": "assistant", "content": note}],
+            "upstream": {output_key: text},
+            "upstream_json": {
+                output_key: {
+                    "value": value,
+                    "label": label,
+                    "freeText": free_text,
+                }
+            },
+            "usage": {},
+            "visits": {node.id: 1},
+        }
+
+    async def execute_dispatcher(self, node: WorkflowNode, state: RunState) -> dict:
+        """执行一个**调度**节点：让模型自己挑下一步去哪个节点或结束（V4.33）。
+
+        调度节点和 agent 节点走同一条 LLM 调用路径（带工具、技能、重试），区别
+        在两侧：
+
+        - 进去之前：把「候选节点名单 + 必须输出 JSON」的指令合成节点级覆盖
+          （``agentOverrides``），走既有的 response_format 机制——模型输出不合
+          Schema 会被当成格式错误重试，而不是把一句散文当成路由结果；
+        - 出来之后：把 ``next`` 写进 ``upstream_json``，由
+          :func:`_make_dispatch_router` 读出并决定走哪条出边。
+
+        Args:
+            node: 调度节点（``type=dispatcher``）。
+            state: 图状态。
+
+        Returns:
+            状态增量：调度结论进 ``upstream`` / ``upstream_json``，并写入上下文。
+
+        Raises:
+            ValueError: 模型给出的 ``next`` 不在候选名单里（Schema 的 enum 已经
+                挡住，这里是兜底）。
+        """
+        agent = self.agents[node.agentCode]
+        await self.hub.emit(
+            self.run_id,
+            EventType.NODE_START,
+            {"node": node.id, "agentCode": node.agentCode, "model": agent.model},
+        )
+        await self.ops.set_current_node(self.run_id, node.id)
+
+        rendered = self.definition.render_input(
+            self.user_input,
+            state["upstream"],
+            state.get("upstream_json") or {},
+        )
+        result = await self.ops.run_with_retry(
+            run_id=self.run_id,
+            node=with_dispatcher_overrides(node, self.definition),
+            agent=agent,
+            context=state["context"],
+            rendered_input=rendered,
+            user_input=self.user_input,
+        )
+
+        candidates = [
+            edge.to for edge in self.definition.edges if edge.from_ == node.id
+        ]
+        raw = getattr(result, "json_value", None)
+        decision = raw if isinstance(raw, dict) else {}
+        nxt = str(decision.get("next") or "").strip()
+        reason = str(decision.get("reason") or "").strip()
+        if nxt.upper() == "END":
+            nxt = "END"
+        elif nxt not in candidates:
+            raise ValueError(
+                f"调度节点 {node.id} 给出的下一步 {nxt!r} 不在候选名单里："
+                f"{'、'.join(candidates)}（或 END）"
+            )
+
+        output_key = node.outputKey or node.id
+        if nxt == "END":
+            text = f"结束流程（{reason}）" if reason else "结束流程"
+        else:
+            label = self._node_label(nxt)
+            text = f"下一步 → {label}（{nxt}）"
+            if reason:
+                text += f"；理由：{reason}"
+
+        await self.hub.emit(
+            self.run_id,
+            EventType.NODE_END,
+            {
+                "node": node.id,
+                "outputKey": output_key,
+                "agentCode": node.agentCode,
+                "next": nxt,
+            },
+        )
+        await self.ops.persist_message(
+            self.run_id, self.conversation_id, node.agentCode, text
+        )
+        return {
+            "context": [{"role": "assistant", "content": text}],
+            "upstream": {output_key: text},
+            "upstream_json": {output_key: {"next": nxt, "reason": reason}},
+            "usage": dict(result.usage),
+            "visits": {node.id: 1},
+        }
+
+    def _node_label(self, node_id: str) -> str:
+        """取节点展示名（label 为空时退回 id），只用于拼给用户看的调度说明。"""
+        for item in self.definition.nodes:
+            if item.id == node_id:
+                return item.label or item.id
+        return node_id
+
+    def _check_visits(self, node: WorkflowNode, state: RunState) -> None:
+        """检查该节点这一次访问是否超过 ``maxLoops``（V4.33）。
+
+        在节点函数的**最开头**调用：此时 ``state["visits"]`` 还没算上这一次。
+        对 interrupt 节点来说这段代码在恢复时会被重跑一遍，但检查是纯的（不写
+        状态），重跑结果相同，不会重复计数。
+
+        Raises:
+            LoopLimitExceeded: 本次访问会超过 ``definition.maxLoops``。
+        """
+        count = int((state.get("visits") or {}).get(node.id, 0)) + 1
+        if count > self.definition.maxLoops:
+            raise LoopLimitExceeded(node.id, count, self.definition.maxLoops)
 
     def make_node_fn(self, node: WorkflowNode):
         """为一个 workflow 节点生成 LangGraph 节点函数（闭包绑住 ``node``）。"""
 
         async def _run(state: RunState) -> dict:
             """LangGraph 调用的入口，按节点类型分派。"""
+            self._check_visits(node, state)
             if node.is_approval:
                 return await self.execute_approval(node, state)
+            if node.is_interact:
+                return await self.execute_interact(node, state)
+            if node.is_dispatcher:
+                return await self.execute_dispatcher(node, state)
             return await self.execute_node(node, state)
 
         _run.__name__ = f"node_{node.id}"
@@ -409,7 +683,25 @@ def build_run_graph(
         outgoing[e.from_].append(e)
 
     for node_id, edges in outgoing.items():
-        if not edges:
+        node = definition.node_by_id(node_id)
+        if node.is_dispatcher:
+            # V4.33：调度节点——下一步由模型自己挑，出边只是候选名单。
+            targets = [e.to for e in edges]
+            builder.add_conditional_edges(
+                node_id,
+                _make_dispatch_router(node),
+                [*targets, END],
+            )
+        elif node.is_approval and node.rejectTarget:
+            # V4.33：驳回可打回的审批节点——驳回走隐式回边到 rejectTarget，
+            # 批准则按常规出边走。
+            targets = [e.to for e in edges]
+            builder.add_conditional_edges(
+                node_id,
+                _make_approval_router(node, edges, runner.user_input),
+                [node.rejectTarget, *targets, END],
+            )
+        elif not edges:
             # 链尾：没有下游边，直接结束。
             builder.add_edge(node_id, END)
         elif edges[0].when:
@@ -459,11 +751,145 @@ def _make_router(edges: list, user_input: str):
     return router
 
 
+def _make_approval_router(node: WorkflowNode, edges: list, user_input: str):
+    """为「驳回可打回」的审批节点生成路由函数（V4.33）。
+
+    驳回 → 走隐式回边到 ``rejectTarget``；批准 → 与普通节点一样按出边走
+    （无条件出边全走、条件出边逐条求值、没有出边就结束）。
+
+    Args:
+        node: 带 ``rejectTarget`` 的审批节点。
+        edges: 该节点的出边列表（可能是空 / 无条件 / 条件边）。
+        user_input: 本轮原始用户输入（条件边求值用）。
+
+    Returns:
+        供 ``add_conditional_edges`` 使用的异步路由函数。
+    """
+    conditional_router = _make_router(edges, user_input) if edges else None
+    reject_target = node.rejectTarget
+
+    async def router(state: RunState) -> list[str]:
+        """按审批结论选下一站。"""
+        if (state.get("decisions") or {}).get(node.id) == "rejected":
+            return [reject_target]
+        if conditional_router is None:
+            return [END]
+        if edges[0].when:
+            return await conditional_router(state)
+        return [edge.to for edge in edges]
+
+    return router
+
+
+def _make_dispatch_router(node: WorkflowNode):
+    """为调度节点生成路由函数（V4.33）：读模型给出的 ``next``，映射到下一站。
+
+    调度结论在 ``upstream_json[outputKey]`` 里（见 :meth:`NodeRunner.execute_dispatcher`）。
+    ``next`` 为 ``END`` 或空 → 结束；其余必须是出边指向的节点（执行节点时已按
+    候选名单校验过）。
+    """
+    key = node.outputKey or node.id
+
+    async def router(state: RunState) -> list[str]:
+        """按调度结论选下一站。"""
+        decision = (state.get("upstream_json") or {}).get(key) or {}
+        nxt = str(decision.get("next") or "").strip()
+        if not nxt or nxt.upper() == "END":
+            return [END]
+        return [nxt]
+
+    return router
+
+
+def _dispatch_instruction(
+    node: WorkflowNode, definition: WorkflowDefinition, candidates: list[str]
+) -> str:
+    """拼调度节点的系统指令：候选节点名单 + 输出契约（V4.33）。
+
+    名单里带每个候选的展示名与角色（审批 / 交互 / 调度），模型才知道该把活
+    派给谁；``Node.prompt`` 有内容时作为「调度说明」附上，用来写策略
+    （例如「改稿优先交给 write，定稿才交给 format」）。
+    """
+    lines = [
+        "【工作流调度】你是这条工作流的调度器：不要自己完成任务，"
+        "只判断下一步应该交给哪个节点处理，或者直接结束流程。",
+        "",
+        "可选的下游节点（next 只能填下面某个 id，或 END 表示结束）：",
+    ]
+    for candidate in candidates:
+        target = definition.node_by_id(candidate)
+        label = target.label or candidate
+        if target.is_approval:
+            role = "：人工审批节点"
+        elif target.is_interact:
+            role = "：向用户提问的交互节点"
+        elif target.is_dispatcher:
+            role = "：另一个调度节点"
+        else:
+            role = "：智能体节点"
+        lines.append(f"- {candidate}（{label}）{role}")
+    lines.append("- END：任务已经完成，或没有值得继续的节点")
+    if node.prompt:
+        lines.append("")
+        lines.append(f"调度说明：{node.prompt}")
+    lines.append("")
+    lines.append(
+        '只输出 JSON 对象：{"next": "<节点 id 或 END>", "reason": "<一句话说明理由>"}'
+    )
+    return "\n".join(lines)
+
+
+def with_dispatcher_overrides(
+    node: WorkflowNode, definition: WorkflowDefinition
+) -> WorkflowNode:
+    """给调度节点合成一份「强制 JSON + 候选名单」的节点拷贝（V4.33）。
+
+    不就地改节点：``definition`` 在同一次 run 的多个节点、多次循环之间共享，
+    改它会互相串配置。合并规则与 ``agentOverrides`` 一致——节点自己写的覆盖
+    照旧生效，只有 ``systemPrompt``（追加调度指令）、``responseFormat`` 与
+    ``responseSchema`` 被调度语义接管（否则模型可能回一段散文，路由就无从谈起）。
+
+    Args:
+        node: 调度节点。
+        definition: 所属工作流定义（要读候选节点与目标节点的展示名）。
+
+    Returns:
+        带合成 ``agentOverrides`` 的节点拷贝。
+    """
+    candidates = [edge.to for edge in definition.edges if edge.from_ == node.id]
+    base = node.agentOverrides or AgentOverrides()
+    instruction = _dispatch_instruction(node, definition, candidates)
+    merged_prompt = (
+        f"{base.systemPrompt}\n\n{instruction}" if base.systemPrompt else instruction
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "next": {"type": "string", "enum": [*candidates, "END"]},
+            "reason": {"type": "string"},
+        },
+        "required": ["next"],
+    }
+    overrides = base.model_copy(
+        update={
+            "systemPrompt": merged_prompt,
+            "systemPromptMode": base.systemPromptMode or "append",
+            "responseFormat": "json",
+            "responseSchema": schema,
+        }
+    )
+    return node.model_copy(update={"agentOverrides": overrides})
+
+
 def recursion_limit(definition: WorkflowDefinition) -> int:
     """给 ``ainvoke`` 的 ``recursion_limit``。
 
-    LangGraph 按「超步」计数。DAG 下每个节点最多跑一次，超步数不会超过节点数，
-    所以仍是 ``len(nodes) + 余量``。留 10 的余量是为了将来加循环/审批时不必回来
-    改——触发这个上限意味着图里出现了环，早失败比跑出重复执行要好。
+    LangGraph 按「超步」计数。DAG 下每个节点最多跑一次，超步数不会超过节点数；
+    V4.33 起允许受控的回路，同一节点最多跑 ``maxLoops`` 次，所以上界是
+    ``节点数 × maxLoops``（再留 10 的余量）。
+
+    真正先触发的一定是 :class:`LoopLimitExceeded`（它带「卡在哪个节点、跑了几次」
+    的说明）——这里留足余量只是保证 LangGraph 的兜底不会抢在它前面抛一个
+    没头没尾的 ``GraphRecursionError``。
     """
-    return len(definition.nodes) + 10
+    return max(25, len(definition.nodes) * definition.maxLoops + 10)

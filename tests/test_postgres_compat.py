@@ -58,6 +58,8 @@ _EXPECTED_TABLES = {
     "run",
     "run_approval",
     "run_approval_vote",
+    # V4.33：用户交互节点（interact）的待答与回答
+    "run_user_input",
     "run_event",
     "run_step",
     "workflow",

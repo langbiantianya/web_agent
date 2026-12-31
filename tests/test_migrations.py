@@ -48,6 +48,7 @@ EXPECTED_TABLES = {
     "run_event",
     "run_approval",
     "run_approval_vote",
+    "run_user_input",
     "skill",
     "skill_resource",
     "skill_revision",
@@ -285,6 +286,10 @@ PRE_MIGRATION_REVISION = "c3f7a9b2d4e6"
 
 #: 迁移 0031 自己的版本号。
 MIGRATION_0031_REVISION = "d1f0a7c93b52"
+
+#: 当前 head（最后一个迁移）。跑 ``upgrade head`` 之后 alembic_version 停在这里；
+#: 每加一个迁移要顺手更新这个常量。
+HEAD_REVISION = "e2b7c4d91a03"
 
 
 def _unique_column_sets(db_path: Path, table: str) -> set[tuple[str, ...]]:
@@ -570,7 +575,7 @@ def test_migration_0031_survives_missing_tenant_indexes(pre_migration_copy: Path
     result = _run_alembic_upgrade("head", pre_migration_copy)
     assert result.returncode == 0, result.stderr
     versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
-    assert versions == [(MIGRATION_0031_REVISION,)]
+    assert versions == [(HEAD_REVISION,)]
 
 
 def test_migration_0031_rerun_does_not_refold_casbin_rows(
@@ -638,9 +643,9 @@ def test_migration_0031_rerun_does_not_refold_casbin_rows(
             f"重跑后 {table} 的唯一约束列组合变了"
         )
 
-    # 版本号最终停在 0031。
+    # 版本号最终停在 head。
     versions = _query(pre_migration_copy, "SELECT version_num FROM alembic_version")
-    assert versions == [(MIGRATION_0031_REVISION,)]
+    assert versions == [(HEAD_REVISION,)]
 
     # authz_policy_version 重跑时会**再递增一次**——这是预期的无害行为：
     # 它只是缓存失效器，多递增一次只会让其它副本多刷新一遍策略。

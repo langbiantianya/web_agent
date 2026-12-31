@@ -20,15 +20,35 @@
   const LAYOUT_GAP_Y = 48;
   const LAYOUT_MARGIN = 40;
 
+  /** 节点类型全集（与服务端 app/core/workflow_def.py 的 NodeType 一致）。 */
+  const NODE_TYPES = ["agent", "approval", "interact", "dispatcher"];
+
   /** 深拷贝（纯 JSON 结构），用于隔离 model 与撤销栈里的快照。 */
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
   }
 
+  /** 把任意来源的选项列表补齐成 [{value,label,description}]。 */
+  function normalizeOptions(raw) {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return raw
+      .filter((item) => item && typeof item === "object")
+      .map((item) => ({
+        value: String(
+          item.value === undefined || item.value === null ? "" : item.value,
+        ),
+        label: String(item.label || ""),
+        description: String(item.description || ""),
+      }));
+  }
+
   /** 把任意来源的节点补齐成完整结构，缺失字段一律给零值。 */
   function normalizeNode(raw) {
-    const type = raw && raw.type === "approval" ? "approval" : "agent";
-    return {
+    const rawType = raw && raw.type;
+    const type = NODE_TYPES.includes(rawType) ? rawType : "agent";
+    const node = {
       id: String((raw && raw.id) || ""),
       type,
       label: String((raw && raw.label) || ""),
@@ -39,7 +59,49 @@
       approvalTimeoutSec: Number((raw && raw.approvalTimeoutSec) || 0),
       approvalTimeoutAction:
         String((raw && raw.approvalTimeoutAction) || "reject"),
+      // V4.33：interact 节点的选项与自由输入开关、approval 节点的驳回打回目标。
+      options: normalizeOptions(raw && raw.options),
+      allowFreeText: !(raw && raw.allowFreeText === false),
+      rejectTarget: String((raw && raw.rejectTarget) || ""),
     };
+    // 节点级 Agent 覆盖是任意 JSON 对象（V4.15）：只透传，不在画布里拆字段。
+    // 之前这里丢掉它，导致在检查器里填的覆盖一保存就没——现在原样带回。
+    const overrides = raw && raw.agentOverrides;
+    if (
+      overrides &&
+      typeof overrides === "object" &&
+      !Array.isArray(overrides)
+    ) {
+      node.agentOverrides = clone(overrides);
+    }
+    return node;
+  }
+
+  /** 单个节点 → definition 里的节点对象（不产生 null 字段）。 */
+  function nodeToDefinition(node) {
+    const out = {
+      id: node.id,
+      type: node.type,
+      label: node.label || "",
+      agentCode: node.agentCode || "",
+      outputKey: node.outputKey || "",
+      prompt: node.prompt || "",
+      requiredApprovals: Number(node.requiredApprovals || 1),
+      approvalTimeoutSec: Number(node.approvalTimeoutSec || 0),
+      approvalTimeoutAction: node.approvalTimeoutAction || "reject",
+      options: normalizeOptions(node.options),
+      allowFreeText: node.allowFreeText !== false,
+      rejectTarget: node.rejectTarget || "",
+    };
+    if (
+      node.agentOverrides &&
+      typeof node.agentOverrides === "object" &&
+      !Array.isArray(node.agentOverrides) &&
+      Object.keys(node.agentOverrides).length > 0
+    ) {
+      out.agentOverrides = node.agentOverrides;
+    }
+    return out;
   }
 
   /** 把任意来源的边补齐成完整结构。 */
@@ -78,11 +140,15 @@
       });
     }
     const viewport = layout.viewport || {};
+    const maxLoops = Number(def.maxLoops);
     return {
       entry: String(def.entry || (nodes[0] ? nodes[0].id : "")),
       inputTemplate: String(
         def.inputTemplate || "用户问题：{{user_input}}\n上游产出：{{upstream}}",
       ),
+      // V4.33：环回上限（同一节点在一次 run 里最多执行几次），服务端默认 3。
+      maxLoops:
+        Number.isFinite(maxLoops) && maxLoops >= 1 ? Math.floor(maxLoops) : 3,
       nodes,
       edges,
       layout: {
@@ -102,20 +168,13 @@
     const layout = model.layout || {};
     const layoutNodes = layout.nodes || {};
     const layoutViewport = layout.viewport || { x: 0, y: 0, scale: 1 };
+    const maxLoops = Number(model.maxLoops);
     return {
       entry: model.entry || "",
       inputTemplate: model.inputTemplate || "",
-      nodes: model.nodes.map((node) => ({
-        id: node.id,
-        type: node.type,
-        label: node.label || "",
-        agentCode: node.agentCode || "",
-        outputKey: node.outputKey || "",
-        prompt: node.prompt || "",
-        requiredApprovals: Number(node.requiredApprovals || 1),
-        approvalTimeoutSec: Number(node.approvalTimeoutSec || 0),
-        approvalTimeoutAction: node.approvalTimeoutAction || "reject",
-      })),
+      maxLoops:
+        Number.isFinite(maxLoops) && maxLoops >= 1 ? Math.floor(maxLoops) : 3,
+      nodes: model.nodes.map(nodeToDefinition),
       edges: model.edges.map((edge) => ({
         from: edge.from,
         to: edge.to,
@@ -135,7 +194,12 @@
 
   /** 生成不与现有节点冲突的新节点 id。 */
   function nextNodeId(model, type) {
-    const prefix = type === "approval" ? "approval" : "step";
+    const prefixes = {
+      approval: "approval",
+      interact: "interact",
+      dispatcher: "dispatch",
+    };
+    const prefix = prefixes[type] || "step";
     const used = new Set(model.nodes.map((node) => node.id));
     let index = 1;
     while (used.has(`${prefix}${index}`)) {
@@ -181,26 +245,46 @@
     return next;
   }
 
-  /** 切换节点类型，同时清掉另一类型的专属字段；返回新 model。 */
+  /**
+   * 切换节点类型，同时清掉不属于新类型的专属字段；返回新 model。
+   *
+   * 每类节点只能用自己那套字段（服务端 WorkflowNode 的形状校验会拒绝混填）：
+   * 会签 / 超时只属于 approval，options / allowFreeText 只属于 interact，
+   * rejectTarget 只属于 approval，prompt 对 agent 无意义。
+   */
   function setNodeType(model, nodeId, type) {
     const next = clone(model);
     const node = next.nodes.find((item) => item.id === nodeId);
     if (!node) {
       return next;
     }
-    const target = type === "approval" ? "approval" : "agent";
+    const target = NODE_TYPES.includes(type) ? type : "agent";
     if (node.type === target) {
       return next;
     }
     node.type = target;
+    // 所有类型切换都重置的公共字段。
+    node.requiredApprovals = 1;
+    node.approvalTimeoutSec = 0;
+    node.approvalTimeoutAction = "reject";
     if (target === "approval") {
       node.agentCode = "";
       delete node.agentOverrides;
-    } else {
+      node.options = [];
+      node.allowFreeText = true;
+    } else if (target === "interact") {
+      node.agentCode = "";
+      delete node.agentOverrides;
       node.prompt = "";
-      node.requiredApprovals = 1;
-      node.approvalTimeoutSec = 0;
-      node.approvalTimeoutAction = "reject";
+      node.options = [];
+      node.allowFreeText = true;
+      node.rejectTarget = "";
+    } else {
+      // agent / dispatcher：都要绑 Agent；交互与审批的专属字段清掉。
+      node.prompt = "";
+      node.options = [];
+      node.allowFreeText = true;
+      node.rejectTarget = "";
     }
     return next;
   }
@@ -334,6 +418,7 @@
     NODE_WIDTH,
     NODE_HEIGHT,
     GRID_SIZE,
+    NODE_TYPES,
     toModel,
     toDefinition,
     cloneModel,

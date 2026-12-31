@@ -24,6 +24,7 @@ from app.repo.message_repo import message_repo
 from app.repo.run_approval_repo import run_approval_repo
 from app.repo.run_event_repo import run_event_repo
 from app.repo.run_repo import run_repo
+from app.repo.run_user_input_repo import run_user_input_repo
 from app.schemas.conversation import (
     ApprovalDecisionIn,
     ApprovalDecisionOut,
@@ -112,6 +113,8 @@ async def cancel_run(
             # 否则审批超时巡检会把审批收口并试图恢复这条已被取消的 run——
             # 取消被静默吞掉，run 还会继续烧 token。
             await run_approval_repo.cancel_pending(db, run_id)
+            # V4.33：停在用户交互节点上的 run 同样要作废待答项。
+            await run_user_input_repo.cancel_pending(db, run_id)
             await delete_thread(run_id)
         return CancelOut(run_id=run_id, status=RunStatus.CANCELLED.value, cancelled=True)
 

@@ -306,6 +306,25 @@ async def _selfcheck_payload(db) -> dict[str, Any]:
                     )
                 )
                 continue
+            if node_type == "interact":
+                # V4.33：用户交互节点——要有提问；关掉自由输入时还得有选项。
+                has_prompt = bool(node.get("prompt"))
+                options = (
+                    node.get("options") if isinstance(node.get("options"), list) else []
+                )
+                allow_free = node.get("allowFreeText", True) is not False
+                ok = has_prompt and (allow_free or bool(options))
+                stages.append(
+                    _stage(
+                        f"node:{node_id}",
+                        f"节点 {node_id}",
+                        PASS if ok else FAIL,
+                        "用户交互节点，提问与选项已配置"
+                        if ok
+                        else "交互节点缺少提问，或关闭了自由输入却没有选项",
+                    )
+                )
+                continue
             agent_code = str(node.get("agentCode") or "")
             agent = agent_by_code.get(agent_code)
             if agent is None:

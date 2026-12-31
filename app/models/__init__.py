@@ -41,6 +41,7 @@ from app.models.oauth import OAuthLoginAttempt, OAuthProvider
 from app.models.run import Run, RunStep
 from app.models.run_approval import RunApproval, RunApprovalVote
 from app.models.run_event import RunEvent
+from app.models.run_user_input import RunUserInput
 from app.models.skill import Skill, SkillResource, SkillRevision, SkillRevisionResource
 from app.models.tool_call_audit import ToolCallAudit
 from app.models.tool_setting import ToolSetting
@@ -80,6 +81,7 @@ __all__ = [
     "RunEvent",
     "RunStatus",
     "RunStep",
+    "RunUserInput",
     "Skill",
     "SkillResource",
     "SkillRevision",

@@ -197,6 +197,12 @@
 				<button class="btn btn-secondary workflow-palette-item" type="button" data-node-type="approval">
 					{l('审批节点', 'Approval node')}
 				</button>
+				<button class="btn btn-secondary workflow-palette-item" type="button" data-node-type="interact">
+					{l('用户交互节点', 'User-interact node')}
+				</button>
+				<button class="btn btn-secondary workflow-palette-item" type="button" data-node-type="dispatcher">
+					{l('调度智能体节点', 'Dispatcher node')}
+				</button>
 			</div>
 			<h3>{l('可用 Agent', 'Available agents')}</h3>
 			<ul>

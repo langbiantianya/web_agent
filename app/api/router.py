@@ -35,6 +35,7 @@ from app.api.routes import (
     conversation,
     health,
     run,
+    run_interaction,
     selfcheck,
     tool,
 )
@@ -46,6 +47,7 @@ client_router.include_router(auth.router)
 client_router.include_router(catalog.router)
 client_router.include_router(conversation.router)
 client_router.include_router(run.router)
+client_router.include_router(run_interaction.router)
 client_router.include_router(selfcheck.router)
 client_router.include_router(tool.router)
 

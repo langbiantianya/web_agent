@@ -80,6 +80,10 @@ class EventType(StrEnum):
     APPROVAL_TIMEOUT = "approval_timeout"
     APPROVED = "approved"
     REJECTED = "rejected"
+    # V4.33：用户交互节点（interact）。交互同样「挂起等人」，但等人给的是一条
+    # 回答而不是批/驳的决策。两条都不是终止事件：run 还挂着，回答后同一条流继续。
+    INTERACT_REQUIRED = "interact_required"
+    INTERACT_ANSWERED = "interact_answered"
 
     @property
     def terminal(self) -> bool:

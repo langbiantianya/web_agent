@@ -1623,3 +1623,88 @@ test("用例 53：入口标记不再和左侧入端口圆圈挤在一起", () =>
     `入口标记的左沿（${nodeX + markX - 22}）不能被画布裁掉`,
   );
 });
+
+/* ------------------------------------------------------------------ V4.33 */
+
+test("V4.33 用例 54：调色板新增用户交互节点与调度节点，各自带默认字段", () => {
+  const { dom, editor } = boot({ definition: baseDefinition });
+
+  paletteButton(dom, "interact").dispatch("click");
+  const ask = editor.state.model.nodes[3];
+  assert.equal(ask.type, "interact");
+  assert.equal(ask.id, "interact1");
+  assert.deepEqual(ask.options, []);
+  assert.equal(ask.allowFreeText, true);
+  assert.equal(ask.rejectTarget, "");
+
+  paletteButton(dom, "dispatcher").dispatch("click");
+  const dispatch = editor.state.model.nodes[4];
+  assert.equal(dispatch.type, "dispatcher");
+  assert.equal(dispatch.id, "dispatch1");
+  assert.equal(dispatch.agentCode, "");
+});
+
+test("V4.33 用例 55：交互节点的选项文本域按行解析成 options 并写进 definition", () => {
+  const { dom, editor } = boot({
+    definition: {
+      entry: "ask",
+      nodes: [{ id: "ask", type: "interact", prompt: "选一个" }],
+      edges: [],
+    },
+  });
+  editor.select("node", "ask");
+  const options = findByField(dom.inspector, "options");
+  assert.ok(options, "交互节点应该能编辑选项");
+  options.value = "noir|黑色幽默|冷峻\nwarm";
+  options.dispatch("change");
+
+  const expected = [
+    { value: "noir", label: "黑色幽默", description: "冷峻" },
+    { value: "warm", label: "", description: "" },
+  ];
+  assert.deepEqual(editor.state.model.nodes[0].options, expected);
+  assert.deepEqual(readDefinition(dom).nodes[0].options, expected);
+
+  const free = findByField(dom.inspector, "allowFreeText");
+  assert.ok(free, "交互节点应该能关掉自由输入");
+  free.checked = false;
+  free.dispatch("change");
+  assert.equal(editor.state.model.nodes[0].allowFreeText, false);
+  assert.equal(readDefinition(dom).nodes[0].allowFreeText, false);
+});
+
+test("V4.33 用例 56：审批节点可以选择驳回打回的目标节点", () => {
+  const { dom, editor } = boot({ definition: baseDefinition });
+  editor.select("node", "step2");
+  const select = findByField(dom.inspector, "rejectTarget");
+  assert.ok(select, "审批节点应该有「驳回打回节点」下拉框");
+  // 自己不在候选里：驳回打回自己就是原地打转。
+  const values = select.children.map((item) => item.value);
+  assert.equal(values.includes("step2"), false);
+  assert.equal(values.includes("step1"), true);
+
+  select.value = "step1";
+  select.dispatch("change");
+  assert.equal(editor.state.model.nodes[1].rejectTarget, "step1");
+  assert.equal(readDefinition(dom).nodes[1].rejectTarget, "step1");
+});
+
+test("V4.33 用例 57：类型下拉有四种节点，调度节点可写调度说明", () => {
+  const { dom, editor } = boot({ definition: baseDefinition });
+  editor.select("node", "step1");
+  const typeSelect = findByField(dom.inspector, "type");
+  assert.deepEqual(
+    typeSelect.children.map((item) => item.value),
+    ["agent", "approval", "interact", "dispatcher"],
+  );
+  typeSelect.value = "dispatcher";
+  typeSelect.dispatch("change");
+  assert.equal(editor.state.model.nodes[0].type, "dispatcher");
+
+  const prompt = findByField(dom.inspector, "prompt");
+  assert.ok(prompt, "调度节点应该能写调度说明");
+  prompt.value = "改稿交回 write";
+  prompt.dispatch("change");
+  assert.equal(editor.state.model.nodes[0].prompt, "改稿交回 write");
+  assert.equal(readDefinition(dom).nodes[0].prompt, "改稿交回 write");
+});

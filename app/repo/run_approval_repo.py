@@ -28,8 +28,9 @@ class RunApprovalRepo:
     ) -> RunApproval:
         """开一条待审批记录。
 
-        ``(run_id, node_id)`` 上有唯一约束：一个 run 里同一个审批节点只会遇到
-        一次，所以这里天然是幂等的——重复调用会撞唯一索引而不是产生第二条。
+        V4.33 起 ``(run_id, node_id)`` 上**没有**唯一约束：驳回可以打回指定
+        节点重做（``rejectTarget``），同一条 run 里同一个审批节点会被走到多次，
+        每次是一轮独立审批，各自一条记录。
         """
         row = RunApproval(
             run_id=run_id,

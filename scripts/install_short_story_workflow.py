@@ -185,6 +185,8 @@ def workflow_definition() -> dict[str, Any]:
                 "outputKey": "confirm",
                 "requiredApprovals": 1,
                 "approvalTimeoutAction": "reject",
+                # V4.33：驳回不再终止创作，而是带着驳回意见打回设定节点重做。
+                "rejectTarget": "worldbuild",
             },
             {
                 "id": "write",

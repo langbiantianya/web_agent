@@ -334,7 +334,8 @@ async def _agent_binding_errors(
     for node in definition.get("nodes") or []:
         if not isinstance(node, dict):
             continue
-        if str(node.get("type") or "agent") != "agent":
+        # agent 与 dispatcher 都要绑 Agent；approval / interact 不调模型。
+        if str(node.get("type") or "agent") not in {"agent", "dispatcher"}:
             continue
         agent_code = str(node.get("agentCode") or "").strip()
         if not agent_code:

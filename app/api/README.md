@@ -183,7 +183,9 @@ curl -N -H "Cookie: wa_session=$COOKIE" \
 | `approval_required` | 流程停在审批节点 | 是 |
 | `approval_vote` | 一张会签票被接受 | 是 |
 | `approval_timeout` | 审批按截止时间策略收口 | 是 |
-| `approved` / `rejected` | 审批结果 | 是 |
+| `approved` / `rejected` | 审批结果（`rejected` 带 `rejectTarget` 时 run 不终止，而是被打回该节点） | 是 |
+| `interact_required` | 流程停在用户交互节点（V4.33，带 `prompt` / `options` / `allowFreeText`） | 是 |
+| `interact_answered` | 用户回答了交互提问（V4.33，带 `value` / `label` / `freeText` / `answeredBy`） | 是 |
 | `error` | run 出错 | 是 |
 | `done` | run 正常结束 | 是 |
 | `: ping` | SSE 注释行心跳 | 否 |

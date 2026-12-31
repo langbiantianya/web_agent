@@ -113,6 +113,8 @@ CLIENT_DOMAIN_TABLES: frozenset[str] = frozenset(
         "run_approval_vote",
         "run_event",
         "run_step",
+        # V4.33：用户交互节点（interact）的待答与回答。客户端运行期要读写它。
+        "run_user_input",
         "skill",
         "skill_resource",
         "skill_revision",

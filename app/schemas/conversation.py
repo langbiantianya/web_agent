@@ -185,3 +185,44 @@ class ApprovalVoteOut(BaseModel):
     approved: bool
     comment: str | None = None
     created_at: datetime | None = None
+
+
+class InteractOut(BaseModel):
+    """当前待回答的交互提问（V4.33）。
+
+    字段名用 snake_case 的对外口径（``allow_free_text`` / ``options``），与
+    审批接口一致；ORM 上叫 ``options_json`` / ``allow_free_text``，由路由层
+    手工映射，不做 ``model_validate``。
+    """
+
+    id: int
+    run_id: int
+    node_id: str
+    status: str
+    prompt: str = ""
+    options: list[dict] = []
+    allow_free_text: bool = True
+    created_at: datetime | None = None
+
+
+class InteractAnswerIn(BaseModel):
+    """回答交互提问的请求体（V4.33）。
+
+    ``value`` 命中某个选项的 value → 选项回答；否则按自由填写处理（只有节点
+    允许自由输入时才接受）。``label`` 由服务端按选项定义回填，请求体里带的不作数。
+    """
+
+    value: str = ""
+    label: str = ""
+
+
+class InteractAnswerOut(BaseModel):
+    """提交交互回答后的回执（V4.33）。"""
+
+    run_id: int
+    interaction_id: int
+    node_id: str = ""
+    value: str = ""
+    label: str = ""
+    free_text: bool = False
+    answered_by: str | None = None

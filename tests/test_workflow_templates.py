@@ -35,7 +35,8 @@ def test_every_template_is_a_valid_graph() -> None:
         model = WorkflowDefinition.model_validate(definition)
         assert model.nodes
         assert model.entry_id in {node.id for node in model.nodes}
-        agent_nodes = [node for node in model.nodes if not node.is_approval]
+        # needs_agent：agent 与 dispatcher 要绑 Agent；approval / interact 不调模型。
+        agent_nodes = [node for node in model.nodes if node.needs_agent]
         assert agent_nodes
         assert all(node.agentCode == "demo_agent" for node in agent_nodes)
 
@@ -59,3 +60,16 @@ def test_approval_template_contains_human_gate() -> None:
     approvals = [node for node in definition["nodes"] if node["type"] == "approval"]
     assert len(approvals) == 1
     assert approvals[0]["prompt"]
+
+
+def test_interact_router_template_uses_interact_and_dispatcher() -> None:
+    """V4.33 模板：交互节点问用户，调度智能体按回答分流到两个终端节点。"""
+    definition = build_template_definition("interact_router", "demo_agent")
+    assert definition is not None
+    nodes = {node["id"]: node for node in definition["nodes"]}
+    assert nodes["ask"]["type"] == "interact"
+    assert [o["value"] for o in nodes["ask"]["options"]] == ["story", "plan"]
+    assert nodes["dispatch"]["type"] == "dispatcher"
+    assert nodes["dispatch"]["agentCode"] == "demo_agent"
+    assert nodes["story"]["agentOverrides"]["systemPromptMode"] == "replace"
+    assert nodes["plan"]["agentOverrides"]["systemPromptMode"] == "replace"

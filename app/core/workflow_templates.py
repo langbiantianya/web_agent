@@ -78,6 +78,19 @@ TEMPLATES: tuple[WorkflowTemplate, ...] = (
             "with a skill."
         ),
     ),
+    WorkflowTemplate(
+        id="interact_router",
+        name="用户选择 → 调度分流（交互 + 调度智能体）",
+        name_en="Ask the user → dispatcher routes",
+        description=(
+            "先用交互节点问用户要做什么（给选项，也可以自己填），再由调度智能体"
+            "根据回答把任务交给对应的节点。"
+        ),
+        description_en=(
+            "Ask the user what they want (pick an option or type their own), "
+            "then a dispatcher agent routes the task to the right node."
+        ),
+    ),
 )
 
 _TEMPLATE_IDS = {spec.id for spec in TEMPLATES}
@@ -122,6 +135,7 @@ def build_template_definition(template_id: str, agent_code: str) -> dict[str, An
         "parallel_review": _parallel_review,
         "approval_flow": _approval_flow,
         "short_story": _short_story,
+        "interact_router": _interact_router,
     }
     builder = builders.get(template_id)
     if builder is None:
@@ -327,6 +341,8 @@ SHORT_STORY_ROLE_PROMPTS: dict[str, str] = {
         "1. 世界观：时代、地点、社会规则与氛围基调；\n"
         "2. 人物关系：主要人物的身份、动机、彼此关系与核心冲突；\n"
         "3. 剧情逻辑：起因、发展、转折、高潮、结局的因果链。\n"
+        "若上游结果里的 ## confirm 带回了「驳回意见」，必须逐条落实这些意见，"
+        "重新输出完整设定，并在开头简单说明改了哪里。\n"
         "只输出设定本身，不要写小说正文；提示词没写到的部分按合理逻辑主动补全。"
     ),
     "write": (
@@ -359,7 +375,9 @@ SHORT_STORY_ROLE_PROMPTS: dict[str, str] = {
 #: 「短篇小说」模板审批节点的提示语（安装脚本复用同一句）。
 SHORT_STORY_APPROVAL_PROMPT = (
     "请确认上面的世界观、人物关系与剧情逻辑。"
-    "批准后写作智能体开始写作（可在审批意见里写修改要求）；驳回则终止本次创作。"
+    "批准后写作智能体开始写作（可在审批意见里写修改要求）；"
+    "驳回则按你的意见把设定打回「世界观与剧情设定」重做，再做一轮确认"
+    "（最多重做 3 轮，超过即终止）。"
 )
 
 
@@ -393,6 +411,8 @@ def _short_story(agent_code: str) -> dict[str, Any]:
                 "outputKey": "confirm",
                 "requiredApprovals": 1,
                 "approvalTimeoutAction": "reject",
+                # V4.33：驳回不再终止创作，而是带着驳回意见打回设定节点重做。
+                "rejectTarget": "worldbuild",
             },
             {
                 "id": "write",
@@ -433,6 +453,76 @@ def _short_story(agent_code: str) -> dict[str, Any]:
             {"from": "confirm", "to": "write"},
             {"from": "write", "to": "review"},
             {"from": "review", "to": "format"},
+        ],
+        "inputTemplate": _INPUT_TEMPLATE,
+    }
+
+
+def _interact_router(agent_code: str) -> dict[str, Any]:
+    """用户选择 → 调度分流模板（V4.33：interact 节点 + dispatcher 节点）。
+
+    交互节点给两个选项（也可以自己填），调度智能体看上游的 ``## ask`` 决定把活
+    派给「写故事」还是「做计划」——两个节点都没有出边，做完即结束。
+    """
+    return {
+        "entry": "ask",
+        "nodes": [
+            {
+                "id": "ask",
+                "type": "interact",
+                "label": "问用户想做什么",
+                "prompt": "这次想让我做什么？选一个，或者自己填。",
+                "outputKey": "ask",
+                "options": [
+                    {"value": "story", "label": "写一个小故事"},
+                    {"value": "plan", "label": "做一份计划"},
+                ],
+                "allowFreeText": True,
+            },
+            {
+                "id": "dispatch",
+                "type": "dispatcher",
+                "label": "调度",
+                "agentCode": agent_code,
+                "outputKey": "route",
+                "prompt": (
+                    "根据上游 ## ask 里用户的选择（story=写故事，plan=做计划）"
+                    "把任务交给对应节点；没有可做的就 END。"
+                ),
+            },
+            {
+                "id": "story",
+                "type": "agent",
+                "label": "写故事",
+                "agentCode": agent_code,
+                "outputKey": "story",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是短篇故事作者。根据上游里用户的选择写一个小故事"
+                        "（300-600 字），只输出故事正文。"
+                    ),
+                },
+            },
+            {
+                "id": "plan",
+                "type": "agent",
+                "label": "做计划",
+                "agentCode": agent_code,
+                "outputKey": "plan",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": (
+                        "你是计划助手。根据上游里用户的选择写一份可执行的计划"
+                        "（分步骤，含优先级），只输出计划正文。"
+                    ),
+                },
+            },
+        ],
+        "edges": [
+            {"from": "ask", "to": "dispatch"},
+            {"from": "dispatch", "to": "story"},
+            {"from": "dispatch", "to": "plan"},
         ],
         "inputTemplate": _INPUT_TEMPLATE,
     }
