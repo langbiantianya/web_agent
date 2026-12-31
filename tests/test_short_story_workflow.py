@@ -2,8 +2,8 @@
 
 四件事钉住：
 
-- 管理端模板 ``short_story`` 是「设定 → 人工确认 → 写作 → 审校 → 排版」，
-  写作节点在审批节点之后；
+- 管理端模板 ``short_story`` 是「设定 → 人工确认 → 写作 ↔ 审校 → 定稿 → 排版」，
+  写作节点在审批节点之后，审校不通过用条件边打回写作（最多 3 轮）；
 - 安装脚本装进实例的图定义用四个专用智能体、审批节点夹在设定与写作之间；
 - 技能目录是合规的 Agent Skills 标准包（name = 目录名，脚本在 ``scripts/`` 下）；
 - 排版脚本能把 stdin 的定稿渲染成带 frontmatter 的 Markdown 文件；
@@ -33,7 +33,7 @@ FORMAT_SCRIPT = installer.SKILL_DIR / "scripts" / "format_markdown.py"
 
 
 def test_short_story_template_gates_writing_behind_approval() -> None:
-    """模板顺序：设定 → 审批确认 → 写作 → 审校 → 排版；四步靠 replace 换角色。"""
+    """模板：设定 → 审批 → 写作 ↔ 审校 → 定稿 → 排版；靠 replace 换角色。"""
     definition = build_template_definition("short_story", "demo_agent")
     assert definition is not None
     assert [node["id"] for node in definition["nodes"]] == [
@@ -41,34 +41,47 @@ def test_short_story_template_gates_writing_behind_approval() -> None:
         "confirm",
         "write",
         "review",
+        "finalize",
         "format",
     ]
     nodes = {node["id"]: node for node in definition["nodes"]}
     assert nodes["confirm"]["type"] == "approval"
     assert nodes["confirm"]["prompt"] == SHORT_STORY_APPROVAL_PROMPT
-    assert [
-        (edge["from"], edge["to"]) for edge in definition["edges"]
-    ] == [
+    assert nodes["confirm"]["rejectTarget"] == "worldbuild"
+    edges = {(e["from"], e["to"]): e.get("when", "") for e in definition["edges"]}
+    assert set(edges) == {
         ("worldbuild", "confirm"),
         ("confirm", "write"),
         ("write", "review"),
-        ("review", "format"),
+        ("review", "write"),
+        ("review", "finalize"),
+        ("finalize", "format"),
+    }
+    assert 'contains(upstream.review, "结论：不通过")' in edges[("review", "write")]
+    assert "visits.review < 3" in edges[("review", "write")]
+    assert 'not contains(upstream.review, "结论：不通过")' in edges[
+        ("review", "finalize")
     ]
+    assert "visits.review >= 3" in edges[("review", "finalize")]
+    assert definition["maxLoops"] == 3
     roles = {
         "worldbuild": "worldbuild",
         "write": "write",
         "review": "review",
+        "finalize": "finalize",
         "format": "format",
     }
     for node_id, role in roles.items():
         overrides = nodes[node_id]["agentOverrides"]
         assert overrides["systemPromptMode"] == "replace"
         assert overrides["systemPrompt"] == SHORT_STORY_ROLE_PROMPTS[role]
+    assert nodes["review"]["outputKey"] == "review"
+    assert nodes["finalize"]["outputKey"] == "final_story"
     assert nodes["format"]["outputKey"] == "markdown"
 
 
 async def test_short_story_installer_definition_uses_four_agents() -> None:
-    """安装脚本：四个专用智能体 + 一个审批节点，图规则一次通过。"""
+    """安装脚本：四个专用智能体 + 一个审批节点 + 审校回环，图规则一次通过。"""
     model = WorkflowDefinition.model_validate(installer.workflow_definition())
     by_id = {node.id: node for node in model.nodes}
     assert model.entry_id == "worldbuild"
@@ -77,9 +90,17 @@ async def test_short_story_installer_definition_uses_four_agents() -> None:
         installer.AGENT_CODES["worldbuild"],
         installer.AGENT_CODES["write"],
         installer.AGENT_CODES["review"],
+        installer.AGENT_CODES["review"],
         installer.AGENT_CODES["format"],
     ]
     assert len(set(installer.AGENT_CODES.values())) == 4
+    assert by_id["review"].outputKey == "review"
+    assert by_id["finalize"].outputKey == "final_story"
+    assert by_id["finalize"].agentOverrides is not None
+    assert (
+        by_id["finalize"].agentOverrides.systemPrompt
+        == SHORT_STORY_ROLE_PROMPTS["finalize"]
+    )
     typesetter = next(
         spec
         for spec in installer.agent_specs("endpoint", "model")
@@ -220,13 +241,19 @@ async def test_installer_is_idempotent_against_admin_api() -> None:
             f"/admin/api/workflows/{installer.WORKFLOW_CODE}"
         )
         assert workflow is not None
-        assert [node["id"] for node in workflow["item"]["definition"]["nodes"]] == [
+        nodes = workflow["item"]["definition"]["nodes"]
+        assert [node["id"] for node in nodes] == [
             "worldbuild",
             "confirm",
             "write",
             "review",
+            "finalize",
             "format",
         ]
+        assert any(
+            edge["from"] == "review" and edge["to"] == "write" and edge.get("when")
+            for edge in workflow["item"]["definition"]["edges"]
+        )
 
         skill = await api.get_optional(f"/admin/api/skills/{installer.SKILL_CODE}")
         assert skill is not None

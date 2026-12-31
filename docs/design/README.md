@@ -71,6 +71,7 @@
 | [V4.15：Agent 运行时组合、渐进技能与长会话记忆](../../app/design/v4.15-agent-runtime-composition.md) | 节点级 `agentOverrides`、技能渐进披露与 `skill_read`、会话滚动摘要、Agent 模型参数/轮次预算 |
 | [V4.16：常用 Agent 工作流模板](../../app/design/v4.16-agent-workflow-templates.md) | 新建工作流选择常用多节点骨架，后端展开并校验 |
 | [V4.17：JSON Schema 服务端校验与上游结构化输出](../../app/design/v4.17-json-schema-and-upstream-fields.md) | Schema 语法/实例校验、失败重试策略、`upstream_json` 状态与 `{{upstream.<outputKey>.<field>}}` 寻址 |
+| [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
 | [V4.25：标准技能包（zip）导入与技能配置流程](../../app/design/v4.25-skill-package-import.md) | Agent Skills 目录包归一、zip 预览 / 导入 / 覆盖导入、技能资源上传删除、表单补齐 license / compatibility / 运行档 |
 | [V4.26：Skill CLI 执行（复用 studio）](../../app/design/v4.26-skill-cli.md) | `ExecRequest.files` 多文件运行包（`scripts/`、`assets/`）、shebang 推断、fast / isolated 双档还原（V4.27 移除了 `metadata.cli-entry`） |
 | [V4.27：Agent Skills 规范一致性](../../app/design/v4.27-agent-skills-spec.md) | frontmatter 字段全集与约束、Unicode name + NFKC、`allowed-tools` 空格分隔、目录包导出、`<available_skills>` / `<skill_content>` 渐进披露、移除自定义 CLI 入口 |
@@ -79,10 +80,10 @@
 | [V4.31：模拟 SSO 与未登录首屏修正](../../app/design/v4.31-mock-sso.md) | 固定账号（`user01` / `666666`）的模拟 SSO 登录、默认关闭的边界（`MOCK_SSO_ENABLED`）、client_ui 登录表单与未登录首屏修正 |
 | [V4.32：上下文裁剪不再挤掉当前输入](../../app/design/v4.32-trim-keeps-current-input.md) | 工具往返之后裁剪丢 user 输入（`## final_story` 不见了）；修法：当前输入与最近一轮无条件保留、其余按预算从新到旧补；按出事会话的真实数据重放验证 |
 | [V4.33：用户交互节点、审批驳回打回、调度智能体](../../app/design/v4.33-interact-dispatch-reject-loop.md) | 四种节点类型（agent / approval / interact / dispatcher）、`rejectTarget` 隐式回边、dispatcher 强制 JSON 决策、受控的环 + `maxLoops`、`run_user_input` 迁移 0032、画布与客户端卡片 |
+| [V4.34：并行节点与循环到条件退出](../../app/design/v4.34-parallel-node-and-conditional-loop.md) | 第五种节点 `parallel`（分叉 / 汇聚网关）、入度 ≥2 节点 `defer=True` 让汇聚只跑一次、条件环放行（环上有 `when` 边）、回边不算汇聚入边、`when` 加 `visits.<节点id>` 计数、模板 `loop_until_pass` |
 | [V4.35：调度节点的「候选下一步」](../../app/design/v4.35-dispatcher-candidate-picker.md) | 调度节点检查器的候选下一步区块（一行一个候选 + 下拉框加候选，加 / 移 = 加 / 删无条件出边）、画布副标题报候选数、调度指令里每个候选带一句「它负责：…」（节点 prompt 首行，agent 型候选退到 Agent 的 description） |
 | [V4.36：又一批常用工作流模板](../../app/design/v4.36-more-workflow-templates.md) | 再加 5 个模板（共 13 个）：`parallel_debate` 辩论、`translate_review` 翻译校对、`meeting_minutes` 会议纪要、`approval_rework` 审批驳回打回、`triage_dispatch` 工单分拣 |
-| [V4.34：并行节点与循环到条件退出](../../app/design/v4.34-parallel-node-and-conditional-loop.md) | 第五种节点 `parallel`（分叉 / 汇聚网关）、入度 ≥2 节点 `defer=True` 让汇聚只跑一次、条件环放行（环上有 `when` 边）、回边不算汇聚入边、`when` 加 `visits.<节点id>` 计数、模板 `loop_until_pass` |
-| [V4.23：studio 代码执行工具与工具配置页 studio 分组](../../app/design/v4.23-studio-code-tools.md) | `run_code`（模型现场写的代码交给 studio fast 档）、管理端探活 studio、工具目录 `source=studio` 三态与可用性、端到端验证 |
+| [V4.37：短篇小说流程优化](../../app/design/v4.37-short-story-review-loop.md) | 审校只输出「结论：通过 / 不通过」+ 修改意见；不通过且 `visits.review < 3` 打回 `write` 重写，通过或到 3 轮上限进 `finalize` 产出干净 `final_story` → `format`；无新原语 / 无迁移 |
 
 ### studio 服务
 
@@ -148,9 +149,10 @@
 | V4.31 | 模拟 SSO（测试 / 演示环境）+ 未登录首屏修正 | `MOCK_SSO_ENABLED=true` 时登录页出现「模拟 SSO」：固定账号 `user01` / `666666` 直接建立本地用户与服务端会话（只假身份来源，会话/Cookie/鉴权不动）；默认关闭、跨站 Origin 403；client_ui 未登录只探活 `/api/health`，不再误报「后端不可用：请先登录」 | 已完成 |
 | V4.32 | 上下文裁剪保留「当前输入」与最近一轮 | `_trim_to_budget` 旧算法只按「离现在最近」从后往前凑：节点调过一次工具后，user 输入排在工具往返之前反而被裁掉（短篇小说排版节点因此看不到 `## final_story`）。改为当前输入必留、最近一轮必留、其余历史按预算从新到旧补 | 已完成 |
 | V4.33 | 用户交互节点 / 审批驳回打回 / 调度智能体 | 新增节点类型 `interact`（选项 + 自由填写，挂起等回答）与 `dispatcher`（模型输出 `{"next": …}` 选下一站或 END，出边即候选）；`approval.rejectTarget` 把驳回意见打回指定节点而不是终止 run；环只放行「环上有回路控制节点」的受控回路，`maxLoops` 限同一节点执行次数（超限 `LoopLimitExceeded`）；迁移 0032 建 `run_user_input` 并放开 `run_approval` 的 `(run_id,node_id)` 唯一约束 | 已完成 |
+| V4.34 | 并行节点 / 循环到条件退出 | 新增节点类型 `parallel`（并行分叉 / 汇聚网关，不调模型）；入度 ≥2 的节点 `add_node(..., defer=True)`，修复分支不等长时汇聚节点被触发两次；环放行判据加「环上有 `when` 条件边」，回边不再算汇聚入边；`when` 作用域加 `visits.<节点id>`；`parallel_review` 模板改显式并行节点，新增 `loop_until_pass` 模板；无数据库迁移 | 已完成 |
 | V4.35 | 调度节点候选下一步更好选 | 调度节点检查器新增「候选下一步」区块：列出当前候选（可移除），下拉框把还没连的节点加成候选（等价于加一条无条件出边），检查器签名算上候选集合、画布副标题报候选数；`_dispatch_instruction` 给每个候选多带一句「它负责：…」（候选节点 prompt 首个有效行；agent 型候选没写 prompt 时退到 Agent 的 description；截断 60 字）并明确「从候选里选一个」；无数据库迁移 | 已完成 |
 | V4.36 | 又一批常用工作流模板 | 模板 8 → 13：`parallel_debate`（显式 parallel 分叉 / 汇聚 + 裁判）、`translate_review`（翻译 → 校对 → 定稿）、`meeting_minutes`（要点 → 待办 → 纪要成稿）、`approval_rework`（审批节点 `rejectTarget: draft` 驳回打回重做，最多 3 轮）、`triage_dispatch`（dispatcher 三选一：退款 / 技术支持 / 其他）；只加模板数据与测试，无新节点类型、无迁移 | 已完成 |
-| V4.34 | 并行节点 / 循环到条件退出 | 新增节点类型 `parallel`（并行分叉 / 汇聚网关，不调模型）；入度 ≥2 的节点 `add_node(..., defer=True)`，修复分支不等长时汇聚节点被触发两次；环放行判据加「环上有 `when` 条件边」，回边不再算汇聚入边；`when` 作用域加 `visits.<节点id>`；`parallel_review` 模板改显式并行节点，新增 `loop_until_pass` 模板；无数据库迁移 | 已完成 |
+| V4.37 | 短篇小说流程优化 | `short_story` 模板 / 安装脚本：设定 → 人工确认 → 写作 ↔ 审校 → 定稿 → 排版；审校只出「结论：通过 / 不通过」+ 修改意见（不重写全文），不通过且 `visits.review < 3` 走条件边打回 `write` 重写，通过或 3 轮上限进 `finalize` 产出干净 `final_story` 再 `format`；`finalize` 复用审校 Agent + 节点级 replace prompt；仍为 4 个专用智能体，无运行时改动、无迁移 | 已完成 |
 
 ## 已移除、已替换或明确不做
 
@@ -239,7 +241,7 @@
 | 上传标准 Skill 包（zip）、导入预览 / 覆盖、技能资源管理或技能配置表单 | [V4.25](../../app/design/v4.25-skill-package-import.md) |
 | 执行技能里的 CLI（多文件 helper / assets、shebang 入口） | [V4.26](../../app/design/v4.26-skill-cli.md) |
 | 核对 / 修改 Agent Skills 规范一致性（frontmatter 校验、name、allowed-tools、目录包导出、激活结果） | [V4.27](../../app/design/v4.27-agent-skills-spec.md) |
-| 新增 / 修改短篇小说工作流、它的审批确认闸门或排版技能 | [V4.29](../../app/design/v4.29-short-story-workflow.md) |
+| 新增 / 修改短篇小说工作流、它的审批确认闸门或排版技能 | [V4.29](../../app/design/v4.29-short-story-workflow.md)，审校回环 / 定稿清理见 [V4.37](../../app/design/v4.37-short-story-review-loop.md) |
 | 修改 / 排查工具停用开关（`tool_setting`）的权限或运行期停用兜底 | [V4.30](../../app/design/v4.30-tool-setting-client-readonly.md) |
 | 配置客户端模拟 SSO 登录（固定账号 `user01` / `666666`），或修未登录首屏的「后端不可用」误报 | [V4.31](../../app/design/v4.31-mock-sso.md) |
 | 排查「上游输入里明明有、模型却说没有」的上下文裁剪问题，或修改 `_trim_to_budget` | [V4.32](../../app/design/v4.32-trim-keeps-current-input.md) |
@@ -247,6 +249,7 @@
 | 新增 / 修改并行节点（parallel）、汇聚只跑一次（defer）、条件环或 `visits.<节点id>` 循环计数 | [V4.34](../../app/design/v4.34-parallel-node-and-conditional-loop.md) |
 | 配置调度节点（dispatcher）的候选下一步，或调整调度指令里的候选说明 | [V4.35](../../app/design/v4.35-dispatcher-candidate-picker.md) |
 | 挑选 / 新增内置工作流模板（辩论、翻译校对、会议纪要、审批打回、工单分拣） | [V4.36](../../app/design/v4.36-more-workflow-templates.md) |
+| 调整短篇小说「审校不通过打回重写」的回环、定稿提示词或 `short_story` 安装脚本 | [V4.37](../../app/design/v4.37-short-story-review-loop.md) |
 | 改管理端的确认框、成功提示、离开确认、撤销 toast 或权限页草稿 | [admin-ui README「安全网」](../../services/admin_ui/README.md)，结构守卫在 `tests/test_admin_ui_safety_guards.py` |
 | studio 协议、隔离、资源限制 | [studio V4](../../services/studio/design/v4-current.md) |
 | 下一步开发 | [TODO](TODO.md) |

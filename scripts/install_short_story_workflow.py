@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """安装「短篇小说创作」多智能体工作流（V4.29）。
 
-这条工作流把「短篇小说」拆成四个智能体 + 一道人工确认闸门：
+这条工作流把「短篇小说」拆成四个智能体 + 一道人工确认闸门，并在审校与写作
+之间加了条件环（V4.37）：
 
     设定师（世界观 / 人物关系 / 剧情逻辑）
-        → 审批节点（用户确认，批准后才继续）
-        → 作家（初稿）
-        → 审校（审校定稿）
+        → 审批节点（用户确认；驳回按意见打回设定师，最多 3 轮）
+        → 作家（初稿 / 按审校意见修改稿）
+        ↔ 审校（只给「结论：通过 / 不通过」+ 修改意见，不重写全文）
+        → 定稿（落实审校意见，输出干净正文；审校通过或到 3 轮上限后执行）
         → 排版智能体（调 skill_read / skill_exec 跑排版技能，输出 Markdown 文件）
 
 管理端「新建工作流」里也有同名模板（``short_story``）可当骨架；本脚本装的
@@ -61,8 +63,8 @@ AGENT_CODES: dict[str, str] = {
 WORKFLOW_CODE = "short_story"
 WORKFLOW_NAME = "短篇小说创作"
 WORKFLOW_DESCRIPTION = (
-    "设定（世界观 / 人物关系 / 剧情逻辑）→ 用户确认 → 写作初稿 → 审校定稿 → "
-    "排版智能体调用技能输出 Markdown 文件"
+    "设定（世界观 / 人物关系 / 剧情逻辑）→ 用户确认 → 写作 ↔ 审校"
+    "（不通过打回重写，最多 3 轮）→ 定稿 → 排版智能体调用技能输出 Markdown 文件"
 )
 #: 入口智能体：把 ``workflow_code`` 绑到 WORKFLOW_CODE，客户端可按 agent_code 进入。
 ENTRY_AGENT_CODE = AGENT_CODES["worldbuild"]
@@ -75,9 +77,9 @@ INPUT_TEMPLATE = "用户问题：\n{{user_input}}\n\n上游结果：\n{{upstream
 _TYPESET_AGENT_EXTRA = (
     "\n本智能体已绑定技能 short-story-typesetter：先调用 skill_read 读取 "
     "short-story-typesetter 的说明，再按说明调用 skill_exec 执行 "
-    "scripts/format_markdown.py，把 ## final_story 的定稿正文通过 stdin 传入"
-    "（可用 --title 传标题、--toc 生成目录）；最后把脚本 stdout 里的 Markdown "
-    "全文原样作为最终回答输出。"
+    "scripts/format_markdown.py，把 ## final_story 的定稿正文全文通过 stdin 传入"
+    "（正文第一行是 # 标题时用它作为文件标题；需要目录时加 --toc）；"
+    "最后把脚本 stdout 里的 Markdown 全文原样作为最终回答输出。"
 )
 
 
@@ -166,7 +168,13 @@ def agent_specs(endpoint_code: str, model: str) -> list[dict[str, Any]]:
 
 
 def workflow_definition() -> dict[str, Any]:
-    """短篇小说工作流的图定义：设定 → 审批确认 → 写作 → 审校 → 排版。"""
+    """短篇小说工作流的图定义（V4.37）：设定 → 确认 → 写作 ↔ 审校 → 定稿 → 排版。
+
+    审校只输出「结论：通过 / 不通过」与修改意见：
+    - 不通过且未到第 3 轮 → 回到作家，带着意见重写初稿；
+    - 通过或已到第 3 轮 → 定稿节点（复用审校智能体 + 节点级 prompt 覆盖）
+      产出干净正文，再交给排版智能体调用技能。
+    """
     return {
         "entry": "worldbuild",
         "nodes": [
@@ -191,16 +199,27 @@ def workflow_definition() -> dict[str, Any]:
             {
                 "id": "write",
                 "type": "agent",
-                "label": "写作初稿",
+                "label": "写作初稿 / 修改稿",
                 "agentCode": AGENT_CODES["write"],
                 "outputKey": "draft",
             },
             {
                 "id": "review",
                 "type": "agent",
-                "label": "审校定稿",
+                "label": "审校（通过 / 退回修改）",
+                "agentCode": AGENT_CODES["review"],
+                "outputKey": "review",
+            },
+            {
+                "id": "finalize",
+                "type": "agent",
+                "label": "定稿",
                 "agentCode": AGENT_CODES["review"],
                 "outputKey": "final_story",
+                "agentOverrides": {
+                    "systemPromptMode": "replace",
+                    "systemPrompt": SHORT_STORY_ROLE_PROMPTS["finalize"],
+                },
             },
             {
                 "id": "format",
@@ -214,8 +233,25 @@ def workflow_definition() -> dict[str, Any]:
             {"from": "worldbuild", "to": "confirm"},
             {"from": "confirm", "to": "write"},
             {"from": "write", "to": "review"},
-            {"from": "review", "to": "format"},
+            {
+                "from": "review",
+                "to": "write",
+                "when": (
+                    'contains(upstream.review, "结论：不通过") '
+                    "and visits.review < 3"
+                ),
+            },
+            {
+                "from": "review",
+                "to": "finalize",
+                "when": (
+                    'not contains(upstream.review, "结论：不通过") '
+                    "or visits.review >= 3"
+                ),
+            },
+            {"from": "finalize", "to": "format"},
         ],
+        "maxLoops": 3,
         "inputTemplate": INPUT_TEMPLATE,
     }
 
