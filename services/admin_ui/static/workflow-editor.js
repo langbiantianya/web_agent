@@ -557,7 +557,10 @@
       // 走法。不再拼 Agent 名：副标题只有 15em 的宽度，拼上去英文里数字会被截掉。
       const count = dispatchCandidates(node.id).length;
       return count > 0
-        ? tr(`候选下一步 ×${count}`, `${count} candidates`)
+        ? tr(
+            `候选下一步 ×${count}`,
+            count === 1 ? "1 candidate" : `${count} candidates`,
+          )
         : tr("（尚未配置候选）", "(no candidates yet)");
     }
     const agent = state.agents.find((item) => item.code === node.agentCode);

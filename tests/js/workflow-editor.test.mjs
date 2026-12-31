@@ -2023,3 +2023,18 @@ test("V4.35 用例 66：只读用户看到候选列表，但加 / 移候选的�
   );
   assert.equal(findByField(dom.inspector, "dispatchCandidate").disabled, true);
 });
+
+test("V4.35 用例 67：英文副标题的候选条数分单复数（1 candidate / 2 candidates）", () => {
+  const { dom, editor } = boot({ ...dispatcherWithCandidates(), lang: "en" });
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
+    "2 candidates",
+  );
+
+  editor.select("node", "d");
+  findByData(dom.inspector, "data-remove-candidate", "review").dispatch("click");
+  assert.equal(
+    findInGroup(findNodeGroup(dom, "d"), "subtitle").textContent,
+    "1 candidate",
+  );
+});
